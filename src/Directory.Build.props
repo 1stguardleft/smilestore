@@ -1,0 +1,14 @@
+<Project>
+
+  <PropertyGroup>
+    <!--
+      이 개발 PC는 Windows 10 20H2(19042)로 CET(Control-flow Enforcement)를 완전히
+      지원하지 않는다. 기본 생성되는 apphost(.exe)는 CET 플래그가 박혀 실행 즉시
+      "Your Windows doesn't fully support CET" 오류로 죽는다.
+      CETCompat=false 로 apphost에서 CET 플래그를 빼면 개발 PC에서도 실행된다.
+      (운영 배포 대상 사무 PC는 Windows 11이라 CET를 완전 지원하므로 영향 없음)
+    -->
+    <CETCompat>false</CETCompat>
+  </PropertyGroup>
+
+</Project>

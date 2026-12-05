@@ -1,0 +1,340 @@
+using Microsoft.Playwright;
+using SmileStore.Core.Excel;
+using SmileStore.Core.Logging;
+using SmileStore.Core.Portal;
+using SmileStore.Core.Reconcile;
+using SmileStore.Core.Storage;
+
+namespace SmileStore.App.Portal;
+
+/// <summary>
+/// 코리아세븐 파트너포탈에서 세븐일레븐 입고/반품 자료를 자동으로 내려받는다.
+/// 윈도우 기본 Edge(msedge 채널)를 헤드리스로 사용한다(별도 브라우저 설치 없음).
+///
+/// 포탈은 넥사크로(Nexacro N) 화면이라 일반 HTML 선택자 대신 넥사크로 컴포넌트 이름으로 찾는다.
+/// 순서(사용자 캡처 document\파트너포탈\1~5 와 같음, 2026-12-05 실제 화면 구조 확인):
+///   1) 로그인 : edtUserId / edtUserPw 입력 → btnLogin
+///   2) 메뉴 검색칸(edtMenuNm)에 "직납 매입 매출 조회" → 검색 결과 클릭 (발주 > 직납관리, PPOD0125)
+///   3) 입고일자 시작~끝 = 대상일 (divCalFromTo.fnSetFromDate/ToDate, 값 형식 yyyyMMdd)
+///   4) [점포별] 탭에서 조회 → 조회 완료(fnTranCallback)까지 대기
+///   5) 그리드 우클릭 → "엑셀 다운로드" (파일명은 grdTab2.xlsx) → 완료\yyyy-mm-dd\ 에 저장
+/// 단계마다 화면을 logs\portal\ 에 캡처해 두어 사무 PC에서 실패해도 어디서 막혔는지 알 수 있게 한다.
+/// </summary>
+public sealed class PlaywrightSevenDownloader : ISevenDataProvider
+{
+    private readonly SettingsRepository _settings;
+    private readonly string _downloadDir;
+    private readonly AppLog? _log;
+
+    private const string DefaultLoginUrl = "https://pp.korea7.co.kr/nxgen/index.html";
+    private const string MenuName = "직납 매입 매출 조회";
+    private const string ProgramId = "PPOD0125";
+
+    // 넥사크로 컴포넌트의 HTML id 끝부분(앞부분 프레임 경로는 실행마다 달라질 수 있어 끝으로 찾는다)
+    private const string SelUserId = "input[id$='div00.form.edtUserId:input']";
+    private const string SelUserPw = "input[id$='div00.form.edtUserPw:input']";
+    private const string SelLoginBtn = "[id$='div00.form.btnLogin']";
+    private const string SelMenuSearch = "input[id$='LeftFrame.form.divTop.form.edtMenuNm:input']";
+    private const string SelMenuPopup = "[id*='LeftFrame.form.pdvFindMenu.form']"; // 숨은 pdvFindMenu_sample 제외
+    private const string SelSearchBtn = "[id*='" + ProgramId + "'][id$='divWork.form.divSearch.form.btnSearch']";
+    private const string SelGridBody = "[id*='" + ProgramId + "'][id$='grdTab2.body']";               // 점포별 그리드 본문
+    private const string SelGridMenuExport = "[id*='" + ProgramId + "'][id*='pdvMnugrdTab2.form.grdMenu.body'][id$=':text']:text-is('엑셀 다운로드')";
+
+    // 현재 열린 PPOD0125 화면의 작업 폼(divWork.form)을 찾는 스크립트 조각
+    private const string JsWorkForm = """
+        (() => {
+          const app = nexacro.getApplication();
+          const f = app && app.getActiveForm && app.getActiveForm();
+          const wf = f && f.divWork && f.divWork.form;
+          return (wf && String(f.divWork.url || '').indexOf('PPOD0125') >= 0 && wf.fvTabs) ? wf : null;
+        })()
+        """;
+
+    public PlaywrightSevenDownloader(SettingsRepository settings, string downloadDir, AppLog? log = null)
+    {
+        _settings = settings;
+        _downloadDir = downloadDir;
+        _log = log;
+    }
+
+    public async Task<IReadOnlyList<SevRow>> GetAsync(DateOnly targetDate, CancellationToken ct = default)
+    {
+        var id = _settings.Get(SettingsRepository.KeyPortalId);
+        var pw = _settings.GetPortalPassword();
+        if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(pw))
+            throw new SevenDataException(
+                "파트너포탈 아이디/비밀번호가 설정되어 있지 않습니다.\n설정 화면에서 입력해 주세요.");
+
+        var loginUrl = _settings.Get(SettingsRepository.KeyPortalLoginUrl, DefaultLoginUrl)!;
+        bool showBrowser = _settings.Get(SettingsRepository.KeyPortalShowBrowser) == "1"; // 개발자 확인용
+
+        Directory.CreateDirectory(_downloadDir);
+        var shotDir = ShotDir();
+        _log?.Info($"파트너포탈 자동 다운로드 시작 ({targetDate:yyyy-MM-dd})");
+
+        IPlaywright? playwright = null;
+        IBrowser? browser = null;
+        IPage? page = null;
+        string step = "브라우저 시작";
+        try
+        {
+            // 단일 exe 배포에서는 Playwright가 자기 위치를 못 찾아 엉뚱한 폴더에서 node.exe를 찾는다.
+            // exe 옆의 .playwright 폴더를 쓰도록 직접 지정한다.
+            if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PLAYWRIGHT_DRIVER_SEARCH_PATH")))
+                Environment.SetEnvironmentVariable("PLAYWRIGHT_DRIVER_SEARCH_PATH", AppContext.BaseDirectory);
+            playwright = await Playwright.CreateAsync();
+            browser = await playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions
+            {
+                Channel = "msedge",   // 윈도우 기본 Edge 사용
+                Headless = !showBrowser,
+            });
+            var context = await browser.NewContextAsync(new BrowserNewContextOptions
+            {
+                AcceptDownloads = true,
+                ViewportSize = new ViewportSize { Width = 1600, Height = 900 },
+                Locale = "ko-KR",
+            });
+            page = await context.NewPageAsync();
+            page.SetDefaultTimeout(30_000);
+
+            // 1) 로그인
+            step = "로그인 화면 열기";
+            await page.GotoAsync(loginUrl, new PageGotoOptions { WaitUntil = WaitUntilState.Load });
+            await page.WaitForFunctionAsync("() => !!(window.nexacro && nexacro.getApplication && nexacro.getApplication())");
+            await page.Locator(SelUserId).WaitForAsync();
+            await Shot(page, shotDir, "1-로그인화면");
+
+            step = "로그인";
+            await TypeInto(page.Locator(SelUserId), id!);
+            await TypeInto(page.Locator(SelUserPw), pw!);
+            await page.Locator(SelLoginBtn).ClickAsync();
+            if (!await WaitLoggedIn(page))
+            {
+                await Shot(page, shotDir, "1-로그인실패");
+                throw new SevenDataException(
+                    "파트너포탈 로그인에 실패했습니다.\n비밀번호가 바뀌었을 수 있습니다.\n설정 화면에서 비밀번호를 다시 입력해 주세요.");
+            }
+            await Shot(page, shotDir, "2-로그인후");
+
+            // 2) 메뉴 열기 : 메뉴 검색칸 → 검색 결과 클릭
+            step = "메뉴(" + MenuName + ") 열기";
+            var menuSearch = page.Locator(SelMenuSearch);
+            await TypeInto(menuSearch, MenuName);
+            await menuSearch.PressAsync("Enter");
+            await page.Locator(SelMenuPopup).GetByText(MenuName, new() { Exact = true }).Last.ClickAsync(); // 가장 안쪽(결과 칸)
+            await page.WaitForFunctionAsync($"() => !!{JsWorkForm}");
+            await Shot(page, shotDir, "3-조회화면");
+
+            // 3) 입고일자 = 대상일 ~ 대상일, [점포별] 탭
+            step = "입고일자 입력";
+            var ymd = targetDate.ToString("yyyyMMdd");
+            // 포탈 달력 부품(CommCalFromTo)은 화면이 열린 뒤 0.2초 타이머로 늦게 초기화되며
+            // 이때 기간을 "이번 달 1일~오늘"로 덮어쓴다. 초기화가 끝난 뒤에 날짜를 넣어야 한다.
+            await page.WaitForFunctionAsync($$"""
+                () => {
+                  const wf = {{JsWorkForm}};
+                  const cal = wf.divSearch.form.divCalFromTo.form;
+                  return !!cal.mskCalFrom.value && !!cal.mskCalTo.value
+                      && !!wf.dsRetvCnd.getColumn(0, 'strtDt') && !!wf.dsRetvCnd.getColumn(0, 'endDt');
+                }
+                """, null, new() { Timeout = 20_000 });
+            await page.WaitForTimeoutAsync(1000); // 초기화 직후 남은 처리 여유
+            var set = await page.EvaluateAsync<string>($$"""
+                (ymd) => {
+                  const wf = {{JsWorkForm}};
+                  wf.divContent.form.tabMain.set_tabindex(0);
+                  const cal = wf.divSearch.form.divCalFromTo.form;
+                  cal.fnSetFromDate(ymd); cal.fnSetToDate(ymd);
+                  // 조회는 달력 표시가 아니라 조회조건 데이터셋(dsRetvCnd.strtDt/endDt)을 쓴다.
+                  // 달력 함수로는 이 값이 바뀌지 않아(초기값 = 이번 달 1일~오늘) 직접 넣는다.
+                  const ds = wf.dsRetvCnd;
+                  ds.setColumn(0, 'strtDt', ymd); ds.setColumn(0, 'endDt', ymd);
+                  return ds.getColumn(0, 'strtDt') + '~' + ds.getColumn(0, 'endDt');
+                }
+                """, ymd);
+            // 넣은 날짜가 덮어써지지 않았는지 잠시 뒤 화면 표시·조회조건을 다시 확인
+            await page.WaitForTimeoutAsync(500);
+            var shown = await page.EvaluateAsync<string>($$"""
+                () => {
+                  const wf = {{JsWorkForm}};
+                  const cal = wf.divSearch.form.divCalFromTo.form;
+                  const ds = wf.dsRetvCnd;
+                  return cal.fnGetFromDate() + '~' + cal.fnGetToDate() + '|' + ds.getColumn(0, 'strtDt') + '~' + ds.getColumn(0, 'endDt');
+                }
+                """);
+            if (shown != $"{ymd}~{ymd}|{ymd}~{ymd}")
+                throw new SevenDataException($"파트너포탈 조회 날짜가 바뀌었습니다. 다시 실행해 주세요. (화면|조건 {shown})");
+            if (set != ymd + "~" + ymd)
+                throw new SevenDataException($"파트너포탈 조회 날짜를 넣지 못했습니다. (입력값 {set})");
+
+            // 4) 조회 : 점포별 탭의 조회 완료 콜백을 가로채 끝날 때까지 기다린다
+            step = "조회";
+            await page.EvaluateAsync($$"""
+                () => {
+                  const tf = {{JsWorkForm}}.fvTabs[0].form;
+                  window.__ssDone = null;
+                  if (!tf.__ssHooked) {
+                    const orig = tf.fnTranCallback;
+                    tf.fnTranCallback = function (svcId, code, msg) {
+                      window.__ssDone = { svcId: String(svcId), code: Number(code), msg: String(msg || '') };
+                      return orig.apply(this, arguments);
+                    };
+                    tf.__ssHooked = true;
+                  }
+                }
+                """);
+            await page.Locator(SelSearchBtn).ClickAsync();
+            await page.WaitForFunctionAsync("() => window.__ssDone", null, new() { Timeout = 90_000 });
+            var code = await page.EvaluateAsync<int>("() => window.__ssDone.code");
+            await Shot(page, shotDir, "4-조회결과");
+            if (code < 0)
+            {
+                var msg = await page.EvaluateAsync<string>("() => window.__ssDone.msg");
+                throw new SevenDataException($"파트너포탈 조회 중 오류가 났습니다.\n{msg}");
+            }
+
+            // 다른 기간 자료로 대사하지 않도록, 실제 조회에 쓰인 기간을 다시 확인
+            var used = await page.EvaluateAsync<string>(
+                $"() => {{ const ds = {JsWorkForm}.dsRetvCnd; return ds.getColumn(0,'strtDt') + '~' + ds.getColumn(0,'endDt'); }}");
+            if (used != ymd + "~" + ymd)
+                throw new SevenDataException($"파트너포탈 조회 기간이 대상일과 다릅니다. (조회 기간 {used})");
+
+            int rowCount = await page.EvaluateAsync<int>($"() => {JsWorkForm}.fvTabs[0].form.dsTab2.getRowCount()");
+            _log?.Info($"파트너포탈 조회 완료: {rowCount}건");
+            if (rowCount == 0)
+                throw new SevenDataException(
+                    $"파트너포탈에 {targetDate:M월 d일} 입고·반품 자료가 없습니다(0건).\n" +
+                    "날짜를 확인하거나, 점주 입력이 끝난 뒤 다시 실행해 주세요.");
+
+            // 5) 엑셀 다운로드 : 사용자와 똑같이 그리드 우클릭 → "엑셀 다운로드"
+            //    (fnGridExport를 직접 부르면 화면 권한값(fvAuthSeq=-1) 때문에 "엑셀다운로드 권한이 없습니다"가 뜸.
+            //     우클릭 메뉴는 공통 메뉴(gdsGridMenu, export/DO)가 권한을 넣어 호출한다.)
+            step = "엑셀 다운로드";
+            var download = await WaitDownload(context, page, async () =>
+            {
+                await page.Locator(SelGridBody).ClickAsync(new() { Button = MouseButton.Right, Position = new() { X = 300, Y = 15 } });
+                await page.Locator(SelGridMenuExport).ClickAsync();
+            });
+            var dayFolder = Path.Combine(_downloadDir, "완료", targetDate.ToString("yyyy-MM-dd"));
+            Directory.CreateDirectory(dayFolder);
+            var ext = Path.GetExtension(download.SuggestedFilename);
+            var saved = Path.Combine(dayFolder, $"세븐일레븐_직납매입매출_점포별_{targetDate:yyyy-MM-dd}{(string.IsNullOrEmpty(ext) ? ".xlsx" : ext)}");
+            await download.SaveAsAsync(saved);
+            _log?.Info($"파트너포탈 엑셀 저장: {saved} (원래 이름 {download.SuggestedFilename})");
+
+            // 6) 읽기
+            step = "엑셀 읽기";
+            if (ExcelInputReader.Detect(saved) != InputKind.SevStore)
+                throw new SevenDataException(
+                    "내려받은 파일이 '직납 매입 매출 조회(점포별)' 형식이 아닙니다.\n" +
+                    "포탈 화면이 바뀌었을 수 있습니다. 엑셀 직접 넣기로 진행해 주세요.");
+            var rows = ExcelInputReader.ReadSevStore(saved, targetDate);
+            _log?.Info($"파트너포탈 엑셀 읽기: 점포 {rowCount}건 → 대사 행 {rows.Count}건");
+            return rows;
+        }
+        catch (SevenDataException ex)
+        {
+            await ShotSafe(page, shotDir, "오류-자료");
+            _log?.Warn($"파트너포탈 자동 다운로드 중단 (단계: {step}) : {ex.Message}");
+            throw;
+        }
+        catch (TimeoutException ex)
+        {
+            await ShotSafe(page, shotDir, "오류-시간초과");
+            _log?.Error($"파트너포탈 자동 다운로드 시간 초과 (단계: {step})", ex);
+            throw new SevenDataException(
+                $"파트너포탈 '{step}' 단계에서 시간이 너무 오래 걸립니다.\n" +
+                "인터넷 연결을 확인하거나, 엑셀 직접 넣기로 진행해 주세요.", ex);
+        }
+        catch (Exception ex) when (ex is PlaywrightException or ReconcileException)
+        {
+            await ShotSafe(page, shotDir, "오류");
+            _log?.Error($"파트너포탈 자동 다운로드 오류 (단계: {step})", ex);
+            throw new SevenDataException(
+                $"파트너포탈 자동 다운로드가 '{step}' 단계에서 멈췄습니다.\n" +
+                "포탈 화면이 바뀌었을 수 있습니다. 엑셀 직접 넣기로 진행해 주세요.", ex);
+        }
+        finally
+        {
+            if (browser is not null) await browser.DisposeAsync();
+            playwright?.Dispose();
+        }
+    }
+
+    /// <summary>넥사크로 입력칸은 키 입력 이벤트로 값을 받으므로 클릭 후 실제로 타이핑한다.</summary>
+    private static async Task TypeInto(ILocator input, string text)
+    {
+        await input.ClickAsync();
+        await input.PressAsync("Control+A");
+        await input.PressAsync("Delete");
+        await input.PressSequentiallyAsync(text, new() { Delay = 30 });
+    }
+
+    /// <summary>로그인 후 메뉴 목록(gdsMenu)이 채워지면 성공. 30초 안에 안 되면 실패로 본다.</summary>
+    private static async Task<bool> WaitLoggedIn(IPage page)
+    {
+        try
+        {
+            await page.WaitForFunctionAsync(
+                "() => { const a = nexacro.getApplication(); return !!(a && a.gdsMenu && a.gdsMenu.getRowCount() > 0); }",
+                null, new() { Timeout = 30_000 });
+            return true;
+        }
+        catch (TimeoutException) { return false; }
+    }
+
+    /// <summary>
+    /// 넥사크로 엑셀 내보내기는 서버에서 파일을 만든 뒤 숨은 프레임이나 새 창으로 내려줄 수 있어
+    /// 현재 페이지와 새로 열리는 페이지 모두의 다운로드를 기다린다.
+    /// </summary>
+    private static async Task<IDownload> WaitDownload(IBrowserContext context, IPage page, Func<Task> trigger)
+    {
+        var tcs = new TaskCompletionSource<IDownload>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnDownload(object? _, IDownload d) => tcs.TrySetResult(d);
+        void OnPage(object? _, IPage p) => p.Download += OnDownload;
+        page.Download += OnDownload;
+        context.Page += OnPage;
+        try
+        {
+            await trigger();
+            var finished = await Task.WhenAny(tcs.Task, Task.Delay(TimeSpan.FromSeconds(90)));
+            if (finished != tcs.Task)
+                throw new TimeoutException("엑셀 다운로드가 시작되지 않았습니다.");
+            return await tcs.Task;
+        }
+        finally
+        {
+            page.Download -= OnDownload;
+            context.Page -= OnPage;
+        }
+    }
+
+    // ---- 단계별 화면 캡처 (logs\portal\, 최근 실행분만 유지) ----
+
+    private string? ShotDir()
+    {
+        try
+        {
+            var root = _log?.LogDirectory;
+            if (string.IsNullOrEmpty(root)) return null;
+            var dir = Path.Combine(root, "portal");
+            if (Directory.Exists(dir))
+                foreach (var f in Directory.EnumerateFiles(dir, "*.png")) File.Delete(f);
+            Directory.CreateDirectory(dir);
+            return dir;
+        }
+        catch { return null; }
+    }
+
+    private static async Task Shot(IPage page, string? dir, string name)
+    {
+        if (dir is null) return;
+        await page.ScreenshotAsync(new PageScreenshotOptions { Path = Path.Combine(dir, name + ".png") });
+    }
+
+    private static async Task ShotSafe(IPage? page, string? dir, string name)
+    {
+        if (page is null) return;
+        try { await Shot(page, dir, name); } catch { /* 캡처 실패는 무시 */ }
+    }
+}

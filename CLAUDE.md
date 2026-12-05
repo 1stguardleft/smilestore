@@ -1,0 +1,60 @@
+# CLAUDE.md
+
+스마일상회 사무 업무 클라이언트(.NET 10 WinForms). 1차 범위: **일정산 자동화 + 판매박사 DB 가져오기 + 홈 달력·일정 관리**.
+
+## 작업 전 반드시 먼저 읽기 (최우선)
+
+개발·수정·설계를 시작하기 전에 저장소 루트의 다음 세 문서를 **항상 먼저 읽고**, 내용에 맞게 작업한다.
+
+- **`requirement.txt`** — 요구사항(무엇을 만들지, 기능·비기능 요구). 구현은 여기에 맞춘다.
+- **`analysis.txt`** — 기존 시스템·업무 프로세스·데이터 분석(왜 이렇게 하는지, DB/엑셀/매크로 구조).
+- **`plan.txt`** — 개발 계획(기술 스택, 7단계 개발 단계, 착수 전/진행 중 확인 사항).
+
+세 문서가 서로 상충하면 멈추고 사용자에게 확인한다. 임의로 범위를 늘리지 않는다(1차 범위 밖은 "추후 검토").
+대사 규칙의 원본 기준은 `document/일정산/modDailyClose.bas`이며, 여기서 벗어나면 안 된다
+(단, 요구사항 5.1대로 "입고일자 오입력 의심" 참고는 제외).
+
+## 프로젝트 구조
+
+- `src/SmileStore.slnx` — 솔루션(신형 slnx 형식). 모든 프로젝트 `net10.0-windows`.
+  - `SmileStore.Core` — UI 없는 업무 로직(대사 엔진·엑셀 입출력·Firebird 읽기·DB 가져오기·SQLite·DPAPI·포탈 추상화). 테스트 대상.
+  - `SmileStore.App` — WinForms UI. 셸(사이드바+콘텐츠) + Views + 공통 `AppStyle`. 포탈 자동화(Playwright)는 App.
+  - `SmileStore.Tests` — xUnit v3.
+- `document/` · `db/` — 업무 자료·판매박사 DB(대용량, git 제외). 샘플 엑셀로 엔진 검증.
+- `scripts/Pull-DB.ps1` — 이식 원본(비상용으로 유지).
+- `docs/배포체크리스트.md` — 배포 절차.
+
+## 빌드 / 테스트
+
+```
+cd src
+dotnet build SmileStore.slnx
+# 테스트는 VSTest testhost 대신 muxer로 직접 실행
+dotnet exec SmileStore.Tests/bin/Debug/net10.0-windows/SmileStore.Tests.dll
+```
+배포본: `build/publish.ps1` → `publish/스마일상회.exe`(self-contained 단일 exe).
+
+## 개발 PC 빌드 우회 (중요)
+
+이 개발 PC는 Windows 10 20H2로 CET를 완전 지원하지 않아, .NET 10 SDK의 네이티브 컴파일러
+호스트(csc.exe 등)가 실행 즉시 "Your Windows doesn't fully support CET" 오류로 죽는다.
+- `build/cschost/cschost.exe`(Framework csc로 빌드한 래퍼)가 컴파일러 호출을 `dotnet exec csc.dll`로 넘긴다.
+- `src/Directory.Build.targets`가 래퍼를 쓰도록 설정, `src/Directory.Build.props`의 `CETCompat=false`로 산출물 exe도 실행 가능.
+- 빌드 꼬이면 `dotnet build-server shutdown` + `-nodeReuse:false`.
+- 시스템 SDK 바이너리는 수정하지 않는다(전역 영향·권한). 배포 대상 사무 PC는 Windows 11이라 무관.
+
+## 데이터 출처 (일정산)
+
+- 판매박사 전표 = 사무 PC 판매박사 **DB**(Firebird 2.5 Embedded, Dialect=1, CP949). 실행엔 Firebird 2.5 Embedded 필요 → `lib\firebird-2.5.9-x86\`(판매박사 설치본에서 복사한 32비트 일체, git 포함)이 빌드·배포 때 exe 옆에 자동 복사됨. 그래서 App은 **32비트(win-x86)** 빌드.
+- 세븐 입고/반품 = 코리아세븐 **파트너포탈** 자동 다운로드(헤드리스 Edge). 넥사크로 화면이라 컴포넌트 이름으로 조작:
+  직납 매입 매출 조회(PPOD0125) › 점포별 탭 엑셀(점포 1행에 입고·반품 금액이 열로). 구조는 `analysis.txt` 4.6.
+- 자동이 안 될 때만 "넣는곳 엑셀" 대체(plan 3.3). 엑셀 직접 넣기를 기본 경로로 만들지 않는다.
+- 판매박사 DB 가져오기는 **별도 메뉴 없음**: 일정산 실행 때 DB를 읽기 전에 메인 PC DB가 더 최신이면 자동으로 가져온다(`DailyCloseView.EnsureLatestDb`).
+- 개발 모드(appsettings.json `Environment=Development`)는 메인 PC 연결·가져오기·최신 DB 확인을 건너뛰고 db 폴더 파일을 쓴다.
+
+## 규칙
+
+- 사용자는 컴퓨터 활용 능력이 높지 않은 사무원 1명. UI는 단순·큰 글씨·쉬운 한글, 오류가 나도 죽지 않게(작업 단위 예외 처리 + 쉬운 안내 + logs 기록).
+- 비밀번호·개인정보·실거래 데이터는 문서·소스·git에 남기지 않는다.
+- 커밋/푸시는 사용자가 요청할 때만.
+- 한글은 소스 문자열에 직접 쓰고, Windows 경로는 슬래시가 아닌 역슬래시 주의(셸은 bash지만 Windows 환경).

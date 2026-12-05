@@ -1,0 +1,242 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
+using SmileStore.Core.Logging;
+
+namespace SmileStore.Core.DbPull;
+
+/// <summary>
+/// 메인 PC → 사무 PC 판매박사 DB 가져오기. scripts/Pull-DB.ps1을 이식한다.
+/// UI와 분리되어 있어 진행률은 IProgress로, 확인은 호출 측(화면)에서 받는다.
+/// </summary>
+public sealed class DbPullService
+{
+    private readonly DbPullOptions _opt;
+    private readonly AppLog? _log;
+
+    public DbPullService(DbPullOptions options, AppLog? log = null)
+    {
+        _opt = options;
+        _log = log;
+    }
+
+    /// <summary>
+    /// 1) 사무 PC 판매박사 실행 여부 2) 사무 PC DB 잠금 3) 메인 PC 접근을 확인한다.
+    /// 문제가 있으면 DbPullException으로 중단한다.
+    /// </summary>
+    public void CheckPreconditions()
+    {
+        // 1. 사무 PC 판매박사 프로세스
+        if (!string.IsNullOrWhiteSpace(_opt.ProcessName))
+        {
+            Process[] procs;
+            try { procs = Process.GetProcessesByName(_opt.ProcessName); }
+            catch { procs = []; }
+            if (procs.Length > 0)
+            {
+                foreach (var p in procs) p.Dispose();
+                throw new DbPullException(
+                    "이 PC에서 판매박사가 실행 중입니다.\n판매박사를 종료한 뒤 다시 실행하세요.");
+            }
+        }
+
+        // 2. 사무 PC DB 파일 잠금
+        if (File.Exists(_opt.LocalDbPath) && !IsUnlocked(_opt.LocalDbPath))
+            throw new DbPullException(
+                $"이 PC의 DB 파일이 사용 중입니다.\n{_opt.LocalDbPath}");
+
+        // 3. 메인 PC 접근
+        if (!File.Exists(_opt.RemoteDbPath))
+            throw new DbPullException(DescribeRemoteFailure());
+    }
+
+    /// <summary>메인 PC·사무 PC DB 비교 정보를 만든다(교체 확인 화면용).</summary>
+    public DbCompareInfo GetComparison()
+    {
+        var remote = new FileInfo(_opt.RemoteDbPath);
+        if (!remote.Exists)
+            throw new DbPullException(DescribeRemoteFailure());
+
+        var local = new FileInfo(_opt.LocalDbPath);
+        return new DbCompareInfo
+        {
+            RemoteModified = remote.LastWriteTime,
+            RemoteSize = remote.Length,
+            LocalModified = local.Exists ? local.LastWriteTime : null,
+            LocalSize = local.Exists ? local.Length : null,
+        };
+    }
+
+    /// <summary>
+    /// 메인 PC 파일을 잠근 채 복사 → SHA256 검증 → 기존 DB 백업 → 교체 → 수정 시각 유지 →
+    /// 오래된 백업 정리. 취소하면 임시 파일만 지우고 기존 DB는 그대로 둔다.
+    /// </summary>
+    public async Task<DbPullResult> RunAsync(
+        IProgress<DbPullProgress>? progress = null,
+        CancellationToken ct = default)
+    {
+        var remoteInfo = new FileInfo(_opt.RemoteDbPath);
+        if (!remoteInfo.Exists)
+            throw new DbPullException(DescribeRemoteFailure());
+
+        Directory.CreateDirectory(_opt.BackupDir);
+        var localDir = Path.GetDirectoryName(Path.GetFullPath(_opt.LocalDbPath));
+        if (!string.IsNullOrEmpty(localDir)) Directory.CreateDirectory(localDir);
+
+        var temp = _opt.LocalDbPath + ".incoming";
+        long total = remoteInfo.Length;
+
+        _log?.Info($"DB 가져오기 시작: {_opt.RemoteDbPath} ({total:N0} bytes)");
+
+        byte[] remoteHash;
+        try
+        {
+            // 메인 PC 파일을 FileShare.Read로 열어 복사 중 다른 프로그램이 쓰지 못하게 잠금.
+            FileStream src;
+            try
+            {
+                src = new FileStream(_opt.RemoteDbPath, FileMode.Open, FileAccess.Read,
+                    FileShare.Read, _opt.BufferSize, FileOptions.SequentialScan);
+            }
+            catch (IOException)
+            {
+                throw new DbPullException(
+                    "메인 PC에서 판매박사가 실행 중인 것 같습니다.\n" +
+                    "메인 PC의 판매박사를 종료한 뒤 다시 실행하세요.");
+            }
+
+            await using (src)
+            await using (var dst = new FileStream(temp, FileMode.Create, FileAccess.Write,
+                FileShare.None, _opt.BufferSize, FileOptions.SequentialScan))
+            using (var sha = SHA256.Create())
+            {
+                var buffer = new byte[_opt.BufferSize];
+                long copied = 0;
+                int read;
+                // 복사하면서 원본 해시를 함께 계산(네트워크 1회 읽기).
+                while ((read = await src.ReadAsync(buffer.AsMemory(0, buffer.Length), ct)) > 0)
+                {
+                    sha.TransformBlock(buffer, 0, read, null, 0);
+                    await dst.WriteAsync(buffer.AsMemory(0, read), ct);
+                    copied += read;
+                    progress?.Report(new DbPullProgress { CopiedBytes = copied, TotalBytes = total });
+                }
+                sha.TransformFinalBlock([], 0, 0);
+                remoteHash = sha.Hash!;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            TryDelete(temp);
+            _log?.Info("DB 가져오기 취소됨");
+            return new DbPullResult { Outcome = DbPullOutcome.Canceled };
+        }
+        catch (DbPullException)
+        {
+            TryDelete(temp);
+            throw;
+        }
+
+        // 복사본 해시 검증(복사본만 다시 읽음).
+        var tempHash = await ComputeFileHashAsync(temp, ct);
+        if (!remoteHash.AsSpan().SequenceEqual(tempHash))
+        {
+            TryDelete(temp);
+            _log?.Error("해시 불일치로 중단");
+            throw new DbPullException("복사본이 원본과 일치하지 않습니다. 다시 시도하세요.");
+        }
+        _log?.Info("복사·검증 완료");
+
+        // 기존 DB 백업 후 교체.
+        string? backupPath = null;
+        if (File.Exists(_opt.LocalDbPath))
+        {
+            var name = Path.GetFileNameWithoutExtension(_opt.LocalDbPath);
+            var ext = Path.GetExtension(_opt.LocalDbPath);
+            backupPath = Path.Combine(_opt.BackupDir,
+                $"{name}_{DateTime.Now:yyyyMMdd_HHmmss}{ext}");
+            File.Copy(_opt.LocalDbPath, backupPath, overwrite: false);
+            _log?.Info($"기존 DB 백업: {backupPath}");
+        }
+
+        File.Move(temp, _opt.LocalDbPath, overwrite: true);
+        File.SetLastWriteTime(_opt.LocalDbPath, remoteInfo.LastWriteTime); // 원본 수정 시각 유지
+        _log?.Info($"교체 완료: {_opt.LocalDbPath}");
+
+        CleanupOldBackups();
+
+        return new DbPullResult
+        {
+            Outcome = DbPullOutcome.Success,
+            BackupPath = backupPath,
+            RemoteModified = remoteInfo.LastWriteTime,
+            Bytes = total,
+        };
+    }
+
+    private void CleanupOldBackups()
+    {
+        var name = Path.GetFileNameWithoutExtension(_opt.LocalDbPath);
+        var ext = Path.GetExtension(_opt.LocalDbPath);
+        var backups = Directory
+            .EnumerateFiles(_opt.BackupDir, $"{name}_*{ext}")
+            .Select(f => new FileInfo(f))
+            .OrderByDescending(f => f.LastWriteTime)
+            .Skip(_opt.KeepBackups)
+            .ToList();
+        foreach (var f in backups)
+        {
+            try { f.Delete(); _log?.Info($"오래된 백업 삭제: {f.Name}"); }
+            catch { /* 정리 실패 무시 */ }
+        }
+    }
+
+    private string DescribeRemoteFailure()
+    {
+        // 원인을 나눠 안내 (plan 3.1).
+        var remote = _opt.RemoteDbPath;
+        var server = ExtractServer(remote);
+        if (server is not null && !PingShareRoot(server))
+            return $"메인 PC에 연결할 수 없습니다.\n({server})\n\n" +
+                   "메인 PC 전원과 Tailscale 연결 상태를 확인하세요.";
+        return $"메인 PC의 DB 파일에 접근할 수 없습니다.\n{remote}\n\n" +
+               "공유 폴더 설정과 파일 위치를 확인하세요.";
+    }
+
+    private static string? ExtractServer(string uncPath)
+    {
+        // \\server\share\... → server
+        if (!uncPath.StartsWith(@"\\")) return null;
+        var rest = uncPath[2..];
+        int slash = rest.IndexOf('\\');
+        return slash > 0 ? rest[..slash] : rest;
+    }
+
+    private static bool PingShareRoot(string server)
+    {
+        try { return Directory.Exists($@"\\{server}"); }
+        catch { return false; }
+    }
+
+    private static bool IsUnlocked(string path)
+    {
+        try
+        {
+            using var s = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            return true;
+        }
+        catch { return false; }
+    }
+
+    private static async Task<byte[]> ComputeFileHashAsync(string path, CancellationToken ct)
+    {
+        await using var fs = new FileStream(path, FileMode.Open, FileAccess.Read,
+            FileShare.Read, 1024 * 1024, FileOptions.SequentialScan);
+        using var sha = SHA256.Create();
+        return await sha.ComputeHashAsync(fs, ct);
+    }
+
+    private static void TryDelete(string path)
+    {
+        try { if (File.Exists(path)) File.Delete(path); } catch { /* 무시 */ }
+    }
+}

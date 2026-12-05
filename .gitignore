@@ -7,3 +7,19 @@ document/*
 document/일정산/*
 # 일정산 매크로 원본은 대사 규칙 이식 기준이므로 git에 남김
 !document/일정산/modDailyClose.bas
+
+# .NET 빌드 산출물
+[Bb]in/
+[Oo]bj/
+publish/
+*.user
+
+# 프로그램 실행 중 생성되는 런타임 데이터 (로그·자체 DB·임시·업무 폴더)
+logs/
+temp/
+data/
+넣는곳/
+완료/
+
+# 개발 PC 빌드 우회 래퍼(소스로 재생성 가능). 이 PC에서 빌드하려면 CscHost.cs를 Framework csc로 컴파일.
+build/cschost/cschost.exe

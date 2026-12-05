@@ -1,0 +1,78 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>SmileStore.App</RootNamespace>
+    <AssemblyName>스마일상회</AssemblyName>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <!-- 디자이너를 쓰지 않는 커스텀 컨트롤 속성 직렬화 분석기 경고 억제 -->
+    <NoWarn>$(NoWarn);WFO1000</NoWarn>
+
+    <!-- self-contained 단일 exe 배포 기본값(publish 시 적용).
+         32비트(win-x86) : 판매박사와 같은 32비트 Firebird Embedded(fbembed.dll)를 쓰기 위함 (plan 3.2) -->
+    <RuntimeIdentifier>win-x86</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <SatelliteResourceLanguages>ko;en</SatelliteResourceLanguages>
+    <!-- Playwright 구동 파일(node.exe)은 win-x64용만 있다. 별도 프로세스로 돌므로 앱이 32비트여도
+         64비트 윈도우에서 그대로 동작한다. 지정하지 않으면 win-x86에선 윈도우용 node가 배포본에 빠진다. -->
+    <PlaywrightPlatform>win-x64</PlaywrightPlatform>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SmileStore.Core\SmileStore.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 파트너포탈 자동 다운로드 (헤드리스 Edge) -->
+    <PackageReference Include="Microsoft.Playwright" Version="1.65.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="appsettings.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
+  <!--
+    판매박사 DB 읽기용 Firebird 2.5 Embedded(32비트) 일체 (plan 3.2, lib\firebird-2.5.9-x86\README.md).
+    fbembed.dll은 icu*·intl\fbintl·msvcr80을 자기 폴더 기준으로 찾으므로
+    단일 exe 안에 넣지 않고(ExcludeFromSingleFile) exe 옆에 폴더 구조 그대로 둔다.
+  -->
+  <PropertyGroup>
+    <FbEmbedDir>$(MSBuildThisFileDirectory)..\..\lib\firebird-2.5.9-x86\</FbEmbedDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="$(FbEmbedDir)**\*" Exclude="$(FbEmbedDir)README.md">
+      <Link>%(RecursiveDir)%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+      <Visible>false</Visible>
+    </None>
+  </ItemGroup>
+  <!--
+    Playwright 구동 파일(.playwright\node, package)은 단일 exe 안에 묶이면 node.exe를 실행할 수 없으므로
+    exe 옆에 폴더로 두도록 단일 exe 묶음에서 뺀다. (패키지의 CopyPlaywrightFilesToOutput 작업 직후 표시 변경)
+  -->
+  <Target Name="PlaywrightOutsideSingleFile" AfterTargets="CopyPlaywrightFilesToOutput">
+    <ItemGroup>
+      <Content Update="@(Content)" Condition="'%(Content.NuGetPackageId)' == 'Microsoft.Playwright'">
+        <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      </Content>
+    </ItemGroup>
+  </Target>
+
+  <Target Name="WarnMissingFbEmbed" BeforeTargets="Build" Condition="!Exists('$(FbEmbedDir)fbembed.dll')">
+    <Warning Text="Firebird Embedded(fbembed.dll)가 lib\firebird-2.5.9-x86\ 에 없습니다. 판매박사 DB 읽기가 동작하지 않습니다. 해당 폴더의 README.md 참고." />
+  </Target>
+
+</Project>

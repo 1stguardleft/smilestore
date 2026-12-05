@@ -1,0 +1,91 @@
+using SmileStore.Core;
+using SmileStore.Core.Configuration;
+using SmileStore.Core.Logging;
+using SmileStore.Core.Storage;
+
+namespace SmileStore.App;
+
+/// <summary>
+/// 프로그램 전역에서 쓰는 설정·로그·DB·경로를 한곳에 모은 구성 루트.
+/// Program에서 1회 생성해 각 화면에 전달한다.
+/// </summary>
+public sealed class AppHost
+{
+    public AppConfig Config { get; }
+    public AppLog Log { get; }
+    public SmileDatabase Db { get; }
+    public SettingsRepository Settings { get; }
+
+    public string BaseDir { get; }
+    public string DataRootDir { get; }
+    public string InboxDir { get; }   // 넣는곳
+    public string DoneDir { get; }    // 완료
+    public string TempDir { get; }    // 판매박사 DB 복사본 등
+    public string DbBackupDir { get; }
+
+    public bool IsDevelopment => Config.IsDevelopment;
+
+    private AppHost(AppConfig config, AppLog log, SmileDatabase db, string baseDir, string dataRoot)
+    {
+        Config = config;
+        Log = log;
+        Db = db;
+        Settings = new SettingsRepository(db);
+        BaseDir = baseDir;
+        DataRootDir = dataRoot;
+        InboxDir = Path.Combine(dataRoot, "넣는곳");
+        DoneDir = Path.Combine(dataRoot, "완료");
+        TempDir = Path.Combine(baseDir, "temp");
+        DbBackupDir = Path.Combine(baseDir, "data", "backup");
+    }
+
+    /// <summary>프로그램 시작 시 1회: 설정 로드, 폴더·DB 준비, SQLite 백업.</summary>
+    public static AppHost Create()
+    {
+        CoreBootstrap.Initialize(); // CP949 등록
+
+        var baseDir = AppContext.BaseDirectory;
+        var config = AppConfigLoader.LoadDefault(baseDir);
+
+        var log = new AppLog(Path.Combine(baseDir, "logs"));
+
+        var db = new SmileDatabase(Path.Combine(baseDir, "data", "smilestore.db"));
+        db.EnsureCreated();
+
+        var settings = new SettingsRepository(db);
+        var dataRoot = settings.Get(SettingsRepository.KeyDataRootDir) ?? baseDir;
+
+        var host = new AppHost(config, log, db, baseDir, dataRoot);
+        Directory.CreateDirectory(host.InboxDir);
+        Directory.CreateDirectory(host.DoneDir);
+        Directory.CreateDirectory(host.TempDir);
+
+        // SQLite 자동 백업(날짜별, 30일 보관)
+        try { db.BackupDaily(host.DbBackupDir, keepDays: 30); }
+        catch (Exception ex) { log.Error("SQLite 백업 실패", ex); }
+
+        log.Info($"프로그램 시작 (환경={config.Environment})");
+        return host;
+    }
+
+    /// <summary>개발 환경이면 appsettings의 고정 경로, 운영이면 설정값의 판매박사 DB 경로.</summary>
+    public string? ResolvePanmaeDbPath()
+    {
+        if (IsDevelopment)
+        {
+            var p = Config.Development.PanmaeDbPath;
+            var resolved = Path.IsPathRooted(p) ? p : Path.GetFullPath(Path.Combine(BaseDir, p));
+            if (File.Exists(resolved)) return resolved;
+            // 빌드 출력 위치에 따라 상대경로 깊이가 달라지므로, 상위로 올라가며 db 폴더를 찾는다.
+            var fileName = Path.GetFileName(p);
+            var dir = new DirectoryInfo(BaseDir);
+            for (int i = 0; i < 8 && dir is not null; i++, dir = dir.Parent)
+            {
+                var candidate = Path.Combine(dir.FullName, "db", fileName);
+                if (File.Exists(candidate)) return candidate;
+            }
+            return resolved;
+        }
+        return Settings.Get(SettingsRepository.KeyPanmaeDbPath);
+    }
+}

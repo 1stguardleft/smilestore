@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <OutputType>Exe</OutputType>
+    <!-- 취소 토큰 분석 경고: 일부 테스트는 자체 토큰으로 취소 동작을 검증하므로 무시 -->
+    <NoWarn>$(NoWarn);xUnit1051</NoWarn>
+    <!-- 저장소 루트 경로를 테스트에서 샘플 파일 찾는 데 사용 -->
+    <RepoRoot>$(MSBuildThisFileDirectory)..\..\</RepoRoot>
+    <DefineConstants>$(DefineConstants)</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" Version="4.0.4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SmileStore.Core\SmileStore.Core.csproj" />
+  </ItemGroup>
+
+</Project>

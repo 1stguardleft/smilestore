@@ -1,0 +1,25 @@
+<Project>
+
+  <!--
+    개발 PC 빌드 우회 (Windows 10 20H2, CET 미완전 지원)
+
+    .NET 10 SDK의 네이티브 C# 컴파일러 호스트(csc.exe / VBCSCompiler.exe)는
+    CET 플래그가 박혀 있어 이 OS에서 실행 즉시 치명적 오류로 죽는다.
+    muxer 경유(`dotnet exec csc.dll`)는 정상 동작하므로,
+    build/cschost/cschost.exe 래퍼로 컴파일러 호출을 muxer로 넘긴다.
+
+    - UseSharedCompilation=false : CET가 박힌 VBCSCompiler.exe 빌드 서버를 쓰지 않음
+    - CscToolExe/CscToolPath      : 컴파일러를 래퍼 exe로 지정
+    - CscEnvironment              : 래퍼가 실행할 csc.dll / dotnet 호스트 경로 전달
+
+    래퍼 exe가 없는 환경(정상 CET 지원 PC 등)에서는 이 블록이 적용되지 않아
+    기본 동작을 그대로 사용한다.
+  -->
+  <PropertyGroup Condition="Exists('$(MSBuildThisFileDirectory)..\build\cschost\cschost.exe')">
+    <UseSharedCompilation>false</UseSharedCompilation>
+    <CscToolExe>cschost.exe</CscToolExe>
+    <CscToolPath>$(MSBuildThisFileDirectory)..\build\cschost</CscToolPath>
+    <CscEnvironment>ROSLYN_CSC_DLL=$(RoslynTargetsPath)\bincore\csc.dll;DOTNET_HOST_PATH=$(DOTNET_HOST_PATH)</CscEnvironment>
+  </PropertyGroup>
+
+</Project>

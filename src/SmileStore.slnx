@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="SmileStore.App/SmileStore.App.csproj" />
+  <Project Path="SmileStore.Core/SmileStore.Core.csproj" />
+  <Project Path="SmileStore.Tests/SmileStore.Tests.csproj" />
+</Solution>
