@@ -5,7 +5,8 @@ namespace SmileStore.App.Forms;
 
 /// <summary>
 /// 판매박사 DB 가져오기 진행 화면(진행률·취소).
-/// 별도 메뉴 없이, 일정산 실행 때 메인 PC DB가 더 최신이면 이 창이 떠서 바로 가져온다(요구사항 4·5.3).
+/// 별도 메뉴 없이 일정산 실행 때마다 이 창이 떠서 메인 PC DB를 무조건 가져온다(요구사항 4·5.3).
+/// 가져오지 못하면 일정산은 실패로 끝난다 — 실패 사유는 <see cref="ErrorMessage"/>로 넘기고 화면 안내는 호출 측이 한다.
 /// </summary>
 public sealed class DbPullForm : Form
 {
@@ -19,6 +20,9 @@ public sealed class DbPullForm : Form
     /// <summary>가져오기(교체)가 끝까지 성공했는지.</summary>
     public bool Succeeded { get; private set; }
 
+    /// <summary>실패·취소 사유(쉬운 말). 성공이면 null.</summary>
+    public string? ErrorMessage { get; private set; }
+
     public DbPullForm(AppHost host)
     {
         _host = host;
@@ -30,7 +34,7 @@ public sealed class DbPullForm : Form
         MaximizeBox = false;
         MinimizeBox = false;
 
-        _status.Text = "메인 PC에 더 최신 판매박사 DB가 있어 먼저 가져옵니다.\n잠시 기다려 주세요.";
+        _status.Text = "메인 PC에서 판매박사 DB를 가져옵니다.\n잠시 기다려 주세요.";
         _cancel.Click += (_, _) => _cts?.Cancel();
 
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, FlowDirection = FlowDirection.RightToLeft, Height = 52, Padding = new Padding(10) };
@@ -68,8 +72,7 @@ public sealed class DbPullForm : Form
         var opt = BuildOptions(_host);
         if (opt is null)
         {
-            Ui.Warn(this, "설정에서 판매박사 DB 경로와 메인 PC 공유 경로를 먼저 입력해 주세요.");
-            Close();
+            Fail("설정에 판매박사 DB 경로 또는 메인 PC 공유 경로가 없습니다.\n설정에서 먼저 입력해 주세요.");
             return;
         }
 
@@ -82,18 +85,10 @@ public sealed class DbPullForm : Form
             svc.CheckPreconditions();
             cmp = svc.GetComparison();
         }
-        catch (DbPullException ex) { Ui.Warn(this, ex.Message); Close(); return; }
-        catch (Exception ex) { _host.Log.Error("DB 가져오기 점검", ex); Ui.Error(this, ex.Message); Close(); return; }
+        catch (DbPullException ex) { Fail(ex.Message); return; }
+        catch (Exception ex) { _host.Log.Error("DB 가져오기 점검", ex); Fail(ex.Message); return; }
 
-        // 이 PC DB가 더 최신이면 덮어쓰기 전에 반드시 확인 (요구사항 4)
-        if (cmp.LocalIsNewer)
-        {
-            var warn = $"메인 PC DB : {cmp.RemoteModified:yyyy-MM-dd HH:mm}\n" +
-                       $"이 PC DB   : {cmp.LocalModified:yyyy-MM-dd HH:mm}\n\n" +
-                       "[주의] 이 PC의 DB가 더 최신입니다!\n덮어쓰면 이 PC에서 작업한 내용이 사라질 수 있습니다.\n\n그래도 메인 PC DB로 교체할까요?";
-            if (!Ui.Confirm(this, warn)) { Close(); return; }
-        }
-
+        _host.Log.Info($"DB 가져오기 시작: 메인 PC {cmp.RemoteModified:yyyy-MM-dd HH:mm} / 이 PC {cmp.LocalModified:yyyy-MM-dd HH:mm}");
         _status.Text = $"메인 PC DB({cmp.RemoteModified:M월 d일 HH:mm})를 가져오는 중입니다...\n기존 DB는 백업 폴더에 보관됩니다.";
 
         // 2) 복사 실행
@@ -112,7 +107,7 @@ public sealed class DbPullForm : Form
             var result = await svc.RunAsync(progress, _cts.Token);
             if (result.Outcome == DbPullOutcome.Canceled)
             {
-                Ui.Info(this, "가져오기를 취소했습니다. 기존 DB는 그대로 있습니다.");
+                ErrorMessage = "DB 가져오기를 취소했습니다.";
             }
             else
             {
@@ -120,8 +115,8 @@ public sealed class DbPullForm : Form
                 Succeeded = true;
             }
         }
-        catch (DbPullException ex) { Ui.Warn(this, ex.Message); }
-        catch (Exception ex) { _host.Log.Error("DB 가져오기", ex); Ui.Error(this, ex.Message); }
+        catch (DbPullException ex) { ErrorMessage = ex.Message; }
+        catch (Exception ex) { _host.Log.Error("DB 가져오기", ex); ErrorMessage = ex.Message; }
         finally
         {
             _running = false;
@@ -129,6 +124,12 @@ public sealed class DbPullForm : Form
             _cts?.Dispose();
             _cts = null;
         }
+        Close();
+    }
+
+    private void Fail(string message)
+    {
+        ErrorMessage = message;
         Close();
     }
 }

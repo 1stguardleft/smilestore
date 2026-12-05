@@ -4,6 +4,7 @@ using SmileStore.Core.DailyClose;
 using SmileStore.Core.DbPull;
 using SmileStore.Core.Excel;
 using SmileStore.Core.Firebird;
+using SmileStore.Core.IO;
 using SmileStore.Core.Portal;
 using SmileStore.Core.Reconcile;
 using SmileStore.Core.Storage;
@@ -67,7 +68,7 @@ public sealed class DailyCloseView : UserControl
         root.Controls.Add(BuildReminder());
         root.Controls.Add(BuildPrepHeader());
         root.Controls.Add(BuildSourceCard(_panCheck, "판매박사 전표",
-            "판매박사 DB에서 그날 세븐일레븐 판매 전표를 한꺼번에 가져옵니다. 메인 PC DB가 더 최신이면 먼저 가져옵니다.", _panMeta, _panState, null));
+            "판매박사 DB에서 그날 세븐일레븐 판매 전표를 한꺼번에 가져옵니다. 실행할 때마다 메인 PC DB를 먼저 가져옵니다.", _panMeta, _panState, null));
         root.Controls.Add(BuildSourceCard(_sevCheck, "세븐일레븐 입고 · 반품",
             "코리아세븐 파트너포탈에 자동으로 로그인해 내려받습니다.", _sevMeta, _sevState, _connTest));
         root.Controls.Add(BuildBottomBar());
@@ -253,6 +254,7 @@ public sealed class DailyCloseView : UserControl
         }
 
         var date = DateOnly.FromDateTime(_date.Value.Date);
+        if (!CheckFilesClosed(date, includePortal: true, includeResult: false)) return;
         var oldText = _connTest.Text;
         _connTest.Enabled = false;
         _run.Enabled = false;
@@ -291,54 +293,49 @@ public sealed class DailyCloseView : UserControl
     }
 
     /// <summary>
-    /// 판매박사 DB를 읽기 전에 메인 PC DB가 더 최신인지 확인하고, 그렇다면 먼저 가져온다(요구사항 5.3).
-    /// false면 정산을 하지 않는다(사용자가 중단 선택).
+    /// 판매박사 DB를 읽기 전에 메인 PC DB를 무조건 가져온다(요구사항 5.3).
+    /// 가져오지 못하면(설정 없음·연결 안 됨·판매박사 실행 중·복사 실패·취소) 일정산은 실패 — 안내 후 false.
     /// </summary>
-    private bool EnsureLatestDb()
+    private bool PullFromMainPc()
     {
-        var local = _host.ResolvePanmaeDbPath();
-        string LocalTime() => !string.IsNullOrWhiteSpace(local) && File.Exists(local)
-            ? File.GetLastWriteTime(local).ToString("yyyy-MM-dd HH:mm") : "알 수 없음";
-
-        var opt = DbPullForm.BuildOptions(_host);
-        if (opt is null)
-            return Ui.Confirm(this,
-                "메인 PC 공유 경로가 설정되어 있지 않아 최신 DB인지 확인할 수 없습니다.\n\n" +
-                $"이 PC의 판매박사 DB(수정 {LocalTime()})로 그대로 정산할까요?");
-
-        DbCompareInfo cmp;
-        try
-        {
-            cmp = new DbPullService(opt, _host.Log).GetComparison();
-        }
-        catch (Exception ex)
-        {
-            _host.Log.Warn($"최신 DB 확인 실패: {ex.Message}");
-            return Ui.Confirm(this,
-                "메인 PC에 연결할 수 없어 최신 DB인지 확인하지 못했습니다.\n(메인 PC 전원 · Tailscale · 공유 설정 확인)\n\n" +
-                $"이 PC의 판매박사 DB(수정 {LocalTime()})로 그대로 정산할까요?");
-        }
-
-        if (!cmp.RemoteIsNewer)
-        {
-            _host.Log.Info($"최신 DB 확인: 이 PC DB가 최신 ({cmp.LocalModified:yyyy-MM-dd HH:mm})");
-            return true;
-        }
-
-        _bottomHint.Text = "메인 PC에서 최신 판매박사 DB를 가져오는 중입니다...";
+        _bottomHint.Text = "메인 PC에서 판매박사 DB를 가져오는 중입니다...";
         bool ok;
+        string? error;
         using (var f = new DbPullForm(_host))
         {
             f.ShowDialog(this);
             ok = f.Succeeded;
+            error = f.ErrorMessage;
         }
         RefreshState();
         if (ok) return true;
 
-        return Ui.Confirm(this,
-            "최신 판매박사 DB를 가져오지 못했습니다.\n\n" +
-            $"이 PC에 있는 DB(수정 {LocalTime()})로 그대로 정산할까요?\n" +
-            "(메인 PC에서 고친 전표가 반영되지 않았을 수 있습니다)");
+        _host.Log.Warn($"일정산 실패 - 메인 PC DB 가져오기 실패: {error}");
+        Ui.Warn(this,
+            "메인 PC에서 판매박사 DB를 가져오지 못해 일정산을 할 수 없습니다.\n\n" +
+            $"{error}\n\n" +
+            "문제를 해결한 뒤 다시 실행해 주세요.");
+        return false;
+    }
+
+    /// <summary>
+    /// 이번 실행에서 덮어쓸 엑셀(포탈 자료·일정산 결과)이 엑셀에 열려 있는지 확인한다.
+    /// 열려 있으면 쉬운 말로 안내하고 false.
+    /// </summary>
+    private bool CheckFilesClosed(DateOnly date, bool includePortal, bool includeResult)
+    {
+        var paths = new List<string>();
+        if (includePortal)
+            paths.Add(Path.Combine(_host.DataRootDir, "완료", date.ToString("yyyy-MM-dd"),
+                $"세븐일레븐_직납매입매출_점포별_{date:yyyy-MM-dd}.xlsx"));
+        if (includeResult)
+            paths.Add(new DailyCloseService(_host.Db, _host.DataRootDir, _host.Log).ResultExcelPath(date));
+
+        var open = paths.FirstOrDefault(FileGuard.IsLocked);
+        if (open is null) return true;
+        _host.Log.Warn($"엑셀이 열려 있어 실행하지 않음: {open}");
+        Ui.Warn(this, FileGuard.OpenFileMessage(open));
+        return false;
     }
 
     private async void OnRun(object? sender, EventArgs e)
@@ -350,18 +347,35 @@ public sealed class DailyCloseView : UserControl
         _bottomHint.Text = "자료를 가져오는 중입니다...";
         try
         {
-            // 판매박사 DB를 읽기 전에 최신 DB 확인·가져오기 (운영 모드, 자동 경로일 때만)
-            if (!_useExcel && !_host.IsDevelopment && !EnsureLatestDb())
+            // 덮어쓸 결과·포탈 엑셀이 열려 있으면 오래 기다리기 전에 바로 안내
+            if (!CheckFilesClosed(date, includePortal: !_useExcel, includeResult: true))
             {
-                _bottomHint.Text = "정산을 취소했습니다.";
+                _bottomHint.Text = "열려 있는 엑셀을 닫은 뒤 다시 실행해 주세요.";
+                return;
+            }
+
+            // 판매박사 DB를 읽기 전에 메인 PC DB를 무조건 가져온다. 못 가져오면 일정산 실패.
+            // (개발 모드는 메인 PC가 없으므로 db 폴더 파일 사용, 엑셀 직접 넣기는 DB를 읽지 않음)
+            if (!_useExcel && !_host.IsDevelopment && !PullFromMainPc())
+            {
+                _bottomHint.Text = "일정산 실패 — 메인 PC DB를 가져오지 못했습니다.";
                 return;
             }
             _bottomHint.Text = "자료를 가져오는 중입니다...";
 
+            var (pan, panmaeTime, zeroInfo) = await Task.Run(() => GatherPan(date));
+
+            // 판매박사 전표가 0건이면 오래된 DB를 읽었을 수 있으므로, 어느 DB인지 보여 주고 확인
+            if (zeroInfo is not null && !Ui.Confirm(this, zeroInfo))
+            {
+                _bottomHint.Text = "정산을 취소했습니다.";
+                return;
+            }
+            _bottomHint.Text = "세븐일레븐 자료를 가져오는 중입니다...";
+
             DailyCloseOutput? output = null;
             await Task.Run(() =>
             {
-                var (pan, panmaeTime) = GatherPan(date);
                 var sev = GatherSev(date);
                 var svc = new DailyCloseService(_host.Db, _host.DataRootDir, _host.Log);
                 output = svc.Run(date, pan, sev, panmaeTime);
@@ -389,7 +403,8 @@ public sealed class DailyCloseView : UserControl
         }
     }
 
-    private (IReadOnlyList<PanRow> pan, DateTime? time) GatherPan(DateOnly date)
+    /// <returns>전표, DB 수정 시각, 0건일 때 사용자에게 보여 줄 확인 문구(아니면 null).</returns>
+    private (IReadOnlyList<PanRow> pan, DateTime? time, string? zeroInfo) GatherPan(DateOnly date)
     {
         if (!_useExcel)
         {
@@ -405,10 +420,24 @@ public sealed class DailyCloseView : UserControl
             var reader = new PanmaeDbReader(new PanmaeDbOptions
             {
                 SourceDbPath = dbPath,
-                TempDir = _host.TempDir,
                 ClientLibrary = fbembed,
             }, _host.Log);
-            return (reader.ReadForDate(date), reader.GetSourceModified());
+            // DB를 열면 Firebird가 내부 정보를 기록해 파일 수정 시각이 바뀌므로, 읽기 전에 기준 시각을 잡는다
+            var modified = reader.GetSourceModified();
+            var rows = reader.ReadForDate(date);
+            string? zeroInfo = null;
+            if (rows.Count == 0)
+            {
+                var last = reader.LastSlipDate is { } l ? $"{l:yyyy-MM-dd}" : "알 수 없음";
+                zeroInfo =
+                    $"판매박사 DB에 {date:M월 d일} 세븐일레븐 전표가 0건입니다.\n\n" +
+                    $"읽은 DB : {reader.SourceDbPath}\n" +
+                    $"DB 수정 시각 : {modified:yyyy-MM-dd HH:mm}\n" +
+                    $"이 DB의 마지막 전표 날짜 : {last}\n\n" +
+                    "마지막 전표 날짜가 정산일보다 이르면 오래된 DB를 읽은 것입니다.\n" +
+                    "그래도 이대로 정산할까요?";
+            }
+            return (rows, modified, zeroInfo);
         }
 
         var scan = ScanInbox();
@@ -416,7 +445,7 @@ public sealed class DailyCloseView : UserControl
             throw new ReconcileException("넣는곳에 판매박사 자료 엑셀이 없습니다.\n판매박사 전표 목록을 넣어 주세요.");
         if (scan.pan.Count > 1)
             throw new ReconcileException("판매박사 자료 엑셀이 여러 개입니다.\n이번 정산 대상 1개만 남겨 주세요.");
-        return (ExcelInputReader.ReadPan(scan.pan[0]), File.GetLastWriteTime(scan.pan[0]));
+        return (ExcelInputReader.ReadPan(scan.pan[0]), File.GetLastWriteTime(scan.pan[0]), null);
     }
 
     private IReadOnlyList<SevRow> GatherSev(DateOnly date)

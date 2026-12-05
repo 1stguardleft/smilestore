@@ -1,5 +1,6 @@
 using Microsoft.Playwright;
 using SmileStore.Core.Excel;
+using SmileStore.Core.IO;
 using SmileStore.Core.Logging;
 using SmileStore.Core.Portal;
 using SmileStore.Core.Reconcile;
@@ -219,6 +220,8 @@ public sealed class PlaywrightSevenDownloader : ISevenDataProvider
             Directory.CreateDirectory(dayFolder);
             var ext = Path.GetExtension(download.SuggestedFilename);
             var saved = Path.Combine(dayFolder, $"세븐일레븐_직납매입매출_점포별_{targetDate:yyyy-MM-dd}{(string.IsNullOrEmpty(ext) ? ".xlsx" : ext)}");
+            if (FileGuard.IsLocked(saved))
+                throw new SevenDataException(FileGuard.OpenFileMessage(saved));
             await download.SaveAsAsync(saved);
             _log?.Info($"파트너포탈 엑셀 저장: {saved} (원래 이름 {download.SuggestedFilename})");
 

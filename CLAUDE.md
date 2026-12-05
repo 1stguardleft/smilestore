@@ -49,7 +49,7 @@ dotnet exec SmileStore.Tests/bin/Debug/net10.0-windows/SmileStore.Tests.dll
 - 세븐 입고/반품 = 코리아세븐 **파트너포탈** 자동 다운로드(헤드리스 Edge). 넥사크로 화면이라 컴포넌트 이름으로 조작:
   직납 매입 매출 조회(PPOD0125) › 점포별 탭 엑셀(점포 1행에 입고·반품 금액이 열로). 구조는 `analysis.txt` 4.6.
 - 자동이 안 될 때만 "넣는곳 엑셀" 대체(plan 3.3). 엑셀 직접 넣기를 기본 경로로 만들지 않는다.
-- 판매박사 DB 가져오기는 **별도 메뉴 없음**: 일정산 실행 때 DB를 읽기 전에 메인 PC DB가 더 최신이면 자동으로 가져온다(`DailyCloseView.EnsureLatestDb`).
+- 판매박사 DB 가져오기는 **별도 메뉴 없음**: 일정산 실행 때마다 DB를 읽기 전에 메인 PC DB를 무조건 가져오고, 못 가져오면 일정산 실패(`DailyCloseView.PullFromMainPc`).
 - 개발 모드(appsettings.json `Environment=Development`)는 메인 PC 연결·가져오기·최신 DB 확인을 건너뛰고 db 폴더 파일을 쓴다.
 
 ## 규칙

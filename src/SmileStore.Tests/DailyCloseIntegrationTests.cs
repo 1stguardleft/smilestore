@@ -70,4 +70,36 @@ public sealed class DailyCloseIntegrationTests : IDisposable
         cmd.CommandText = "SELECT COUNT(*) FROM close_result";
         Assert.Equal(66L, (long)cmd.ExecuteScalar()!);
     }
+
+    [Fact]
+    public void 결과엑셀이_열려있으면_쉬운안내로_중단하고_기록도_남기지_않음()
+    {
+        var date = new DateOnly(2026, 11, 26);
+        var svc = new DailyCloseService(_db, _root);
+        var outPath = svc.ResultExcelPath(date);
+        Directory.CreateDirectory(Path.GetDirectoryName(outPath)!);
+        File.WriteAllText(outPath, "x");
+
+        var pan = new List<PanRow> { new("New Wave 명동점 64397", 1000, date, "세븐일레븐") };
+        var sev = new List<SevRow> { new("64397", "New Wave 명동점", date, "입고", 0, 1000, null) };
+
+        // 엑셀이 파일을 연 것처럼 잠가 둔다
+        using (new FileStream(outPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Assert.True(SmileStore.Core.IO.FileGuard.IsLocked(outPath));
+            var ex = Assert.Throws<ReconcileException>(() => svc.Run(date, pan, sev, null));
+            Assert.Contains("엑셀에 열려 있어", ex.Message);
+            Assert.Contains("일정산결과_2026-11-26.xlsx", ex.Message);
+        }
+
+        using var conn = _db.OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT COUNT(*) FROM close_run WHERE close_date = '2026-11-26'";
+        Assert.Equal(0L, (long)cmd.ExecuteScalar()!);
+
+        // 닫으면 정상 실행
+        Assert.False(SmileStore.Core.IO.FileGuard.IsLocked(outPath));
+        var output = svc.Run(date, pan, sev, null);
+        Assert.True(File.Exists(output.ExcelPath));
+    }
 }

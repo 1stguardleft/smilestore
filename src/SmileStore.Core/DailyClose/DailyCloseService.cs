@@ -1,4 +1,5 @@
 using SmileStore.Core.Excel;
+using SmileStore.Core.IO;
 using SmileStore.Core.Logging;
 using SmileStore.Core.Reconcile;
 using SmileStore.Core.Storage;
@@ -56,14 +57,30 @@ public sealed class DailyCloseService
     {
         _log?.Info($"일정산 시작 {date:yyyy-MM-dd} (판매박사 {panRows.Count}행 / 세븐 {sevRows.Count}행)");
 
+        // 결과 엑셀이 열려 있으면 저장 전에 멈춘다(결과 기록도 남기지 않음)
+        var outPath = ResultExcelPath(date);
+        if (FileGuard.IsLocked(outPath))
+        {
+            _log?.Warn($"결과 엑셀이 열려 있어 중단: {outPath}");
+            throw new ReconcileException(FileGuard.OpenFileMessage(outPath));
+        }
+
         var result = _engine.Run(panRows, sevRows, date);
 
         var repo = new CloseRepository(_db);
         repo.ApplyMemos(date, result.Rows);     // 기존 확인메모 유지
         var runId = repo.SaveResult(result, panmaeDbTime);
 
-        var outPath = ResultExcelPath(date);
-        ResultExcelWriter.Write(outPath, result, panRows, sevRows, panmaeDbTime);
+        try
+        {
+            ResultExcelWriter.Write(outPath, result, panRows, sevRows, panmaeDbTime);
+        }
+        catch (IOException ex) when (FileGuard.IsLocked(outPath))
+        {
+            // 확인 직후 사용자가 파일을 연 경우
+            _log?.Warn($"결과 엑셀 저장 실패(파일 열림): {ex.Message}");
+            throw new ReconcileException(FileGuard.OpenFileMessage(outPath));
+        }
 
         _log?.Info($"일정산 완료 {date:yyyy-MM-dd} : 전체 {result.Summary.Total}, " +
                    $"확인 필요 {result.Summary.CheckCount} → {outPath}");
