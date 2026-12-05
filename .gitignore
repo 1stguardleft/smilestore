@@ -1,0 +1,9 @@
+# 판매박사 DB (대용량, 거래 데이터 포함) - git에 올리지 않음
+db/
+
+# 업무 자료 (샘플 엑셀, 매장 연락처 등 실제 거래 데이터 포함) - git에 올리지 않음
+document/*
+!document/일정산/
+document/일정산/*
+# 일정산 매크로 원본은 대사 규칙 이식 기준이므로 git에 남김
+!document/일정산/modDailyClose.bas
