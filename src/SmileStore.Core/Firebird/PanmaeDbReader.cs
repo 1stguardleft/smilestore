@@ -94,10 +94,15 @@ public sealed class PanmaeDbReader
 
         using var cmd = conn.CreateCommand();
         cmd.Transaction = tx;
-        // 한글 리터럴(Charset NONE 파라미터) 인코딩 문제를 피하려고 업체구분/전표구분은
-        // 코드에서 거르고, 날짜(숫자형)만 파라미터로 건다.
+        // 한글 칸은 OCTETS로 바꿔 원래 바이트(CP949) 그대로 받는다.
+        // Charset NONE 문자열은 FirebirdClient가 'PC의 Windows 기본 코드페이지'로 해석하므로
+        // 한국어 Windows(949)와 영문 Windows(1252)에서 결과가 달라진다(사무 PC 0건 원인, 2026-12-06).
+        // 업체구분/전표구분은 코드에서 거르고, 날짜(숫자형)만 파라미터로 건다.
         cmd.CommandText = """
-            SELECT GOGAEK_NAME, GOGUBUN, JUNPU_GUBUN, PANMAEPAY, PANMAEDATE
+            SELECT CAST(GOGAEK_NAME AS VARCHAR(50) CHARACTER SET OCTETS),
+                   CAST(GOGUBUN     AS VARCHAR(30) CHARACTER SET OCTETS),
+                   CAST(JUNPU_GUBUN AS VARCHAR(20) CHARACTER SET OCTETS),
+                   PANMAEPAY, PANMAEDATE
               FROM PANMAETOP
              WHERE PANMAEDATE >= @from AND PANMAEDATE < @to
             """;
