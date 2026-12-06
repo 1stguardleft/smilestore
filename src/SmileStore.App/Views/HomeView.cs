@@ -117,7 +117,7 @@ public sealed class HomeView : UserControl
         {
             var cell = new DayCell { Dock = DockStyle.Fill, Margin = new Padding(0) };
             cell.Picked += (s, _) => OnPickDay(((DayCell)s!).Date);
-            cell.CheckClicked += (s, _) => OpenResultExcel(((DayCell)s!).Date);
+            cell.CheckClicked += (s, _) => OpenResult(((DayCell)s!).Date);
             _cells[i] = cell;
             grid.Controls.Add(cell, i % 7, 1 + i / 7);
         }
@@ -167,7 +167,7 @@ public sealed class HomeView : UserControl
 
         panel.Controls.Add(SectionTitle("일정산"));
         panel.Controls.Add(_closePill);
-        _closePill.Click += (_, _) => { if (_pillOpensExcel) OpenResultExcel(_selected); };
+        _closePill.Click += (_, _) => { if (_pillOpensExcel) OpenResult(_selected); };
         _closeInfo.MaximumSize = new Size(inner, 0);
         panel.Controls.Add(_closeInfo);
 
@@ -266,23 +266,14 @@ public sealed class HomeView : UserControl
         UpdateKindTabs();
     }
 
-    private bool _pillOpensExcel; // 오른쪽 '확인 필요' 표시를 누르면 결과 엑셀 열기
+    private bool _pillOpensExcel; // 오른쪽 '확인 필요' 표시를 누르면 그 날짜 일정산 조회 화면으로 이동
 
-    /// <summary>그 날짜의 일정산 결과 엑셀(완료\yyyy-MM-dd\일정산결과_yyyy-MM-dd.xlsx)을 연다.</summary>
-    private void OpenResultExcel(DateOnly date)
+    /// <summary>그 날짜의 일정산 조회 화면(결과 엑셀을 결과 화면 모양으로)으로 이동한다.</summary>
+    private void OpenResult(DateOnly date)
     {
-        Ui.RunSafe(this, _host.Log, "결과 엑셀 열기", () =>
-        {
-            var path = new DailyCloseService(_host.Db, _host.DataRootDir, _host.Log).ResultExcelPath(date);
-            if (!File.Exists(path))
-            {
-                _host.Log.Info($"홈 달력에서 결과 엑셀 열기 - 파일 없음: {path}");
-                Ui.Warn(this, $"{date:M월 d일} 결과 엑셀이 아직 없어요.\n다음 일정산을 하면 만들어져요.");
-                return;
-            }
-            _host.Log.Info($"홈 달력에서 결과 엑셀 열기: {path}");
-            Ui.OpenFile(path);
-        });
+        // 결과 엑셀이 없는 날은 조회 화면이 쉬운 안내를 보여 준다
+        _host.Log.Info($"홈 달력에서 확인 필요 클릭 → 일정산 조회 {date:yyyy-MM-dd}");
+        Ui.RunSafe(this, _host.Log, "일정산 조회 열기", () => _shell.ShowDailyCloseLookup(date));
     }
 
     private void UpdateRight()
@@ -297,7 +288,7 @@ public sealed class HomeView : UserControl
             if (v.CheckCount > 0)
             {
                 _closePill.Set($"확인 필요 {v.CheckCount}건  ›", AppStyle.CheckRedText, AppStyle.CheckRedBg);
-                _closeInfo.Text = $"이 날짜 {v.Total}건 중 메모가 비어 있는 확인 필요 건이 {v.CheckCount}건 있어요.\n‘확인 필요’를 누르면 이 날짜 결과 엑셀이 열려요.";
+                _closeInfo.Text = $"이 날짜 {v.Total}건 중 메모가 비어 있는 확인 필요 건이 {v.CheckCount}건 있어요.\n‘확인 필요’를 누르면 이 날짜 일정산 결과를 볼 수 있어요.";
                 pillOpens = true;
             }
             else

@@ -54,6 +54,61 @@ public sealed class SmileDatabase
         AddColumnIfMissing(conn, "close_result", "pan_date", "TEXT");   // 출고일
         AddColumnIfMissing(conn, "close_result", "sev_date", "TEXT");   // 입고일
         AddColumnIfMissing(conn, "close_result", "memo_key", "TEXT");
+        // 확인 완료 체크(2026-12-06) : 확인 필요 건을 사무원이 확인했다고 표시. 같은 건 키로 이어짐
+        AddColumnIfMissing(conn, "close_item_memo", "confirmed", "INTEGER NOT NULL DEFAULT 0");
+        MigrateItemMemoKeys(conn);
+    }
+
+    /// <summary>
+    /// 확인메모 키 바꾸기(2026-12-06) : 예전 키 "점포|구분|출고일(yyyyMMdd 또는 -)|입고일|판매박사금액|세븐금액"을
+    /// 판매박사 쪽 "점포|구분|P|yyyy-MM-dd", 세븐 쪽 "점포|구분|S|yyyy-MM-dd" 키로 옮긴다(이미 새 키가 있으면 새 키 유지).
+    /// 예전 키가 없으면 아무 일도 하지 않으므로 매번 불러도 안전하다.
+    /// </summary>
+    private static void MigrateItemMemoKeys(SqliteConnection conn)
+    {
+        var old = new List<(string Key, string Store, string Kind, string Memo, string? CloseDate, string Updated, long Confirmed)>();
+        using (var q = conn.CreateCommand())
+        {
+            q.CommandText = "SELECT memo_key, store_code, kind, COALESCE(memo, ''), close_date, updated_at, confirmed FROM close_item_memo";
+            using var r = q.ExecuteReader();
+            while (r.Read())
+            {
+                var key = r.GetString(0);
+                if (key.Split('|').Length != 6) continue; // 새 키(4칸)는 건너뜀
+                old.Add((key, r.GetString(1), r.GetString(2), r.GetString(3), r.IsDBNull(4) ? null : r.GetString(4), r.GetString(5), r.GetInt64(6)));
+            }
+        }
+        if (old.Count == 0) return;
+
+        using var tx = conn.BeginTransaction();
+        foreach (var o in old)
+        {
+            var parts = o.Key.Split('|');
+            foreach (var (side, raw) in new[] { ("P", parts[2]), ("S", parts[3]) })
+            {
+                if (!DateOnly.TryParseExact(raw, "yyyyMMdd", out var d)) continue;
+                using var ins = conn.CreateCommand();
+                ins.Transaction = tx;
+                ins.CommandText = """
+                    INSERT OR IGNORE INTO close_item_memo (memo_key, store_code, kind, memo, close_date, updated_at, confirmed)
+                    VALUES ($k, $c, $kind, $m, $d, $u, $f)
+                    """;
+                ins.Parameters.AddWithValue("$k", $"{parts[0]}|{parts[1]}|{side}|{d:yyyy-MM-dd}");
+                ins.Parameters.AddWithValue("$c", o.Store);
+                ins.Parameters.AddWithValue("$kind", o.Kind);
+                ins.Parameters.AddWithValue("$m", o.Memo);
+                ins.Parameters.AddWithValue("$d", (object?)o.CloseDate ?? DBNull.Value);
+                ins.Parameters.AddWithValue("$u", o.Updated);
+                ins.Parameters.AddWithValue("$f", o.Confirmed);
+                ins.ExecuteNonQuery();
+            }
+            using var del = conn.CreateCommand();
+            del.Transaction = tx;
+            del.CommandText = "DELETE FROM close_item_memo WHERE memo_key = $k";
+            del.Parameters.AddWithValue("$k", o.Key);
+            del.ExecuteNonQuery();
+        }
+        tx.Commit();
     }
 
     private static void AddColumnIfMissing(SqliteConnection conn, string table, string column, string type)

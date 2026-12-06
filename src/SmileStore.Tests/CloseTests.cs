@@ -100,6 +100,119 @@ public sealed class CloseTests : IDisposable
     }
 
     [Fact]
+    public void 확인완료_체크는_다음정산에도_이어지고_달력에서_확인필요에서_빠진다()
+    {
+        var repo = new CloseRepository(_db);
+        var engine = new MatchReconcileEngine();
+        var pan = new[] { new PanRow("A 100", 10000, new DateOnly(2026, 12, 2), "세븐일레븐") };
+        var sev = new[] { new SevRow("100", "A점", new DateOnly(2026, 12, 2), "입고", 1, 9000, null) };
+        var result = engine.Run(pan, sev, new ClosePeriod(new DateOnly(2026, 12, 3), new DateOnly(2026, 12, 2)));
+        repo.SaveResult(result, null);
+        var row = result.Rows.Single();
+        Assert.Equal(1, repo.GetMonthStatuses(2026, 12)[new DateOnly(2026, 12, 2)].CheckCount);
+
+        repo.SetConfirmed(result.CloseDate, row, true);
+        Assert.Equal(0, repo.GetMonthStatuses(2026, 12)[new DateOnly(2026, 12, 2)].CheckCount);
+
+        // 메모를 쓰고 지워도 확인 완료는 남는다
+        repo.SaveMemo(result.CloseDate, row, "확인함");
+        repo.DeleteMemo(result.CloseDate, row);
+
+        var next = engine.Run(pan, sev, new ClosePeriod(new DateOnly(2026, 12, 4), new DateOnly(2026, 12, 3)));
+        repo.SaveResult(next, null);
+        repo.ApplyMemos(next.CloseDate, next.Rows);
+        Assert.True(next.Rows.Single().Confirmed);
+        Assert.Equal("", next.Rows.Single().Memo);
+        Assert.Equal(0, repo.GetMonthStatuses(2026, 12)[new DateOnly(2026, 12, 2)].CheckCount);
+
+        repo.SetConfirmed(next.CloseDate, next.Rows.Single(), false);
+        Assert.Equal(1, repo.GetMonthStatuses(2026, 12)[new DateOnly(2026, 12, 2)].CheckCount);
+    }
+
+    [Fact]
+    public void 짝이_바뀌어도_메모는_이어지고_상태는_대사결과대로()
+    {
+        var repo = new CloseRepository(_db);
+        var engine = new MatchReconcileEngine();
+        DateOnly D(int d) => new(2026, 12, d);
+        var pan = new[] { new PanRow("A 100", 10000, D(2), "세븐일레븐") };
+        var sevOther = new SevRow("900", "Z점", D(2), "입고", 1, 1000, null); // 세븐 자료가 비지 않게
+
+        // 12/3 정산 : 세븐에 아직 없음 → 메모
+        var first = engine.Run(pan, [sevOther], new ClosePeriod(D(3), D(2)));
+        repo.SaveResult(first, null);
+        var row1 = first.Rows.Single(r => r.StoreCode == "100");
+        Assert.Equal(ReconcileStatus.세븐에없음, row1.Status);
+        repo.SaveMemo(first.CloseDate, row1, "점주 입고 누락, 전화함");
+
+        // 12/4 정산 : 점주가 12/3 입고로 넣어 짝이 맞음 → 상태는 일치, 메모는 이어짐
+        var sev = new[] { sevOther, new SevRow("100", "A점", D(3), "입고", 1, 10000, null) };
+        var next = engine.Run(pan, sev, new ClosePeriod(D(4), D(3)));
+        repo.SaveResult(next, null);
+        repo.ApplyMemos(next.CloseDate, next.Rows);
+        var row2 = next.Rows.Single(r => r.StoreCode == "100");
+        Assert.Equal(ReconcileStatus.일치, row2.Status);
+        Assert.Equal("점주 입고 누락, 전화함", row2.Memo);
+    }
+
+    [Fact]
+    public void 확인완료는_새로_짝이된_쪽이_확인되지_않았으면_다시_확인필요()
+    {
+        var repo = new CloseRepository(_db);
+        var engine = new MatchReconcileEngine();
+        DateOnly D(int d) => new(2026, 12, d);
+        var sev = new[] { new SevRow("100", "A점", D(2), "입고", 1, 9000, null) };
+
+        // 판매박사 전표 없음 → 확인 완료 체크
+        var first = engine.Run([new PanRow("B 200", 5000, D(2), "세븐일레븐")], sev, new ClosePeriod(D(3), D(2)));
+        repo.SaveResult(first, null);
+        repo.SetConfirmed(first.CloseDate, first.Rows.Single(r => r.StoreCode == "100"), true);
+
+        // 판매박사 전표가 금액이 다르게 들어옴 → 금액 불일치(새 문제)는 확인 완료로 덮지 않음
+        var pan = new[] { new PanRow("B 200", 5000, D(2), "세븐일레븐"), new PanRow("A 100", 10000, D(2), "세븐일레븐") };
+        var next = engine.Run(pan, sev, new ClosePeriod(D(4), D(3)));
+        repo.SaveResult(next, null);
+        repo.ApplyMemos(next.CloseDate, next.Rows);
+        var row = next.Rows.Single(r => r.StoreCode == "100");
+        Assert.Equal(ReconcileStatus.금액다름, row.Status);
+        Assert.False(row.Confirmed);
+        // 12/2 확인 필요 : A점 금액 불일치 + B점 세븐에 없음 = 2건
+        Assert.Equal(2, repo.GetMonthStatuses(2026, 12)[D(2)].CheckCount);
+
+        // 이 행을 확인 완료하면 두 쪽 모두 확인 → 달력에서도 빠짐(B점만 남음)
+        repo.SetConfirmed(next.CloseDate, row, true);
+        Assert.Equal(1, repo.GetMonthStatuses(2026, 12)[D(2)].CheckCount);
+    }
+
+    [Fact]
+    public void 예전_메모키는_판매박사쪽_세븐쪽_키로_옮겨진다()
+    {
+        using (var conn = _db.OpenConnection())
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = """
+                INSERT INTO close_item_memo (memo_key, store_code, kind, memo, close_date, updated_at, confirmed)
+                VALUES ('100|입고|20261202|20261203|10000|9000', '100', '입고', '예전 메모', '2026-12-03', '2026-12-03 10:00:00', 0)
+                """;
+            cmd.ExecuteNonQuery();
+        }
+        _db.EnsureCreated(); // 프로그램 시작 때처럼
+
+        var row = new ReconcileRow
+        {
+            Status = ReconcileStatus.금액다름, StoreCode = "100", StoreName = "A점", Kind = TradeKind.입고,
+            PanDate = new DateOnly(2026, 12, 2), SevDate = new DateOnly(2026, 12, 3), PanAmount = 10000, SevAmount = 9000, Diff = -1000,
+        };
+        new CloseRepository(_db).ApplyMemos(new DateOnly(2026, 12, 3), [row]);
+        Assert.Equal("예전 메모", row.Memo);
+
+        using var c2 = _db.OpenConnection();
+        using var q = c2.CreateCommand();
+        q.CommandText = "SELECT COUNT(*) FROM close_item_memo WHERE memo_key LIKE '%|20261202|%'";
+        Assert.Equal(0L, (long)q.ExecuteScalar()!);
+    }
+
+    [Fact]
     public void 홈달력_확인필요는_누적이_아니라_날짜별로_나눠_센다()
     {
         var repo = new CloseRepository(_db);
@@ -144,6 +257,45 @@ public sealed class CloseTests : IDisposable
         using var cmd = conn.CreateCommand();
         cmd.CommandText = "SELECT COUNT(*) FROM close_run WHERE close_date = '2026-11-27'";
         Assert.Equal(1L, (long)cmd.ExecuteScalar()!);
+    }
+
+    [Fact]
+    public void 일정산조회_결과엑셀을_다시_읽으면_같은_내용()
+    {
+        var engine = new MatchReconcileEngine();
+        DateOnly D(int d) => new(2026, 12, d);
+        var pan = new[]
+        {
+            new PanRow("A 100", 10000, D(2), "세븐일레븐"),
+            new PanRow("B 200", 5000, D(2), "세븐일레븐"),
+            new PanRow("C 300", 0, D(2), "세븐일레븐"),
+        };
+        var sev = new[]
+        {
+            new SevRow("100", "A점", D(2), "입고", 1, 9000, null),
+            new SevRow("200", "B점", D(3), "입고", 2, 5000, D(4)),
+        };
+        var full = engine.Run(pan, sev, new ClosePeriod(D(4), D(2)));
+        full.Rows[0].Memo = "점주 확인 중";
+        var day = full.SplitByDay().Single(x => x.CloseDate == D(2));
+        var path = Path.Combine(_root, "완료", "2026-12-02", "일정산결과_2026-12-02.xlsx");
+        ResultExcelWriter.Write(path, day, pan, sev, new DateTime(2026, 12, 4, 8, 30, 0));
+
+        var read = ResultExcelReader.Read(path, D(2));
+
+        Assert.Equal(new DateTime(2026, 12, 4, 8, 30, 0), read.PanmaeDbTime);
+        Assert.Equal(D(4), read.Result.Period!.SettleDate);
+        Assert.Equal(D(2), read.Result.Period!.BaseShipDate);
+        Assert.Equal(day.Summary, read.Result.Summary);
+        Assert.Equal(day.Rows.Count, read.Result.Rows.Count);
+        for (int i = 0; i < day.Rows.Count; i++)
+        {
+            var a = day.Rows[i];
+            var b = read.Result.Rows[i];
+            Assert.Equal((a.Status, a.StoreCode, a.StoreName, a.Kind, a.PanDate, a.SevDate, a.PanAmount, a.SevAmount, a.Diff, a.Quantity, a.AdjustDate, a.Note, a.Memo),
+                         (b.Status, b.StoreCode, b.StoreName, b.Kind, b.PanDate, b.SevDate, b.PanAmount, b.SevAmount, b.Diff, b.Quantity, b.AdjustDate, b.Note, b.Memo));
+            Assert.Equal(a.MemoKey, b.MemoKey); // 조회 화면에서 메모 저장·삭제가 같은 건으로 이어지도록
+        }
     }
 
     [Fact]

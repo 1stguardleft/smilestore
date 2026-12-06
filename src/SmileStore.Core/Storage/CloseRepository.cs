@@ -19,7 +19,7 @@ public sealed class CloseRepository
     /// <summary>
     /// 해당 월의 날짜별 정산 현황. 누적 방식은 그달 최근 결과를 출고일(없으면 입고일)별로 나눈 건수,
     /// 기존 하루치 방식은 그날 실행 결과. CheckCount는 확인메모가 아직 비어 있는 확인 필요 건 수
-    /// (요구사항 6.2 : 확인 필요 건의 메모가 모두 입력되면 "정산 완료").
+    /// (요구사항 6.2 : 확인 필요 건의 메모가 모두 입력되거나 확인 완료로 체크되면 "정산 완료").
     /// </summary>
     public Dictionary<DateOnly, CloseStatus> GetMonthStatuses(int year, int month)
     {
@@ -68,7 +68,17 @@ public sealed class CloseRepository
             SELECT COALESCE(x.pan_date, x.sev_date, x.close_date) AS day,
                    COUNT(*),
                    SUM(CASE WHEN x.rank <= 3
-                             AND COALESCE((SELECT m.memo FROM close_item_memo m WHERE m.memo_key = x.memo_key), '') = ''
+                             -- 메모 : 판매박사 쪽·세븐 쪽 키 중 하나라도 있으면 확인한 것
+                             AND NOT EXISTS (SELECT 1 FROM close_item_memo m
+                                              WHERE m.memo_key IN (x.store_code || '|' || x.kind || '|P|' || x.pan_date,
+                                                                   x.store_code || '|' || x.kind || '|S|' || x.sev_date)
+                                                AND COALESCE(m.memo, '') <> '')
+                             -- 확인 완료 : 이 행의 모든 키가 확인 완료여야 함(ApplyMemos와 같은 규칙)
+                             AND NOT ((x.pan_date IS NULL OR EXISTS (SELECT 1 FROM close_item_memo m
+                                         WHERE m.memo_key = x.store_code || '|' || x.kind || '|P|' || x.pan_date AND m.confirmed <> 0))
+                                  AND (x.sev_date IS NULL OR EXISTS (SELECT 1 FROM close_item_memo m
+                                         WHERE m.memo_key = x.store_code || '|' || x.kind || '|S|' || x.sev_date AND m.confirmed <> 0))
+                                  AND (x.pan_date IS NOT NULL OR x.sev_date IS NOT NULL))
                             THEN 1 ELSE 0 END)
               FROM close_result x
              WHERE x.run_id = (SELECT r.id FROM close_run r
@@ -111,7 +121,7 @@ public sealed class CloseRepository
     /// 다음 기준 출고일 결과에도 이어지게 하고, 기존 하루치 행은 날짜·점포·구분으로 저장한다.
     /// </summary>
     /// <summary>
-    /// 결과 한 행의 확인메모를 삭제한다(저장된 기록 자체를 지움). 같은 건이 다음 정산에 다시 나와도 메모는 비어 있다.
+    /// 결과 한 행의 확인메모를 지운다(확인 완료 체크는 그대로). 같은 건이 다음 정산에 다시 나와도 메모는 비어 있다.
     /// </summary>
     public void DeleteMemo(DateOnly date, ReconcileRow row)
     {
@@ -126,8 +136,11 @@ public sealed class CloseRepository
         }
         else
         {
-            cmd.CommandText = "DELETE FROM close_item_memo WHERE memo_key = $k";
-            cmd.Parameters.AddWithValue("$k", row.MemoKey);
+            // 이 행의 모든 키(판매박사 쪽·세븐 쪽)에서 메모만 비운다. 확인 완료 체크는 남김
+            cmd.CommandText = "UPDATE close_item_memo SET memo = '', updated_at = $u WHERE memo_key IN ($k1, $k2)";
+            cmd.Parameters.AddWithValue("$u", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+            cmd.Parameters.AddWithValue("$k1", (object?)row.PanKey ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$k2", (object?)row.SevKey ?? DBNull.Value);
         }
         cmd.ExecuteNonQuery();
         row.Memo = "";
@@ -141,19 +154,25 @@ public sealed class CloseRepository
             return;
         }
         using var conn = _db.OpenConnection();
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = """
-            INSERT INTO close_item_memo (memo_key, store_code, kind, memo, close_date, updated_at)
-            VALUES ($k, $c, $kind, $m, $d, $u)
-            ON CONFLICT(memo_key) DO UPDATE SET memo = $m, close_date = $d, updated_at = $u;
-            """;
-        cmd.Parameters.AddWithValue("$k", row.MemoKey);
-        cmd.Parameters.AddWithValue("$c", row.StoreCode);
-        cmd.Parameters.AddWithValue("$kind", row.Kind.ToString());
-        cmd.Parameters.AddWithValue("$m", memo);
-        cmd.Parameters.AddWithValue("$d", date.ToString("yyyy-MM-dd"));
-        cmd.Parameters.AddWithValue("$u", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
-        cmd.ExecuteNonQuery();
+        using var tx = conn.BeginTransaction();
+        foreach (var key in row.MemoKeys) // 판매박사 쪽·세븐 쪽 모두에 저장 → 다음 정산에서 짝이 바뀌어도 이어짐
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                INSERT INTO close_item_memo (memo_key, store_code, kind, memo, close_date, updated_at)
+                VALUES ($k, $c, $kind, $m, $d, $u)
+                ON CONFLICT(memo_key) DO UPDATE SET memo = $m, close_date = $d, updated_at = $u;
+                """;
+            cmd.Parameters.AddWithValue("$k", key);
+            cmd.Parameters.AddWithValue("$c", row.StoreCode);
+            cmd.Parameters.AddWithValue("$kind", row.Kind.ToString());
+            cmd.Parameters.AddWithValue("$m", memo);
+            cmd.Parameters.AddWithValue("$d", date.ToString("yyyy-MM-dd"));
+            cmd.Parameters.AddWithValue("$u", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+            cmd.ExecuteNonQuery();
+        }
+        tx.Commit();
     }
 
     /// <summary>확인메모 1건을 저장(또는 갱신)한다(기존 하루치 방식).</summary>
@@ -183,30 +202,66 @@ public sealed class CloseRepository
     {
         var list = rows.ToList();
         var legacy = GetMemos(date);
-        var items = GetItemMemos(list.Where(r => r.PanDate is not null || r.SevDate is not null).Select(r => r.MemoKey));
+        var items = GetItemMemos(list.SelectMany(r => r.MemoKeys));
         foreach (var row in list)
         {
-            if (row.PanDate is not null || row.SevDate is not null)
+            var keys = row.MemoKeys;
+            if (keys.Count > 0)
             {
-                if (items.TryGetValue(row.MemoKey, out var m)) row.Memo = m;
+                // 메모 : 판매박사 쪽 키부터, 없으면 세븐 쪽 키 (짝이 바뀌어도 메모는 이어짐)
+                foreach (var k in keys)
+                    if (items.TryGetValue(k, out var m) && m.Memo.Length > 0) { row.Memo = m.Memo; break; }
+                // 확인 완료 : 이 행의 모든 키가 확인 완료일 때만. 짝이 바뀌어 새로 들어온 쪽은 아직 확인 안 한 것이므로
+                // 상태(금액 불일치 등)가 다시 확인 필요로 보인다(상태는 메모와 관계없이 대사 결과 그대로).
+                row.Confirmed = keys.All(k => items.TryGetValue(k, out var m) && m.Confirmed);
             }
             else if (legacy.TryGetValue(MemoKey(row.StoreCode, row.Kind.ToString()), out var m))
                 row.Memo = m;
         }
     }
 
-    private Dictionary<string, string> GetItemMemos(IEnumerable<string> keys)
+    private Dictionary<string, (string Memo, bool Confirmed)> GetItemMemos(IEnumerable<string> keys)
     {
         var want = keys.ToHashSet();
-        var map = new Dictionary<string, string>();
+        var map = new Dictionary<string, (string, bool)>();
         if (want.Count == 0) return map;
         using var conn = _db.OpenConnection();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT memo_key, memo FROM close_item_memo WHERE memo IS NOT NULL AND memo <> ''";
+        cmd.CommandText = "SELECT memo_key, COALESCE(memo, ''), confirmed FROM close_item_memo WHERE COALESCE(memo, '') <> '' OR confirmed <> 0";
         using var r = cmd.ExecuteReader();
         while (r.Read())
-            if (want.Contains(r.GetString(0))) map[r.GetString(0)] = r.GetString(1);
+            if (want.Contains(r.GetString(0))) map[r.GetString(0)] = (r.GetString(1), r.GetInt64(2) != 0);
         return map;
+    }
+
+    /// <summary>
+    /// 확인 필요 건의 "확인 완료" 체크를 저장한다(같은 건 키). 출고일·입고일이 없는 예전 하루치 행은 지원하지 않는다.
+    /// </summary>
+    public void SetConfirmed(DateOnly date, ReconcileRow row, bool confirmed)
+    {
+        if (row.PanDate is null && row.SevDate is null)
+            throw new InvalidOperationException("예전 방식 결과에는 확인 완료를 표시할 수 없습니다.");
+        using var conn = _db.OpenConnection();
+        using var tx = conn.BeginTransaction();
+        foreach (var key in row.MemoKeys)
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                INSERT INTO close_item_memo (memo_key, store_code, kind, memo, close_date, updated_at, confirmed)
+                VALUES ($k, $c, $kind, '', $d, $u, $f)
+                ON CONFLICT(memo_key) DO UPDATE SET confirmed = $f, updated_at = $u;
+                """;
+            cmd.Parameters.AddWithValue("$k", key);
+            cmd.Parameters.AddWithValue("$c", row.StoreCode);
+            cmd.Parameters.AddWithValue("$kind", row.Kind.ToString());
+            cmd.Parameters.AddWithValue("$d", date.ToString("yyyy-MM-dd"));
+            cmd.Parameters.AddWithValue("$u", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+            cmd.Parameters.AddWithValue("$f", confirmed ? 1 : 0);
+            cmd.ExecuteNonQuery();
+        }
+        tx.Commit();
+        row.Confirmed = confirmed;
     }
 
     /// <summary>정산 결과를 저장한다(같은 날짜의 기존 결과는 교체, 메모는 유지). run_id 반환.</summary>

@@ -66,15 +66,27 @@ public sealed record ReconcileRow
     /// <summary>확인메모(사용자 입력). 재정산 시 기존 값 유지.</summary>
     public string Memo { get; set; } = "";
 
+    /// <summary>확인 완료 체크(사용자 입력, 확인 필요 건에만 의미). 같은 건이면 다음 정산에도 이어짐.</summary>
+    public bool Confirmed { get; set; }
+
     public int Rank => (int)Status;
 
-    /// <summary>
-    /// 확인메모를 이어 붙이는 "같은 건" 키 : 점포·구분·출고일·입고일·금액 (요구사항 5.7).
-    /// 매일 누적으로 다시 대사해도 같은 건이면 같은 키가 나온다.
-    /// </summary>
-    public string MemoKey =>
-        $"{StoreCode}|{Kind}|{PanDate?.ToString("yyyyMMdd") ?? "-"}|{SevDate?.ToString("yyyyMMdd") ?? "-"}|" +
-        $"{PanAmount?.ToString("0") ?? "-"}|{SevAmount?.ToString("0") ?? "-"}";
+    // ---- 확인메모·확인 완료를 이어 붙이는 키 (요구사항 5.7) ----
+    // 대사 엔진은 판매박사·세븐을 각각 점포 × 구분 × 날짜로 하나씩 묶으므로, 각 쪽은 그 세 가지로 유일하다.
+    // 짝(매칭 결과)이나 금액은 다음 정산에서 바뀔 수 있어 키에 넣지 않는다.
+    // 예) 세븐 입고 이력 미존재였던 판매박사 건이 다음 날 세븐 입고와 짝이 맞아도 판매박사 쪽 키는 그대로라 메모가 이어진다.
+
+    /// <summary>판매박사 쪽 키 : 점포|구분|P|출고일. 판매박사 쪽이 없으면 null.</summary>
+    public string? PanKey => PanDate is { } p ? $"{StoreCode}|{Kind}|P|{p:yyyy-MM-dd}" : null;
+
+    /// <summary>세븐 쪽 키 : 점포|구분|S|입고일. 세븐 쪽이 없으면 null.</summary>
+    public string? SevKey => SevDate is { } s ? $"{StoreCode}|{Kind}|S|{s:yyyy-MM-dd}" : null;
+
+    /// <summary>이 행의 키 전부(판매박사 쪽, 세븐 쪽). 메모는 모든 키에 저장하고, 읽을 때는 판매박사 쪽부터 본다.</summary>
+    public IReadOnlyList<string> MemoKeys => new[] { PanKey, SevKey }.OfType<string>().ToList();
+
+    /// <summary>결과 저장용 대표 키(판매박사 쪽, 없으면 세븐 쪽).</summary>
+    public string MemoKey => PanKey ?? SevKey ?? $"{StoreCode}|{Kind}";
 }
 
 /// <summary>대사 요약 수치.</summary>

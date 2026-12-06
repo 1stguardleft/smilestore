@@ -6,9 +6,25 @@ internal static class Program
 {
     private static AppHost? _host;
 
+    // 한 번에 하나만 실행 : 같은 PC 사용자 세션 안에서 이 이름의 뮤텍스를 먼저 잡은 프로그램만 뜬다.
+    // (두 개를 띄우면 같은 DB·결과 엑셀을 동시에 고쳐 꼬일 수 있음)
+    private const string SingleInstanceName = @"Local\SmileStore.App.SingleInstance";
+
     [STAThread]
     private static void Main()
     {
+        using var single = new Mutex(initiallyOwned: true, SingleInstanceName, out bool createdNew);
+        if (!createdNew)
+        {
+            ApplicationConfiguration.Initialize();
+            bool shown = BringExistingToFront();
+            MessageBox.Show(
+                shown ? "스마일상회 프로그램이 이미 켜져 있어요.\n켜져 있는 창을 앞으로 가져왔어요."
+                      : "스마일상회 프로그램이 이미 켜져 있어요.\n아래 작업 표시줄에서 켜져 있는 창을 눌러 주세요.",
+                "스마일상회", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
         ApplicationConfiguration.Initialize();
 
         // 전역 예외 처리: 오류가 나도 프로그램이 죽지 않고 쉬운 안내 + 로그 기록.
@@ -31,6 +47,31 @@ internal static class Program
         Application.ApplicationExit += (_, _) => _host?.Log.Info("========== 프로그램 종료 ==========");
         Application.Run(new MainForm(_host));
     }
+
+    /// <summary>이미 켜져 있는 같은 프로그램 창을 앞으로 가져온다(최소화돼 있으면 되살림). 못 찾으면 false.</summary>
+    private static bool BringExistingToFront()
+    {
+        try
+        {
+            using var me = System.Diagnostics.Process.GetCurrentProcess();
+            foreach (var p in System.Diagnostics.Process.GetProcessesByName(me.ProcessName))
+            {
+                using (p)
+                {
+                    if (p.Id == me.Id || p.MainWindowHandle == IntPtr.Zero) continue;
+                    if (IsIconic(p.MainWindowHandle)) ShowWindow(p.MainWindowHandle, 9); // SW_RESTORE
+                    SetForegroundWindow(p.MainWindowHandle);
+                    return true;
+                }
+            }
+        }
+        catch { /* 창을 못 가져와도 안내만 하면 된다 */ }
+        return false;
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hWnd);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hWnd);
 
     private static void HandleGlobal(Exception? ex)
     {

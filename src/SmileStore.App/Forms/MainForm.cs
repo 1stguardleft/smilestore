@@ -5,7 +5,7 @@ using SmileStore.Core.DailyClose;
 namespace SmileStore.App.Forms;
 
 // 판매박사 DB 가져오기는 별도 메뉴 없이 일정산 실행 때 자동으로 한다(DailyCloseView.EnsureLatestDb).
-public enum NavKey { Home, DailyClose, Settings, Log, StoreCourse, OrderQty, MonthClose, CardClose }
+public enum NavKey { Home, DailyClose, DailyCloseLookup, Settings, Log, StoreCourse, OrderQty, MonthClose, CardClose }
 
 /// <summary>
 /// 셸 화면: 다크 사이드바(전체 메뉴) + 우측 콘텐츠 + 하단 모드 배너.
@@ -23,7 +23,8 @@ public sealed class MainForm : Form
     private static readonly MenuDef[] Primary =
     [
         new(NavKey.Home, 0xE80F, "홈", false),
-        new(NavKey.DailyClose, 0xE9D5, "일정산", false),
+        new(NavKey.DailyClose, 0xE9D5, "일정산 수행", false),
+        new(NavKey.DailyCloseLookup, 0xE721, "일정산 조회", false),   // 날짜별 결과 엑셀을 결과 화면 모양으로 보기
     ];
 
     // 설정은 메뉴 맨 아래(추후 기능 다음)에 둔다
@@ -132,7 +133,8 @@ public sealed class MainForm : Form
         var item = new NavItem
         {
             Glyph = Ico(d.Icon),
-            Caption = d.Caption.Split(' ')[0],   // 사이드바에는 짧은 이름만(예: 발주량 입력 / 추천 → 발주량)
+            // 추후 기능은 짧은 이름만(예: 발주량 입력 / 추천 → 발주량), 지금 쓰는 메뉴는 이름 그대로
+            Caption = d.ComingSoon ? d.Caption.Split(' ')[0] : d.Caption,
             ComingSoon = d.ComingSoon,
             Width = 240,
             Height = 44,
@@ -143,7 +145,17 @@ public sealed class MainForm : Form
         return item;
     }
 
-    public void NavigateTo(NavKey key)
+    public void NavigateTo(NavKey key) => NavigateTo(key, reload: true);
+
+    /// <summary>일정산 조회 화면을 그 날짜로 연다(홈 달력의 '확인 필요'를 눌렀을 때).</summary>
+    public void ShowDailyCloseLookup(DateOnly date)
+    {
+        NavigateTo(NavKey.DailyCloseLookup, reload: false);
+        if (_views.TryGetValue(NavKey.DailyCloseLookup, out var v) && v is DailyCloseLookupView lookup)
+            lookup.Open(date);
+    }
+
+    private void NavigateTo(NavKey key, bool reload)
     {
         _host.Log.Info($"화면 이동: {key}"); // 문제 생기기 전 사용자가 어떤 순서로 움직였는지 추적용
         if (!_views.TryGetValue(key, out var view))
@@ -164,6 +176,7 @@ public sealed class MainForm : Form
 
         if (view is HomeView home) home.Refresh();
         if (view is LogView log && log.IsHandleCreated) log.Reload(); // 다시 열 때 최신 기록 반영
+        if (reload && view is DailyCloseLookupView lookup) lookup.Reload();   // 그사이 일정산을 했을 수 있음
 
         _content.SuspendLayout();
         _content.Controls.Clear();
@@ -178,12 +191,13 @@ public sealed class MainForm : Form
     {
         NavKey.Home => new HomeView(_host, this),
         NavKey.DailyClose => new DailyCloseView(_host, this),
+        NavKey.DailyCloseLookup => new DailyCloseLookupView(_host, this),
         NavKey.Settings => new SettingsView(_host),
         NavKey.Log => new LogView(_host),
         _ => ComingSoon(key),
     };
 
-    /// <summary>일정산 실행 후 결과 화면을 셸 안에 띄운다('일정산으로 돌아가기'로 준비 화면 복귀).</summary>
+    /// <summary>일정산 실행 후 결과 화면을 셸 안에 띄운다('일정산 수행으로 돌아가기'로 준비 화면 복귀).</summary>
     public void ShowDailyCloseResult(DateOnly date, DailyCloseOutput output)
     {
         _host.Log.Info($"화면 이동: 일정산 결과 ({date:yyyy-MM-dd})");
