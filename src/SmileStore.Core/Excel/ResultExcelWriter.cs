@@ -5,7 +5,7 @@ namespace SmileStore.Core.Excel;
 
 /// <summary>
 /// 일정산 결과 엑셀을 기존 매크로와 같은 양식으로 만든다(결과 시트 + 원본 시트).
-/// 완료\yyyy-MM-dd\일정산결과_yyyy-MM-dd.xlsx
+/// 완료\yyyy-MM-dd(기준 출고일)\일정산결과_yyyy-MM-dd.xlsx
 /// </summary>
 public static class ResultExcelWriter
 {
@@ -35,22 +35,37 @@ public static class ResultExcelWriter
     }
 
     /// <summary>
-    /// 이미 저장된 결과 엑셀의 '결과' 시트 확인메모 열(11열)만 현재 값으로 갱신한다.
+    /// 이미 저장된 결과 엑셀의 '결과' 시트 확인메모 열(마지막 열)만 현재 값으로 갱신한다.
     /// 결과 화면에서 메모를 입력·수정한 뒤 원본 시트는 그대로 두고 메모만 반영할 때 쓴다.
     /// </summary>
     public static void UpdateMemos(string outputPath, ReconcileResult result)
     {
         if (!File.Exists(outputPath)) return;
-        const int hr = 6;
         using var wb = new XLWorkbook(outputPath);
         if (!wb.Worksheets.TryGetWorksheet("결과", out var ws)) return;
-        int row = hr + 1;
+        int? hr = DetailHeaderRow(ws);
+        if (hr is null) return;
+        int row = hr.Value + 1;
         foreach (var d in result.Rows)
         {
-            ws.Cell(row, 11).Value = d.Memo;
+            ws.Cell(row, MemoCol).Value = d.Memo;
             row++;
         }
         wb.Save();
+    }
+
+    private const int MemoCol = 13; // 확인메모 열
+
+    /// <summary>
+    /// '결과' 시트에서 상세 표 머리글 행을 찾는다(1열이 "상태"인 행). 정보 표 줄 수에 따라 위치가 달라지고,
+    /// 예전 양식(머리글 6행) 파일에도 그대로 쓸 수 있다.
+    /// </summary>
+    public static int? DetailHeaderRow(IXLWorksheet ws)
+    {
+        var last = ws.LastRowUsed()?.RowNumber() ?? 0;
+        for (int r = 1; r <= Math.Min(last, 40); r++)
+            if (ws.Cell(r, 1).GetString() == "상태") return r;
+        return null;
     }
 
     private static void WriteResultSheet(XLWorkbook wb, ReconcileResult result, DateTime? panmaeDbTime)
@@ -58,49 +73,80 @@ public static class ResultExcelWriter
         var ws = wb.Worksheets.Add("결과");
         var s = result.Summary;
 
-        ws.Cell(1, 1).Value = $"일정산 결과   {DateText(result.CloseDate)}";
+        ws.Cell(1, 1).Value = result.Period is null
+            ? $"일정산 결과   {DateText(result.CloseDate)}"
+            : $"일정산 결과   {DateText(result.CloseDate)} 출고분";
         ws.Cell(1, 1).Style.Font.FontSize = 16;
         ws.Cell(1, 1).Style.Font.Bold = true;
 
-        if (panmaeDbTime is { } dbt)
+        // 정산 정보 표 (3행부터) : 왼쪽 항목, 오른쪽 내용(2~7열 병합)
+        var info = new List<(string label, string value)>();
+        if (result.Period is { } per)
         {
-            ws.Cell(2, 1).Value = $"판매박사 DB 기준 시각 : {dbt:yyyy-MM-dd HH:mm}";
-            ws.Cell(2, 1).Style.Font.FontColor = XLColor.FromArgb(110, 110, 110);
+            info.Add(("정산일", DateText(per.SettleDate)));
+            info.Add(("기준 출고일", $"{DateText(per.BaseShipDate)}  (정산일 전날까지 판매박사 전표가 있는 마지막 날)"));
+            info.Add(("이 엑셀의 날짜", $"{DateText(result.CloseDate)} 건  (출고일 기준, 판매박사 쪽이 없으면 입고일)"));
+            info.Add(("판매박사 출고일", $"{per.PanFrom:yyyy-MM-dd} ~ {per.PanTo:yyyy-MM-dd}"));
+            info.Add(("세븐 입고일", $"{per.SevFrom:yyyy-MM-dd} ~ {per.SevTo:yyyy-MM-dd}  (그달 1일부터 누적 대사)"));
+        }
+        if (panmaeDbTime is { } dbt)
+            info.Add(("판매박사 DB 시각", $"{dbt:yyyy-MM-dd HH:mm}"));
+        if (result.Period is { } p2 && result.CloseDate > p2.BaseShipDate)
+            info.Add(("참고", $"기준 출고일({p2.BaseShipDate:M/d}) 이후 날짜라 세븐 입고 건만 있음. 이 날 판매박사 전표는 다음 정산에서 함께 맞춰 봄"));
+
+        int r0 = 3;
+        for (int i = 0; i < info.Count; i++)
+        {
+            int rr = r0 + i;
+            ws.Cell(rr, 1).Value = info[i].label;
+            ws.Cell(rr, 2).Value = info[i].value;
+            ws.Range(rr, 2, rr, 7).Merge();
+        }
+        if (info.Count > 0)
+        {
+            var labels = ws.Range(r0, 1, r0 + info.Count - 1, 1);
+            labels.Style.Fill.BackgroundColor = XLColor.FromArgb(242, 242, 242);
+            labels.Style.Font.Bold = true;
+            var table = ws.Range(r0, 1, r0 + info.Count - 1, 7);
+            table.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
+            table.Style.Border.InsideBorder = XLBorderStyleValues.Thin;
+            table.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
         }
 
-        // 요약 표 (3~4행)
+        // 요약 표 (정보 표 아래 한 줄 띄움)
+        int sh = r0 + info.Count + (info.Count > 0 ? 1 : 0);
         string[] sumHead = ["전체", "일치", "확인 필요", "확인 불필요\n(0원)",
                             "판매박사 합계", "세븐 합계", "차이\n(세븐-판매박사)"];
         object[] sumVal = [s.Total, s.OkCount, s.CheckCount, s.ZeroCount, s.PanSum, s.SevSum, s.Diff];
         for (int c = 0; c < sumHead.Length; c++)
         {
-            ws.Cell(3, c + 1).Value = sumHead[c];
-            SetNumber(ws.Cell(4, c + 1), sumVal[c]);
+            ws.Cell(sh, c + 1).Value = sumHead[c];
+            SetNumber(ws.Cell(sh + 1, c + 1), sumVal[c]);
         }
-        StyleHeader(ws.Range(3, 1, 3, 7));
-        ws.Row(3).Height = 32;
-        var sumRow = ws.Range(4, 1, 4, 7);
+        StyleHeader(ws.Range(sh, 1, sh, 7));
+        ws.Row(sh).Height = 32;
+        var sumRow = ws.Range(sh + 1, 1, sh + 1, 7);
         sumRow.Style.Font.Bold = true;
         sumRow.Style.Font.FontSize = 13;
         sumRow.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
         sumRow.Style.NumberFormat.Format = "#,##0;[Red]-#,##0";
         sumRow.Style.Fill.BackgroundColor = XLColor.FromArgb(242, 242, 242);
-        ws.Cell(4, 2).Style.Fill.BackgroundColor = GreenBg;
-        ws.Cell(4, 2).Style.Font.FontColor = XLColor.FromArgb(0, 128, 0);
+        ws.Cell(sh + 1, 2).Style.Fill.BackgroundColor = GreenBg;
+        ws.Cell(sh + 1, 2).Style.Font.FontColor = XLColor.FromArgb(0, 128, 0);
         if (s.CheckCount > 0)
         {
-            ws.Cell(4, 3).Style.Fill.BackgroundColor = RedBg;
-            ws.Cell(4, 3).Style.Font.FontColor = XLColor.FromArgb(192, 0, 0);
+            ws.Cell(sh + 1, 3).Style.Fill.BackgroundColor = RedBg;
+            ws.Cell(sh + 1, 3).Style.Font.FontColor = XLColor.FromArgb(192, 0, 0);
         }
-        ws.Cell(4, 7).Style.Fill.BackgroundColor = Math.Round(s.Diff) != 0 ? RedBg : GreenBg;
-        ws.Range(3, 1, 4, 7).Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
-        ws.Range(3, 1, 4, 7).Style.Border.InsideBorder = XLBorderStyleValues.Thin;
+        ws.Cell(sh + 1, 7).Style.Fill.BackgroundColor = Math.Round(s.Diff) != 0 ? RedBg : GreenBg;
+        ws.Range(sh, 1, sh + 1, 7).Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
+        ws.Range(sh, 1, sh + 1, 7).Style.Border.InsideBorder = XLBorderStyleValues.Thin;
 
-        // 상세 표 (머리글 6행)
-        const int hr = 6;
+        // 상세 표 (요약 표 아래 한 줄 띄움)
+        int hr = sh + 3;
         string[] head =
         [
-            "상태", "점포코드", "점포명", "구분", "판매박사 금액", "세븐 금액",
+            "상태", "점포코드", "점포명", "구분", "출고일\n(판매박사)", "입고일\n(세븐)", "판매박사 금액", "세븐 금액",
             "차이(세븐-판매박사)", "세븐 수량", "세븐 조정일자", "참고", "확인메모 (원인/조치)",
         ];
         for (int c = 0; c < head.Length; c++)
@@ -115,21 +161,23 @@ public static class ResultExcelWriter
             ws.Cell(row, 2).Value = d.StoreCode;
             ws.Cell(row, 3).Value = d.StoreName;
             ws.Cell(row, 4).Value = d.Kind.ToString();
-            if (d.PanAmount is { } p) ws.Cell(row, 5).Value = p;
-            if (d.SevAmount is { } sv) ws.Cell(row, 6).Value = sv;
-            ws.Cell(row, 7).Value = d.Diff;
-            if (d.Quantity is { } q) ws.Cell(row, 8).Value = q;
-            if (d.AdjustDate is { } adj) ws.Cell(row, 9).Value = adj.ToDateTime(TimeOnly.MinValue);
-            ws.Cell(row, 10).Value = d.Note;
-            ws.Cell(row, 11).Value = d.Memo;
+            if (d.PanDate is { } pd) ws.Cell(row, 5).Value = pd.ToDateTime(TimeOnly.MinValue);
+            if (d.SevDate is { } sd) ws.Cell(row, 6).Value = sd.ToDateTime(TimeOnly.MinValue);
+            if (d.PanAmount is { } p) ws.Cell(row, 7).Value = p;
+            if (d.SevAmount is { } sv) ws.Cell(row, 8).Value = sv;
+            ws.Cell(row, 9).Value = d.Diff;
+            if (d.Quantity is { } q) ws.Cell(row, 10).Value = q;
+            if (d.AdjustDate is { } adj) ws.Cell(row, 11).Value = adj.ToDateTime(TimeOnly.MinValue);
+            ws.Cell(row, 12).Value = d.Note;
+            ws.Cell(row, MemoCol).Value = d.Memo;
 
-            var rowRange = ws.Range(row, 1, row, 11);
+            var rowRange = ws.Range(row, 1, row, MemoCol);
             if (d.Status.NeedsCheck())
             {
                 rowRange.Style.Fill.BackgroundColor = RedBg;
                 ws.Cell(row, 1).Style.Font.Bold = true;
                 ws.Cell(row, 1).Style.Font.FontColor = XLColor.FromArgb(192, 0, 0);
-                ws.Cell(row, 11).Style.Fill.BackgroundColor = MemoBg;
+                ws.Cell(row, MemoCol).Style.Fill.BackgroundColor = MemoBg;
             }
             else if (d.Status == ReconcileStatus.확인불필요0원)
             {
@@ -145,22 +193,24 @@ public static class ResultExcelWriter
 
         if (lastRow >= hr + 1)
         {
-            ws.Range(hr + 1, 5, lastRow, 7).Style.NumberFormat.Format = "#,##0;[Red]-#,##0";
-            ws.Range(hr + 1, 8, lastRow, 8).Style.NumberFormat.Format = "#,##0";
-            ws.Range(hr + 1, 9, lastRow, 9).Style.DateFormat.Format = "yyyy-mm-dd";
+            ws.Range(hr + 1, 5, lastRow, 6).Style.DateFormat.Format = "m/d";
+            ws.Range(hr + 1, 5, lastRow, 6).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+            ws.Range(hr + 1, 7, lastRow, 9).Style.NumberFormat.Format = "#,##0;[Red]-#,##0";
+            ws.Range(hr + 1, 10, lastRow, 10).Style.NumberFormat.Format = "#,##0";
+            ws.Range(hr + 1, 11, lastRow, 11).Style.DateFormat.Format = "yyyy-mm-dd";
             ws.Range(hr + 1, 2, lastRow, 2).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
             ws.Range(hr + 1, 4, lastRow, 4).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-            ws.Range(hr, 1, lastRow, 11).Style.Border.InsideBorder = XLBorderStyleValues.Thin;
-            ws.Range(hr, 1, lastRow, 11).Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
-            ws.Range(hr + 1, 10, lastRow, 11).Style.Alignment.WrapText = true;
+            ws.Range(hr, 1, lastRow, MemoCol).Style.Border.InsideBorder = XLBorderStyleValues.Thin;
+            ws.Range(hr, 1, lastRow, MemoCol).Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
+            ws.Range(hr + 1, 12, lastRow, MemoCol).Style.Alignment.WrapText = true;
         }
 
-        double[] widths = [16, 9, 22, 8, 14, 14, 16, 9, 12, 44, 36];
+        double[] widths = [16, 9, 22, 7, 10, 10, 14, 14, 16, 9, 12, 40, 36];
         for (int c = 0; c < widths.Length; c++)
             ws.Column(c + 1).Width = widths[c];
 
         ws.SheetView.FreezeRows(hr);
-        ws.Range(hr, 1, Math.Max(hr, lastRow), 11).SetAutoFilter();
+        ws.Range(hr, 1, Math.Max(hr, lastRow), MemoCol).SetAutoFilter();
     }
 
     private static void WritePanSheet(XLWorkbook wb, IReadOnlyList<PanRow> rows)

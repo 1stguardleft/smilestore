@@ -12,7 +12,7 @@ namespace SmileStore.App.Views;
 public sealed partial class LogView : UserControl
 {
     private readonly AppHost _host;
-    private readonly ComboBox _dates = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 210, Font = AppStyle.Font(11f) };
+    private readonly ComboBox _dates = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 170, Font = AppStyle.Font(10.5f), FlatStyle = FlatStyle.Flat };
     private readonly Dictionary<string, Button> _filterButtons = new();
     private readonly DataGridView _grid = new();
     private readonly TextBox _detail = new();
@@ -20,7 +20,7 @@ public sealed partial class LogView : UserControl
     private string _filter = "all";
     private List<LogEntry> _entries = [];
 
-    private static readonly Color WarnBg = Color.FromArgb(0xFF, 0xF4, 0xD6);
+    private static readonly Color WarnBg = Color.FromArgb(0xFF, 0xF8, 0xE6);
     private static readonly Color WarnText = Color.FromArgb(0x8A, 0x5A, 0x00);
 
     private sealed record LogEntry(DateTime Time, string Level, string Message, string Full);
@@ -40,35 +40,51 @@ public sealed partial class LogView : UserControl
     private void Build()
     {
         var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, BackColor = AppStyle.PageBg };
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));   // 제목
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));   // 안내 + 프로그램 정보
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));   // 날짜·필터·버튼
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));   // 제목
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 74));   // 안내 + 프로그램 정보
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));   // 날짜·필터·버튼
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));   // 표
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 170));  // 자세히
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 190));  // 자세히
 
         var title = AppStyle.PageHeader("로그");
         title.Dock = DockStyle.Fill;
         root.Controls.Add(title, 0, 0);
         root.Controls.Add(BuildGuide(), 0, 1);
         root.Controls.Add(BuildToolbar(), 0, 2);
-        root.Controls.Add(BuildGrid(), 0, 3);
+        root.Controls.Add(AppStyle.InCard(BuildGrid(), new Padding(1, 1, 1, 8)), 0, 3);
         root.Controls.Add(BuildDetail(), 0, 4);
+        foreach (Control c in root.Controls) c.Margin = new Padding(0);
         Controls.Add(root);
     }
 
     private Control BuildGuide()
     {
-        var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
-        flow.Controls.Add(new Label
+        var card = new Card { Dock = DockStyle.Fill, Margin = new Padding(0), Padding = new Padding(16, 10, 16, 10), Radius = 10 };
+        card.FillColor = AppStyle.AccentSoft;
+        card.EdgeColor = Color.FromArgb(0xC9, 0xDA, 0xFB);
+        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, Margin = new Padding(0) };
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 28));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 55));
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 45));
+        var icon = new Label { Text = ((char)0xE946).ToString(), Font = AppStyle.IconFont(12f), ForeColor = AppStyle.Accent, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Margin = new Padding(0) };
+        grid.Controls.Add(icon, 0, 0);
+        grid.Controls.Add(new Label
         {
             Text = "문제가 생기면 이 화면을 사진 찍어 개발자에게 보내 주세요. 빨간 줄(오류)을 누르면 아래에 자세한 내용이 나와요.",
-            AutoSize = true, Font = AppStyle.Font(10.5f, true), ForeColor = AppStyle.TextPrimary, Margin = new Padding(2, 0, 0, 4),
-        });
-        flow.Controls.Add(new Label
+            Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true,
+            Font = AppStyle.Font(10.5f, true), ForeColor = Color.FromArgb(0x1E, 0x3A, 0x8A), Margin = new Padding(0),
+        }, 1, 0);
+        grid.Controls.Add(new Label
         {
-            Text = ProgramInfo(), AutoSize = true, Font = AppStyle.Font(9.5f), ForeColor = AppStyle.Faint, Margin = new Padding(2, 0, 0, 0),
-        });
-        return flow;
+            Text = ProgramInfo(), Dock = DockStyle.Fill, TextAlign = ContentAlignment.TopLeft, AutoEllipsis = true,
+            Font = AppStyle.Font(9f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0),
+        }, 1, 1);
+        card.Controls.Add(grid);
+
+        var host = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 0, 0, 10), Margin = new Padding(0) };
+        host.Controls.Add(card);
+        return host;
     }
 
     /// <summary>사진만 보고도 어느 PC·어느 배포본인지 알 수 있도록 한 줄로 보여 준다.</summary>
@@ -88,45 +104,47 @@ public sealed partial class LogView : UserControl
 
     private Control BuildToolbar()
     {
-        var bar = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Padding = new Padding(0, 6, 0, 0) };
+        var bar = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
+        bar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        bar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        bar.Controls.Add(new Label { Text = "날짜", AutoSize = true, Font = AppStyle.Font(10.5f, true), Margin = new Padding(2, 10, 8, 0) });
-        _dates.Margin = new Padding(0, 5, 18, 0);
+        var left = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Anchor = AnchorStyles.Left, Margin = new Padding(0) };
+        left.Controls.Add(new Label { Text = "날짜", AutoSize = true, Font = AppStyle.Font(10.5f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 9, 8, 0) });
+        _dates.Margin = new Padding(0, 4, 16, 0);
         _dates.SelectedIndexChanged += (_, _) => LoadSelectedDate();
-        bar.Controls.Add(_dates);
+        left.Controls.Add(_dates);
+        left.Controls.Add(FilterButton("all", "전체"));
+        left.Controls.Add(FilterButton("problem", "문제만 보기"));
+        _count.Margin = new Padding(8, 9, 0, 0);
+        left.Controls.Add(_count);
+        bar.Controls.Add(left, 0, 0);
 
-        bar.Controls.Add(FilterButton("all", "전체"));
-        bar.Controls.Add(FilterButton("problem", "문제만 보기"));
-        bar.Controls.Add(_count);
-
-        bar.Controls.Add(new Panel { Width = 40, Height = 2 }); // 간격
-
-        var refresh = AppStyle.SecondaryButton("새로 고침");
-        refresh.AutoSize = false; refresh.Width = 110; refresh.Height = 34; refresh.Margin = new Padding(0, 2, 8, 0);
-        refresh.Click += (_, _) => Reload();
-        bar.Controls.Add(refresh);
-
-        var folder = AppStyle.SecondaryButton("로그 폴더 열기");
-        folder.AutoSize = false; folder.Width = 140; folder.Height = 34; folder.Margin = new Padding(0, 2, 8, 0);
-        folder.Click += (_, _) => Ui.OpenFolder(_host.Log.LogDirectory);
-        bar.Controls.Add(folder);
-
-        var shots = AppStyle.SecondaryButton("포탈 캡처 보기");
-        shots.AutoSize = false; shots.Width = 140; shots.Height = 34; shots.Margin = new Padding(0, 2, 0, 0);
-        shots.Click += (_, _) =>
+        var right = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Anchor = AnchorStyles.Right, Margin = new Padding(0) };
+        Button Tool(string text, EventHandler onClick, bool last = false)
+        {
+            var b = AppStyle.SecondaryButton(text);
+            b.AutoSize = false; b.Height = 34; AppStyle.FitWidth(b, 32); b.Margin = new Padding(0, 0, last ? 0 : 8, 0);
+            b.Click += onClick;
+            right.Controls.Add(b);
+            return b;
+        }
+        Tool("새로 고침", (_, _) => Reload());
+        Tool("로그 폴더 열기", (_, _) => Ui.OpenFolder(_host.Log.LogDirectory));
+        Tool("포탈 캡처 보기", (_, _) =>
         {
             var dir = Path.Combine(_host.Log.LogDirectory, "portal");
             if (Directory.Exists(dir)) Ui.OpenFolder(dir);
             else Ui.Info(this, "아직 파트너포탈 캡처가 없어요.\n일정산이나 포탈 연결 테스트를 하면 생겨요.");
-        };
-        bar.Controls.Add(shots);
+        }, last: true);
+        bar.Controls.Add(right, 1, 0);
         return bar;
     }
 
     private Button FilterButton(string key, string text)
     {
         var b = AppStyle.SecondaryButton(text);
-        b.AutoSize = false; b.Width = key == "all" ? 80 : 120; b.Height = 34; b.Margin = new Padding(0, 2, 8, 0);
+        b.AutoSize = false; b.Height = 34; AppStyle.FitWidth(b, 32, 64); b.Margin = new Padding(0, 0, 6, 0);
         b.Click += (_, _) => { _filter = key; FillGrid(); };
         _filterButtons[key] = b;
         return b;
@@ -142,15 +160,17 @@ public sealed partial class LogView : UserControl
         _grid.MultiSelect = false;
         _grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
         AppStyle.StyleGrid(_grid);
+        _grid.RowTemplate.Height = 34;
 
-        _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "시각", Width = 100, SortMode = DataGridViewColumnSortMode.NotSortable });
-        _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "종류", Width = 70, SortMode = DataGridViewColumnSortMode.NotSortable });
+        _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "시각", Width = 104, SortMode = DataGridViewColumnSortMode.NotSortable });
+        _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "종류", Width = 76, SortMode = DataGridViewColumnSortMode.NotSortable });
         _grid.Columns.Add(new DataGridViewTextBoxColumn
         {
             HeaderText = "내용", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, SortMode = DataGridViewColumnSortMode.NotSortable,
         });
         _grid.Columns[0].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
         _grid.Columns[1].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
+        _grid.Columns[2].HeaderCell.Style.Alignment = DataGridViewContentAlignment.MiddleLeft;
         _grid.SelectionChanged += (_, _) => ShowDetail();
         return _grid;
     }
@@ -160,20 +180,24 @@ public sealed partial class LogView : UserControl
         _detail.Dock = DockStyle.Fill;
         _detail.Multiline = true;
         _detail.ReadOnly = true;
-        _detail.ScrollBars = ScrollBars.Both;
+        _detail.ScrollBars = ScrollBars.Vertical;
         _detail.WordWrap = true;
-        _detail.BackColor = Color.White;
-        _detail.Font = new Font("Consolas", 10f);
-        _detail.BorderStyle = BorderStyle.FixedSingle;
+        _detail.BackColor = AppStyle.CardBg;
+        _detail.ForeColor = AppStyle.TextPrimary;
+        _detail.Font = new Font("Consolas", 9.5f);
+        _detail.BorderStyle = BorderStyle.None;
 
-        var panel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 8, 0, 0) };
-        panel.Controls.Add(_detail);
-        panel.Controls.Add(new Label
+        var card = new Card { Dock = DockStyle.Fill, Margin = new Padding(0), Padding = new Padding(16, 10, 8, 10) };
+        card.Controls.Add(_detail);
+        card.Controls.Add(new Label
         {
-            Text = "자세히 (위 표에서 줄을 누르세요)", Dock = DockStyle.Top, Height = 24,
+            Text = "자세히  ·  위 표에서 줄을 누르세요", Dock = DockStyle.Top, Height = 28,
             Font = AppStyle.Font(9.5f, true), ForeColor = AppStyle.TextSecondary,
         });
-        return panel;
+
+        var host = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 12, 0, 0), Margin = new Padding(0) };
+        host.Controls.Add(card);
+        return host;
     }
 
     /// <summary>날짜 목록을 다시 읽는다. 화면을 열 때마다 호출(오늘 기록이 계속 늘어나므로).</summary>
@@ -278,13 +302,7 @@ public sealed partial class LogView : UserControl
 
     private void FillGrid()
     {
-        foreach (var (k, b) in _filterButtons)
-        {
-            bool on = k == _filter;
-            b.BackColor = on ? AppStyle.Navy : Color.White;
-            b.ForeColor = on ? Color.White : AppStyle.TextPrimary;
-            b.Font = AppStyle.Font(10.5f, on);
-        }
+        foreach (var (k, b) in _filterButtons) AppStyle.SetToggle(b, k == _filter);
 
         var shown = _filter == "problem" ? _entries.Where(e => e.Level != "INFO").ToList() : _entries;
         int errors = _entries.Count(e => e.Level == "ERROR");

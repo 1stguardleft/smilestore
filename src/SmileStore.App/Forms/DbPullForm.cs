@@ -11,9 +11,9 @@ namespace SmileStore.App.Forms;
 public sealed class DbPullForm : Form
 {
     private readonly AppHost _host;
-    private readonly ProgressBar _bar = new() { Dock = DockStyle.Top, Height = 28, Minimum = 0, Maximum = 100 };
-    private readonly Label _status = new() { Dock = DockStyle.Top, Height = 60, Padding = new Padding(4), Font = new Font("맑은 고딕", 10f) };
-    private readonly Button _cancel = new() { Text = "취소", Width = 130, Height = 36, Enabled = false };
+    private readonly ProgressBar _bar = new() { Dock = DockStyle.Top, Height = 10, Minimum = 0, Maximum = 100 };
+    private readonly Label _status = new() { Dock = DockStyle.Top, Height = 64, Font = AppStyle.Font(10.5f), ForeColor = AppStyle.TextPrimary };
+    private readonly Button _cancel = AppStyle.SecondaryButton("취소");
     private CancellationTokenSource? _cts;
     private bool _running;
     private DbCompareInfo? _cmp; // 점검에서 얻은 메인 PC·사무 PC DB 정보(이력 기록용)
@@ -28,9 +28,13 @@ public sealed class DbPullForm : Form
     {
         _host = host;
         Text = Ui.Title + " - 판매박사 DB 가져오기";
+        if (AppStyle.AppIcon is { } icon) Icon = icon;
         StartPosition = FormStartPosition.CenterParent;
-        ClientSize = new Size(520, 200);
-        Font = new Font("맑은 고딕", 10f);
+        ClientSize = new Size(540, 196);
+        Font = AppStyle.Body();
+        BackColor = Color.White;
+        Padding = new Padding(24, 20, 24, 12);
+        _cancel.Width = 110; _cancel.Enabled = false;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         MinimizeBox = false;
@@ -38,7 +42,7 @@ public sealed class DbPullForm : Form
         _status.Text = "메인 PC에서 판매박사 DB를 가져옵니다.\n잠시 기다려 주세요.";
         _cancel.Click += (_, _) => _cts?.Cancel();
 
-        var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, FlowDirection = FlowDirection.RightToLeft, Height = 52, Padding = new Padding(10) };
+        var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, FlowDirection = FlowDirection.RightToLeft, Height = 50, Padding = new Padding(0, 8, 0, 0) };
         buttons.Controls.Add(_cancel);
 
         Controls.Add(_status);

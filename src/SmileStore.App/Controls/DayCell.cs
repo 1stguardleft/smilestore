@@ -3,9 +3,11 @@ using SmileStore.Core.Storage;
 
 namespace SmileStore.App.Controls;
 
-/// <summary>달력의 하루 칸. 날짜·정산 현황(점+글자)·일정 칩을 직접 그린다(자식 컨트롤 없이 페인트).</summary>
+/// <summary>달력의 하루 칸. 날짜·정산 현황(배지)·일정(점+글자)을 직접 그린다(자식 컨트롤 없이 페인트).</summary>
 internal sealed class DayCell : Control
 {
+    private bool _hover;
+
     public DateOnly Date { get; set; }
     public bool InMonth { get; set; } = true;
     public bool IsToday { get; set; }
@@ -16,6 +18,15 @@ internal sealed class DayCell : Control
 
     public event EventHandler? Picked;
 
+    /// <summary>"확인 필요 N" 배지를 눌렀을 때(날짜 선택 뒤에 발생).</summary>
+    public event EventHandler? CheckClicked;
+
+    private Rectangle _checkBadge = Rectangle.Empty; // 마지막으로 그린 확인 필요 배지 영역
+
+    private static readonly Color Saturday = Color.FromArgb(0x2B, 0x6C, 0xB0);
+    private static readonly Color TaxBlue = Color.FromArgb(0x2B, 0x6C, 0xB0);
+    private static readonly Color LineColor = Color.FromArgb(0xEC, 0xEE, 0xF1);
+
     public DayCell()
     {
         DoubleBuffered = true;
@@ -24,83 +35,110 @@ internal sealed class DayCell : Control
             | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
     }
 
-    protected override void OnMouseClick(MouseEventArgs e) { Picked?.Invoke(this, EventArgs.Empty); base.OnMouseClick(e); }
+    protected override void OnMouseClick(MouseEventArgs e)
+    {
+        Picked?.Invoke(this, EventArgs.Empty);
+        if (!_checkBadge.IsEmpty && _checkBadge.Contains(e.Location)) CheckClicked?.Invoke(this, EventArgs.Empty);
+        base.OnMouseClick(e);
+    }
+    protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
 
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+        g.Clear(Color.White);
 
-        var bg = IsToday ? Color.FromArgb(0xEC, 0xF6, 0xEE) : Color.White;
-        using (var b = new SolidBrush(bg)) g.FillRectangle(b, ClientRectangle);
+        // 칸 구분선(오른쪽·아래만 그려 선이 두 겹이 되지 않게)
+        using (var line = new Pen(LineColor))
+        {
+            g.SmoothingMode = SmoothingMode.None;
+            g.DrawLine(line, Width - 1, 0, Width - 1, Height - 1);
+            g.DrawLine(line, 0, Height - 1, Width - 1, Height - 1);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+        }
 
-        // 테두리 / 선택 강조
-        using (var pen = new Pen(IsSelected ? AppStyle.Pine : AppStyle.CardBorder, IsSelected ? 2f : 1f))
-            g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+        // 선택·마우스 올림: 안쪽에 둥근 배경
+        var inner = new RectangleF(3.5f, 3.5f, Width - 8, Height - 8);
+        if (IsSelected || _hover)
+        {
+            using var path = AppStyle.RoundedPath(inner, 8);
+            using (var b = new SolidBrush(IsSelected ? AppStyle.PineSoft : Color.FromArgb(0xF7, 0xF8, 0xFA))) g.FillPath(b, path);
+            if (IsSelected) using (var p = new Pen(AppStyle.Pine, 1.5f)) g.DrawPath(p, path);
+        }
 
-        // 날짜 숫자
+        // 날짜 숫자(오늘은 초록 원)
         var dow = Date.DayOfWeek;
-        var numColor = !InMonth ? AppStyle.Faint
+        var numColor = !InMonth ? Color.FromArgb(0xB8, 0xBE, 0xC8)
             : dow == DayOfWeek.Sunday ? AppStyle.Problem
-            : dow == DayOfWeek.Saturday ? Color.FromArgb(0x2B, 0x6C, 0xB0)
+            : dow == DayOfWeek.Saturday ? Saturday
             : AppStyle.TextPrimary;
-        using var numFont = AppStyle.Font(11f, true);
+        var numFont = AppStyle.Font(10.5f, IsToday);
         var numText = Date.Day.ToString();
+        var numRect = new Rectangle(10, 9, 26, 26);
         if (IsToday)
         {
-            using var circle = new SolidBrush(AppStyle.TextPrimary);
-            g.FillEllipse(circle, 6, 5, 22, 22);
-            TextRenderer.DrawText(g, numText, numFont, new Rectangle(6, 5, 22, 22), Color.White,
+            using var circle = new SolidBrush(AppStyle.Pine);
+            g.FillEllipse(circle, numRect);
+            TextRenderer.DrawText(g, numText, numFont, numRect, Color.White,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
         }
         else
         {
-            TextRenderer.DrawText(g, numText, numFont, new Rectangle(8, 5, 40, 20), numColor,
-                TextFormatFlags.Left | TextFormatFlags.Top);
+            TextRenderer.DrawText(g, numText, numFont, numRect, numColor,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
         }
 
         if (!InMonth) return;
 
-        int y = 30;
-        // 정산 현황
+        int y = 40;
+        int w = Width - 22;
+        // 정산 현황: 작은 둥근 배지
+        _checkBadge = Rectangle.Empty;
         if (Close is { } st)
         {
             bool check = st.CheckCount > 0;
-            var c = check ? AppStyle.Problem : AppStyle.Ready;
-            Dot(g, 9, y + 4, c);
-            var txt = check ? $"확인 필요 {st.CheckCount}건" : "정산 끝";
-            using var f = AppStyle.Font(8.5f, check);
-            TextRenderer.DrawText(g, txt, f, new Rectangle(18, y, Width - 22, 16), c, TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
-            y += 18;
+            var r = Badge(g, check ? $"확인 필요 {st.CheckCount}" : "정산 완료",
+                check ? AppStyle.CheckRedText : AppStyle.OkGreenText,
+                check ? AppStyle.CheckRedBg : AppStyle.OkGreenBg, 10, y, w);
+            if (check) _checkBadge = Rectangle.Inflate(r, 2, 2);
+            y += 24;
         }
         else if (Settleable)
         {
-            using (var pen = new Pen(AppStyle.Faint)) g.DrawEllipse(pen, 9, y + 4, 6, 6);
-            using var f = AppStyle.Font(8.5f);
-            TextRenderer.DrawText(g, "정산 안 함", f, new Rectangle(18, y, Width - 22, 16), AppStyle.Faint, TextFormatFlags.Left);
-            y += 18;
+            Badge(g, "정산 안 함", AppStyle.Faint, AppStyle.Subtle, 10, y, w);
+            y += 24;
         }
 
-        // 일정 칩(최대 2개)
-        using var ef = AppStyle.Font(8f);
+        // 일정(최대 2개): 점 + 글자
+        var ef = AppStyle.Font(9f);
         int shown = 0;
         foreach (var ev in DayEvents)
         {
-            if (shown >= 2 || y > Height - 16) break;
-            var col = ev.Kind == "세무" ? Color.FromArgb(0x2B, 0x6C, 0xB0) : AppStyle.TextSecondary;
-            Dot(g, 9, y + 4, col);
-            TextRenderer.DrawText(g, ev.Content, ef, new Rectangle(18, y, Width - 22, 14), AppStyle.TextSecondary,
-                TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
-            y += 15; shown++;
+            if (shown >= 2 || y > Height - 20) break;
+            var col = ev.Kind == "세무" ? TaxBlue : AppStyle.Faint;
+            using (var b = new SolidBrush(col)) g.FillEllipse(b, 12, y + 6, 6, 6);
+            TextRenderer.DrawText(g, ev.Content, ef, new Rectangle(22, y, Width - 30, 18), AppStyle.TextSecondary,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
+            y += 19; shown++;
         }
         if (DayEvents.Count > shown)
-            TextRenderer.DrawText(g, $"+{DayEvents.Count - shown}", ef, new Rectangle(18, y, Width - 22, 14), AppStyle.Faint, TextFormatFlags.Left);
+            TextRenderer.DrawText(g, $"외 {DayEvents.Count - shown}개", ef, new Rectangle(22, y, Width - 30, 18), AppStyle.Faint,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
     }
 
-    private static void Dot(Graphics g, int x, int y, Color c)
+    private static Rectangle Badge(Graphics g, string text, Color fore, Color fill, int x, int y, int maxWidth)
     {
-        using var b = new SolidBrush(c);
-        g.FillEllipse(b, x, y, 7, 7);
+        var f = AppStyle.Font(8.5f, true);
+        var size = TextRenderer.MeasureText(g, text, f);
+        int bw = Math.Min(maxWidth, size.Width + 12), bh = 20;
+        var r = new Rectangle(x, y, bw, bh);
+        using (var path = AppStyle.RoundedPath(r, 10))
+        using (var b = new SolidBrush(fill))
+            g.FillPath(b, path);
+        TextRenderer.DrawText(g, text, f, r, fore,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
+        return r;
     }
 }

@@ -25,39 +25,87 @@ public sealed class SettingsView : UserControl
         Load += (_, _) => LoadValues();
     }
 
+    private const int MaxW = 980;   // 입력칸이 너무 길어지지 않게 최대 폭
+
     private void Build()
     {
-        var title = new Label { Text = "설정", Font = AppStyle.PageTitle(), ForeColor = AppStyle.TextPrimary, Dock = DockStyle.Top, Height = 56 };
+        var root = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true };
 
-        var layout = new TableLayoutPanel
+        var head = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(0, 0, 0, 12) };
+        head.Controls.Add(new Label { Text = "설정", AutoSize = true, Font = AppStyle.PageTitle(), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0, 0, 0, 4) });
+        head.Controls.Add(new Label { Text = "처음 한 번만 맞춰 두면 됩니다. 바꾼 뒤에는 아래 [저장]을 눌러 주세요.", AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(1, 0, 0, 0) });
+        root.Controls.Add(head);
+
+        root.Controls.Add(Section("판매박사 DB", "일정산 때마다 메인 PC의 판매박사 DB를 이 PC로 가져와 읽습니다.",
+            ("이 PC 판매박사 DB 경로", _panmaeDb, null),
+            ("메인 PC 공유 경로 (DB 파일)", _mainShare, null),
+            ("판매박사 실행 파일 이름", _process, ".exe는 빼고 적어요"),
+            ("DB 백업 폴더", _backupDir, "비워 두면 기본 폴더를 써요"),
+            ("백업 보관 개수", _keepBackups, null)));
+        root.Controls.Add(Section("자료 폴더", "넣는곳 · 완료 폴더가 만들어지는 위치입니다. 바꾸면 다음 실행부터 적용돼요.",
+            ("자료 폴더", _dataRoot, null)));
+        root.Controls.Add(Section("파트너포탈", "세븐일레븐 입고 · 반품 자료를 자동으로 내려받을 때 쓰는 계정입니다.",
+            ("아이디", _portalId, null),
+            ("비밀번호", _portalPw, null)));
+        _pwState.Margin = new Padding(0);
+
+        var save = AppStyle.PineButton("저장");
+        save.AutoSize = false; save.Width = 140; save.Height = 44; save.Font = AppStyle.Font(11f, true);
+        save.Click += OnSave;
+        var buttons = new FlowLayoutPanel { Height = 54, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Margin = new Padding(0, 4, 0, 0) };
+        save.Margin = new Padding(0, 6, 0, 0);
+        buttons.Controls.Add(save);
+        root.Controls.Add(buttons);
+
+        // 화면 폭에 맞춰 늘어나되 MaxW를 넘지 않게
+        void Fit()
         {
-            Dock = DockStyle.Fill,
-            ColumnCount = 2,
-            AutoScroll = true,
-            Padding = new Padding(2, 4, 2, 4),
-        };
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 230));
+            int w = Math.Min(MaxW, root.ClientSize.Width - (root.VerticalScroll.Visible ? 4 : 0) - 2);
+            foreach (Control c in root.Controls) if (c != head) c.Width = w - c.Margin.Horizontal;
+        }
+        root.Resize += (_, _) => Fit();
+        Controls.Add(root);
+    }
+
+    /// <summary>제목·설명이 있는 카드 한 장에 '이름 | 입력칸' 줄을 넣는다.</summary>
+    private Card Section(string title, string desc, params (string label, TextBox box, string? hint)[] rows)
+    {
+        const int rowH = 48;
+        bool hasPw = rows.Any(r => r.box == _portalPw);
+        int height = 20 + 30 + 28 + rows.Length * rowH + (hasPw ? 22 : 0) + 14;
+        var card = new Card { Height = height, Margin = new Padding(0, 0, 0, 14), Padding = new Padding(24, 20, 24, 14) };
+
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Margin = new Padding(0) };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 260));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
-        AddRow(layout, "사무 PC 판매박사 DB 경로", _panmaeDb);
-        AddRow(layout, "메인 PC 공유 경로(DB 파일)", _mainShare);
-        AddRow(layout, "판매박사 실행 파일 이름(.exe 제외)", _process);
-        AddRow(layout, "판매박사 DB 백업 폴더", _backupDir);
-        AddRow(layout, "백업 보관 개수", _keepBackups);
-        AddRow(layout, "자료 폴더(넣는곳·완료 상위)", _dataRoot);
-        AddRow(layout, "파트너포탈 아이디", _portalId);
-        AddRow(layout, "파트너포탈 비밀번호", _portalPw);
-        AddRow(layout, "", _pwState);
+        var t = new Label { Text = title, AutoSize = true, Font = AppStyle.Section(), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0, 0, 0, 4) };
+        var d = new Label { Text = desc, AutoSize = true, Font = AppStyle.Font(9.5f), ForeColor = AppStyle.Faint, Margin = new Padding(0, 0, 0, 10) };
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+        layout.Controls.Add(t, 0, 0); layout.SetColumnSpan(t, 2);
+        layout.Controls.Add(d, 0, 1); layout.SetColumnSpan(d, 2);
 
-        var save = AppStyle.PrimaryButton("저장");
-        save.Width = 120;
-        save.Click += OnSave;
-        var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, FlowDirection = FlowDirection.RightToLeft, Height = 62, Padding = new Padding(6) };
-        buttons.Controls.Add(save);
-
-        Controls.Add(layout);
-        Controls.Add(buttons);
-        Controls.Add(title);
+        int r = 2;
+        foreach (var (label, box, hint) in rows)
+        {
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, rowH));
+            var names = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Anchor = AnchorStyles.Left, Margin = new Padding(0) };
+            names.Controls.Add(new Label { Text = label, AutoSize = true, Font = AppStyle.Font(10.5f), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0) });
+            if (hint is not null)
+                names.Controls.Add(new Label { Text = hint, AutoSize = true, Font = AppStyle.Font(8.5f), ForeColor = AppStyle.Faint, Margin = new Padding(0, 1, 0, 0) });
+            layout.Controls.Add(names, 0, r);
+            var input = new InputBox(box) { Dock = DockStyle.Fill, Margin = new Padding(0, 6, 0, 6) };
+            layout.Controls.Add(input, 1, r);
+            r++;
+            if (box == _portalPw)
+            {
+                layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
+                layout.Controls.Add(_pwState, 1, r++);
+            }
+        }
+        card.Controls.Add(layout);
+        return card;
     }
 
     private void LoadValues()
@@ -123,11 +171,5 @@ public sealed class SettingsView : UserControl
         });
     }
 
-    private static TextBox Tb() => new() { Dock = DockStyle.Fill, Margin = new Padding(3, 5, 3, 5), Font = AppStyle.Body() };
-
-    private static void AddRow(TableLayoutPanel layout, string label, Control control)
-    {
-        layout.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left, Font = AppStyle.Body(), Margin = new Padding(3, 9, 3, 3) });
-        layout.Controls.Add(control);
-    }
+    private static TextBox Tb() => new() { Font = AppStyle.Body() };
 }

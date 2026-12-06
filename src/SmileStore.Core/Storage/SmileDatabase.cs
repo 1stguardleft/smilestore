@@ -39,9 +39,34 @@ public sealed class SmileDatabase
     public void EnsureCreated()
     {
         using var conn = OpenConnection();
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = Schema;
-        cmd.ExecuteNonQuery();
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = Schema;
+            cmd.ExecuteNonQuery();
+        }
+
+        // 일정산 방식 변경(2026-12-06, 누적·행 매칭) : 기존 DB에 열 추가
+        AddColumnIfMissing(conn, "close_run", "settle_date", "TEXT");   // 정산일(실행하는 날)
+        AddColumnIfMissing(conn, "close_run", "pan_from", "TEXT");
+        AddColumnIfMissing(conn, "close_run", "pan_to", "TEXT");
+        AddColumnIfMissing(conn, "close_run", "sev_from", "TEXT");
+        AddColumnIfMissing(conn, "close_run", "sev_to", "TEXT");
+        AddColumnIfMissing(conn, "close_result", "pan_date", "TEXT");   // 출고일
+        AddColumnIfMissing(conn, "close_result", "sev_date", "TEXT");   // 입고일
+        AddColumnIfMissing(conn, "close_result", "memo_key", "TEXT");
+    }
+
+    private static void AddColumnIfMissing(SqliteConnection conn, string table, string column, string type)
+    {
+        using (var check = conn.CreateCommand())
+        {
+            check.CommandText = $"SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = $c";
+            check.Parameters.AddWithValue("$c", column);
+            if ((long)check.ExecuteScalar()! > 0) return;
+        }
+        using var alter = conn.CreateCommand();
+        alter.CommandText = $"ALTER TABLE {table} ADD COLUMN {column} {type}";
+        alter.ExecuteNonQuery();
     }
 
     /// <summary>
@@ -107,7 +132,7 @@ public sealed class SmileDatabase
 
         CREATE TABLE IF NOT EXISTS close_run (
             id             INTEGER PRIMARY KEY AUTOINCREMENT,
-            close_date     TEXT NOT NULL,     -- 정산일 yyyy-MM-dd
+            close_date     TEXT NOT NULL,     -- 결과 관리 날짜 yyyy-MM-dd (누적 방식: 기준 출고일)
             ran_at         TEXT NOT NULL,     -- 실행 시각
             panmae_db_time TEXT,              -- 사용한 판매박사 DB 수정 시각
             total_count    INTEGER NOT NULL,
@@ -142,6 +167,17 @@ public sealed class SmileDatabase
             memo       TEXT,
             updated_at TEXT NOT NULL,
             PRIMARY KEY (close_date, store_code, kind)
+        );
+
+        -- 확인메모(누적 방식) : 기준 출고일이 아니라 "같은 건"(점포·구분·출고일·입고일·금액) 단위로 저장해
+        -- 다음 기준 출고일 결과에 같은 건이 다시 나오면 메모를 이어서 보여 준다(요구사항 5.7)
+        CREATE TABLE IF NOT EXISTS close_item_memo (
+            memo_key   TEXT PRIMARY KEY,
+            store_code TEXT NOT NULL,
+            kind       TEXT NOT NULL,
+            memo       TEXT,
+            close_date TEXT,                  -- 메모를 적은 결과의 기준 출고일
+            updated_at TEXT NOT NULL
         );
 
         CREATE TABLE IF NOT EXISTS home_event (

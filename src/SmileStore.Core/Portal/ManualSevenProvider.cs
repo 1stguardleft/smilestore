@@ -15,7 +15,7 @@ public sealed class ManualSevenProvider : ISevenDataProvider
     public ManualSevenProvider(IEnumerable<string> filePaths)
         => _filePaths = filePaths.ToList();
 
-    public Task<IReadOnlyList<SevRow>> GetAsync(DateOnly targetDate, CancellationToken ct = default)
+    public Task<IReadOnlyList<SevRow>> GetAsync(DateOnly from, DateOnly to, CancellationToken ct = default)
     {
         if (_filePaths.Count == 0)
             throw new SevenDataException(
@@ -24,10 +24,20 @@ public sealed class ManualSevenProvider : ISevenDataProvider
         var all = new List<SevRow>();
         foreach (var path in _filePaths)
         {
-            if (ExcelInputReader.Detect(path) is not (InputKind.Sev or InputKind.SevStore))
-                throw new SevenDataException(
-                    $"세븐일레븐 자료 형식이 아닌 파일이 있습니다.\n{Path.GetFileName(path)}");
-            all.AddRange(ExcelInputReader.ReadSevAny(path, targetDate));
+            switch (ExcelInputReader.Detect(path))
+            {
+                case InputKind.Sev:
+                    all.AddRange(ExcelInputReader.ReadSev(path).Where(r => r.Date >= from && r.Date <= to));
+                    break;
+                case InputKind.SevStore:
+                    // 점포별 엑셀(직납 매입 매출 조회)은 입고일자 열이 없어 누적 대사에 쓸 수 없다
+                    throw new SevenDataException(
+                        $"'{Path.GetFileName(path)}'은(는) 입고일자가 없는 점포별 엑셀입니다.\n" +
+                        "파트너포탈 [직납 입고 내역 조정] › [조회] 탭에서 내려받은 엑셀을 넣어 주세요.");
+                default:
+                    throw new SevenDataException(
+                        $"세븐일레븐 자료 형식이 아닌 파일이 있습니다.\n{Path.GetFileName(path)}");
+            }
         }
         return Task.FromResult<IReadOnlyList<SevRow>>(all);
     }

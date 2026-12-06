@@ -14,7 +14,7 @@ public enum NavKey { Home, DailyClose, Settings, Log, StoreCourse, OrderQty, Mon
 public sealed class MainForm : Form
 {
     private readonly AppHost _host;
-    private readonly Panel _content = new() { Dock = DockStyle.Fill, BackColor = AppStyle.PageBg, Padding = new Padding(28, 22, 28, 18) };
+    private readonly Panel _content = new() { Dock = DockStyle.Fill, BackColor = AppStyle.PageBg, Padding = new Padding(32, 24, 32, 20) };
     private readonly Dictionary<NavKey, NavItem> _navItems = new();
     private readonly Dictionary<NavKey, UserControl> _views = new();
 
@@ -47,7 +47,8 @@ public sealed class MainForm : Form
     public MainForm(AppHost host)
     {
         _host = host;
-        Text = "스마일상회 사무 업무";
+        Text = "스마일상회";
+        if (AppStyle.AppIcon is { } icon) Icon = icon;
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(1160, 740);
         MinimumSize = new Size(1000, 660);
@@ -72,7 +73,7 @@ public sealed class MainForm : Form
             FlowDirection = FlowDirection.TopDown,
             WrapContents = false,
             BackColor = AppStyle.Sidebar,
-            Padding = new Padding(0, 10, 0, 10),
+            Padding = new Padding(0, 4, 0, 10),
             AutoScroll = true,
         };
 
@@ -91,27 +92,25 @@ public sealed class MainForm : Form
 
     private Control BuildBrand()
     {
-        var brand = new Panel { Dock = DockStyle.Top, Height = 76, BackColor = AppStyle.SidebarBrand };
-        brand.Controls.Add(new Label
+        // 웃는 얼굴 아이콘(프로그램 아이콘과 같은 그림) + 이름(세로 가운데)
+        var brand = new Panel { Dock = DockStyle.Top, Height = 78, BackColor = AppStyle.SidebarBrand };
+        Bitmap? logoImage = null;
+        try { if (AppStyle.AppIcon is { } ic) using (var big = new Icon(ic, 64, 64)) logoImage = big.ToBitmap(); }
+        catch { /* 아이콘을 못 읽으면 아래에서 원만 그린다 */ }
+        brand.Disposed += (_, _) => logoImage?.Dispose();
+        brand.Paint += (_, e) =>
         {
-            Text = "스마일상회",
-            Font = AppStyle.Font(15f, true),
-            ForeColor = AppStyle.SidebarText,
-            AutoSize = false,
-            Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.MiddleCenter,
-            Padding = new Padding(0, 10, 0, 0),
-        });
-        brand.Controls.Add(new Label
-        {
-            Text = "사무 업무",
-            Font = AppStyle.Small(),
-            ForeColor = AppStyle.SidebarDim,
-            AutoSize = false,
-            Dock = DockStyle.Bottom,
-            Height = 22,
-            TextAlign = ContentAlignment.MiddleCenter,
-        });
+            var g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+            var logo = new Rectangle(20, 20, 38, 38);
+            if (logoImage is not null) g.DrawImage(logoImage, logo);
+            else using (var b = new SolidBrush(AppStyle.Pine)) g.FillEllipse(b, logo);
+            TextRenderer.DrawText(g, "스마일상회", AppStyle.Font(13f, true), new Rectangle(68, 0, brand.Width - 72, brand.Height),
+                AppStyle.SidebarText, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+            using var line = new Pen(Color.FromArgb(0x2A, 0x33, 0x44));
+            g.DrawLine(line, 18, brand.Height - 1, brand.Width - 18, brand.Height - 1);
+        };
         return brand;
     }
 
@@ -119,13 +118,13 @@ public sealed class MainForm : Form
     {
         Text = text,
         Font = AppStyle.Font(8.5f, true),
-        ForeColor = AppStyle.SidebarDim,
+        ForeColor = AppStyle.SidebarSection,
         AutoSize = false,
         Width = 240,
         Height = 30,
         TextAlign = ContentAlignment.BottomLeft,
-        Padding = new Padding(18, 0, 0, 4),
-        Margin = new Padding(0, 6, 0, 2),
+        Padding = new Padding(24, 0, 0, 4),
+        Margin = new Padding(0, 10, 0, 2),
     };
 
     private NavItem MakeNav(MenuDef d)
@@ -133,10 +132,10 @@ public sealed class MainForm : Form
         var item = new NavItem
         {
             Glyph = Ico(d.Icon),
-            Caption = d.Caption,
+            Caption = d.Caption.Split(' ')[0],   // 사이드바에는 짧은 이름만(예: 발주량 입력 / 추천 → 발주량)
             ComingSoon = d.ComingSoon,
             Width = 240,
-            Height = 46,
+            Height = 44,
             Margin = new Padding(0),
         };
         item.Activated += (_, _) => NavigateTo(d.Key);
@@ -210,10 +209,11 @@ public sealed class MainForm : Form
         var banner = new Label
         {
             Dock = DockStyle.Bottom,
-            Height = 30,
+            Height = 26,
             TextAlign = ContentAlignment.MiddleCenter,
-            Font = AppStyle.Font(9.5f, true),
+            Font = AppStyle.Font(9f),
         };
+        // 개발 모드일 때만 띠를 보여 준다(운영 모드는 평소 상태라 화면을 차지하지 않게 숨김)
         if (_host.IsDevelopment)
         {
             banner.Text = "개발 모드 — db 폴더 파일 사용 (메인 PC 연결·가져오기·최신 DB 확인 건너뜀)";
@@ -222,9 +222,7 @@ public sealed class MainForm : Form
         }
         else
         {
-            banner.Text = "운영 모드";
-            banner.BackColor = AppStyle.ProdBannerBg;
-            banner.ForeColor = AppStyle.ProdBannerText;
+            banner.Visible = false;
         }
         return banner;
     }

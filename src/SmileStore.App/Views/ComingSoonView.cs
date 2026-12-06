@@ -27,19 +27,8 @@ public sealed class ComingSoonView : UserControl
             Height = 40,
             TextAlign = ContentAlignment.MiddleCenter,
         };
-        var pill = new Label
-        {
-            Text = "준비 중",
-            Font = AppStyle.Font(9.5f, true),
-            ForeColor = AppStyle.Accent,
-            BackColor = AppStyle.AccentSoft,
-            AutoSize = false,
-            Height = 26,
-            Width = 80,
-            TextAlign = ContentAlignment.MiddleCenter,
-            Anchor = AnchorStyles.None,
-        };
-        AppStyle.Rounded(pill, 13);
+        var pill = new Pill();
+        pill.Set("준비 중", AppStyle.Accent, AppStyle.AccentSoft);
         var pillHost = new Panel { Dock = DockStyle.Top, Height = 40 };
         pillHost.Controls.Add(pill);
         pillHost.Resize += (_, _) => pill.Location = new Point((pillHost.Width - pill.Width) / 2, 7);

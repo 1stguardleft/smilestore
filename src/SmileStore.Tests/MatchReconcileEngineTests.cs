@@ -1,0 +1,142 @@
+using SmileStore.Core.Reconcile;
+using Xunit;
+
+namespace SmileStore.Tests;
+
+/// <summary>누적·금액 기준 행 매칭 엔진(요구사항 5.6) 검증. 자료는 모두 합성.</summary>
+public sealed class MatchReconcileEngineTests
+{
+    private static DateOnly D(int month, int day) => new(2026, month, day);
+
+    // 12/7 정산, 기준 출고일 12/4 → 판매박사 12/1~12/4, 세븐 12/1~12/7
+    private static readonly ClosePeriod Dec = new(D(12, 7), D(12, 4));
+
+    private static PanRow Pan(string store, decimal amount, DateOnly date) => new(store, amount, date, "세븐일레븐");
+    private static SevRow Sev(string code, decimal amount, DateOnly date, string kind = "입고", decimal qty = 1, DateOnly? adj = null)
+        => new(code, "점포" + code, date, kind, qty, amount, adj);
+
+    private static ReconcileResult Run(IReadOnlyList<PanRow> pan, IReadOnlyList<SevRow> sev, ClosePeriod? p = null)
+        => new MatchReconcileEngine().Run(pan, sev, p ?? Dec);
+
+    [Fact]
+    public void 기간_12월7일_정산_기준출고일_12월4일()
+    {
+        Assert.Equal(D(12, 1), Dec.PanFrom);
+        Assert.Equal(D(12, 4), Dec.PanTo);
+        Assert.Equal(D(12, 1), Dec.SevFrom);
+        Assert.Equal(D(12, 7), Dec.SevTo);
+    }
+
+    [Fact]
+    public void 기간_12월1일_정산은_11월분_세븐은_11월말까지()
+    {
+        var p = new ClosePeriod(D(12, 1), D(11, 30));
+        Assert.Equal(D(11, 1), p.PanFrom);
+        Assert.Equal(D(11, 30), p.PanTo);
+        Assert.Equal(D(11, 1), p.SevFrom);
+        Assert.Equal(D(11, 30), p.SevTo);
+    }
+
+    [Fact]
+    public void 기준출고일_찾기_정산일_전날까지의_마지막_출고일()
+    {
+        var dates = new[] { D(12, 1), D(12, 4), D(12, 7), D(12, 2) };
+        Assert.Equal(D(12, 4), ClosePeriod.FindBaseShipDate(dates, D(12, 7)));
+        Assert.Null(ClosePeriod.FindBaseShipDate(dates, D(12, 1)));
+    }
+
+    [Fact]
+    public void 입고일이_다른_같은금액은_일치_참고에_날짜()
+    {
+        var r = Run([Pan("A점 100", 50_000, D(12, 2))], [Sev("100", 50_000, D(12, 3))]);
+        var row = Assert.Single(r.Rows);
+        Assert.Equal(ReconcileStatus.일치, row.Status);
+        Assert.Equal(D(12, 2), row.PanDate);
+        Assert.Equal(D(12, 3), row.SevDate);
+        Assert.Contains("출고 12/2 → 입고 12/3", row.Note);
+        Assert.Equal(D(12, 4), r.CloseDate);
+    }
+
+    [Fact]
+    public void 같은금액이_여러개면_날짜가_가장_가까운_것끼리()
+    {
+        var r = Run(
+            [Pan("A점 100", 30_000, D(12, 1)), Pan("A점 100", 30_000, D(12, 4))],
+            [Sev("100", 30_000, D(12, 5)), Sev("100", 30_000, D(12, 1))]);
+        Assert.All(r.Rows, x => Assert.Equal(ReconcileStatus.일치, x.Status));
+        Assert.Contains(r.Rows, x => x.PanDate == D(12, 1) && x.SevDate == D(12, 1));
+        Assert.Contains(r.Rows, x => x.PanDate == D(12, 4) && x.SevDate == D(12, 5));
+    }
+
+    [Fact]
+    public void 같은날짜_금액다르면_금액불일치()
+    {
+        var r = Run([Pan("A점 100", 10_000, D(12, 2))], [Sev("100", 9_000, D(12, 2))]);
+        var row = Assert.Single(r.Rows);
+        Assert.Equal(ReconcileStatus.금액다름, row.Status);
+        Assert.Equal(-1_000, row.Diff);
+    }
+
+    [Fact]
+    public void 한쪽에만_있으면_미존재_기준출고일_이후_입고는_참고()
+    {
+        var r = Run(
+            [Pan("A점 100", 10_000, D(12, 2))],
+            [Sev("100", 7_000, D(12, 3)), Sev("200", 5_000, D(12, 6))]);
+        Assert.Contains(r.Rows, x => x.Status == ReconcileStatus.세븐에없음 && x.PanDate == D(12, 2));
+        Assert.Contains(r.Rows, x => x.Status == ReconcileStatus.판매박사에없음 && x.SevDate == D(12, 3));
+        var late = r.Rows.Single(x => x.StoreCode == "200");
+        Assert.Equal(ReconcileStatus.판매박사에없음, late.Status);
+        Assert.Contains("기준 출고일 이후", late.Note);
+        Assert.Equal(3, r.Summary.CheckCount);
+    }
+
+    [Fact]
+    public void 반품은_입고와_따로_매칭()
+    {
+        var r = Run(
+            [Pan("A점 100", 20_000, D(12, 2)), Pan("A점 100", -3_000, D(12, 2))],
+            [Sev("100", 20_000, D(12, 2)), Sev("100", -3_000, D(12, 3), "반품", -1)]);
+        Assert.All(r.Rows, x => Assert.Equal(ReconcileStatus.일치, x.Status));
+        Assert.Contains(r.Rows, x => x.Kind == TradeKind.반품 && x.SevDate == D(12, 3));
+    }
+
+    [Fact]
+    public void 영원_행은_확인불필요()
+    {
+        var r = Run([Pan("A점 100", 10_000, D(12, 2))], [Sev("100", 10_000, D(12, 2)), Sev("100", 0, D(12, 3), qty: 0)]);
+        Assert.Contains(r.Rows, x => x.Status == ReconcileStatus.확인불필요0원);
+        Assert.Equal(0, r.Summary.CheckCount);
+    }
+
+    [Fact]
+    public void 기간밖_자료와_세븐아닌_거래처는_제외()
+    {
+        var r = Run(
+            [Pan("A점 100", 10_000, D(12, 2)), Pan("A점 100", 10_000, D(12, 5)), new PanRow("B마트 300", 5_000, D(12, 2), "다른거래처"),
+             Pan("A점 100", 4_000, D(11, 30))],
+            [Sev("100", 10_000, D(12, 2)), Sev("100", 8_000, D(12, 8))]);
+        var row = Assert.Single(r.Rows);
+        Assert.Equal(ReconcileStatus.일치, row.Status);
+    }
+
+    [Fact]
+    public void 점포코드_앞자리0_무시_점주조정_분할입력_참고()
+    {
+        var r = Run(
+            [Pan("A점 18335", 12_000, D(12, 2))],
+            [Sev("018335", 5_000, D(12, 2), adj: D(12, 4)), Sev("18335", 7_000, D(12, 2))]);
+        var row = Assert.Single(r.Rows);
+        Assert.Equal(ReconcileStatus.일치, row.Status);
+        Assert.Contains("12/4", row.Note);
+        Assert.Contains("2번 나눠", row.Note);
+    }
+
+    [Fact]
+    public void 같은건_메모키는_다시_대사해도_같다()
+    {
+        var a = Run([Pan("A점 100", 10_000, D(12, 2))], [Sev("100", 9_000, D(12, 2))]);
+        var b = Run([Pan("A점 100", 10_000, D(12, 2))], [Sev("100", 9_000, D(12, 2))], new ClosePeriod(D(12, 8), D(12, 5)));
+        Assert.Equal(a.Rows.Single().MemoKey, b.Rows.Single().MemoKey);
+    }
+}

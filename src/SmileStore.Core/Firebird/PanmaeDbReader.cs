@@ -66,7 +66,7 @@ public sealed class PanmaeDbReader
                                     | FbTransactionBehavior.RecVersion | FbTransactionBehavior.NoWait,
             });
 
-            var rows = Query(conn, tx, date);
+            var rows = Query(conn, tx, date, date.AddDays(1), $"{date:yyyy-MM-dd}");
             if (rows.Count == 0)
             {
                 // 0건이면 오래된 DB를 읽은 것인지 알 수 있도록 마지막 전표 날짜를 남긴다
@@ -86,11 +86,70 @@ public sealed class PanmaeDbReader
         }
     }
 
-    private IReadOnlyList<PanRow> Query(FbConnection conn, FbTransaction tx, DateOnly date)
+    /// <summary>
+    /// 누적 일정산용(요구사항 5.1) : 정산일 전날까지 세븐일레븐 판매 전표가 있는 마지막 출고일을 기준 출고일로 정하고,
+    /// 그달 1일 ~ 기준 출고일의 전표를 읽는다. 정산일 전 약 두 달 안에 전표가 없으면 안내 예외.
+    /// </summary>
+    public (ClosePeriod period, IReadOnlyList<PanRow> rows) ReadForClose(DateOnly settleDate)
+    {
+        LastSlipDate = null;
+        var src = new FileInfo(_opt.SourceDbPath);
+        if (!src.Exists)
+            throw new PanmaeReadException($"판매박사 DB 파일을 찾을 수 없습니다.\n{_opt.SourceDbPath}");
+        _log?.Info($"판매박사 DB 읽기: {src.FullName} (수정 {src.LastWriteTime:yyyy-MM-dd HH:mm}, {src.Length / 1024.0 / 1024.0:N1} MB)");
+
+        try
+        {
+            using var conn = new FbConnection(BuildConnectionString(src.FullName));
+            conn.Open();
+            using var tx = conn.BeginTransaction(new FbTransactionOptions
+            {
+                TransactionBehavior = FbTransactionBehavior.Read | FbTransactionBehavior.ReadCommitted
+                                    | FbTransactionBehavior.RecVersion | FbTransactionBehavior.NoWait,
+            });
+
+            // 기준 출고일은 정산일 전날 이전 62일 안에서 찾고, 그달 1일까지 덮도록 95일을 한 번에 읽는다
+            var from = settleDate.AddDays(-95);
+            var all = Query(conn, tx, from, settleDate, $"{from:yyyy-MM-dd} ~ {settleDate.AddDays(-1):yyyy-MM-dd}");
+            var seven = all.Where(r => !string.IsNullOrWhiteSpace(r.StoreName) && ReconcileEngine.IncludeVendor(r.Vendor)).ToList();
+            var baseDate = ClosePeriod.FindBaseShipDate(seven.Select(r => r.Date), settleDate);
+            if (baseDate is not { } b || b < settleDate.AddDays(-62))
+            {
+                LastSlipDate = QueryLastSlipDate(conn, tx);
+                tx.Commit();
+                _log?.Warn($"기준 출고일을 찾지 못함 (정산일 {settleDate:yyyy-MM-dd}) - 이 DB의 마지막 전표 날짜: {LastSlipDate:yyyy-MM-dd}, DB {src.FullName}");
+                var last = LastSlipDate is { } l ? $"{l:yyyy-MM-dd}" : "알 수 없음";
+                throw new PanmaeReadException(
+                    $"정산일({settleDate:M월 d일}) 전에 세븐일레븐 판매 전표가 없어 정산할 출고일을 찾지 못했습니다.\n\n" +
+                    $"읽은 DB : {src.FullName}\n" +
+                    $"DB 수정 시각 : {src.LastWriteTime:yyyy-MM-dd HH:mm}\n" +
+                    $"이 DB의 마지막 전표 날짜 : {last}\n\n" +
+                    "정산일을 확인하거나, 메인 PC의 최신 DB를 가져왔는지 확인해 주세요.");
+            }
+            tx.Commit();
+
+            var period = new ClosePeriod(settleDate, b);
+            var rows = all.Where(r => period.InPan(r.Date)).ToList();
+            _log?.Info($"기준 출고일 {b:yyyy-MM-dd} → 판매박사 {period.PanFrom:M/d}~{period.PanTo:M/d} 전표 {rows.Count}건 " +
+                       $"(세븐 {rows.Count(r => ReconcileEngine.IncludeVendor(r.Vendor))}건), 합계 {rows.Sum(r => r.Amount):N0}원");
+            return (period, rows);
+        }
+        catch (FbException ex)
+        {
+            _log?.Error($"판매박사 DB 열기/조회 실패: {src.FullName}", ex);
+            throw new PanmaeReadException(
+                "판매박사 DB를 읽지 못했습니다.\n" +
+                "이 PC에서 판매박사가 켜져 있으면 닫은 뒤 다시 실행해 주세요.\n" +
+                $"({src.FullName})", ex);
+        }
+    }
+
+    /// <summary>[from, toExclusive) 출고일의 판매 전표를 읽는다.</summary>
+    private IReadOnlyList<PanRow> Query(FbConnection conn, FbTransaction tx, DateOnly fromDate, DateOnly toExclusive, string label)
     {
         var rows = new List<PanRow>();
-        var from = date.ToDateTime(TimeOnly.MinValue);
-        var to = from.AddDays(1);
+        var from = fromDate.ToDateTime(TimeOnly.MinValue);
+        var to = toExclusive.ToDateTime(TimeOnly.MinValue);
 
         using var cmd = conn.CreateCommand();
         cmd.Transaction = tx;
@@ -133,7 +192,7 @@ public sealed class PanmaeDbReader
         }
         var skippedText = skipped.Count == 0 ? "없음"
             : string.Join(", ", skipped.OrderByDescending(k => k.Value).Select(k => $"{k.Key} {k.Value}건"));
-        _log?.Info($"판매박사 전표 {rows.Count}건 읽음 ({date:yyyy-MM-dd}) — 그 날짜 전체 {total}건, 판매 아님 제외: {skippedText}");
+        _log?.Info($"판매박사 전표 {rows.Count}건 읽음 ({label}) — 그 기간 전체 {total}건, 판매 아님 제외: {skippedText}");
         if (rows.Count > 0)
             _log?.Info($"판매박사 판매 합계 {rows.Sum(x => x.Amount):N0}원, 업체구분: " +
                        string.Join(", ", rows.GroupBy(x => string.IsNullOrEmpty(x.Vendor) ? "(빈 값)" : x.Vendor)

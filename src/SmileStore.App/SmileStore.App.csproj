@@ -10,6 +10,8 @@
     <RootNamespace>SmileStore.App</RootNamespace>
     <AssemblyName>스마일상회</AssemblyName>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <!-- exe 파일 아이콘(웃는 얼굴). 창 제목줄·작업 표시줄 아이콘은 같은 파일을 리소스로 넣어 AppStyle.AppIcon으로 쓴다 -->
+    <ApplicationIcon>app.ico</ApplicationIcon>
     <!-- 디자이너를 쓰지 않는 커스텀 컨트롤 속성 직렬화 분석기 경고 억제 -->
     <NoWarn>$(NoWarn);WFO1000</NoWarn>
 
@@ -25,6 +27,10 @@
          64비트 윈도우에서 그대로 동작한다. 지정하지 않으면 win-x86에선 윈도우용 node가 배포본에 빠진다. -->
     <PlaywrightPlatform>win-x64</PlaywrightPlatform>
   </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="app.ico" LogicalName="SmileStore.App.app.ico" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\SmileStore.Core\SmileStore.Core.csproj" />

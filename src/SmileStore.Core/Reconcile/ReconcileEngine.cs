@@ -3,7 +3,9 @@ using System.Globalization;
 namespace SmileStore.Core.Reconcile;
 
 /// <summary>
-/// 일정산 대사 엔진. modDailyClose.bas의 규칙을 그대로 이식한다.
+/// 기존(하루치) 일정산 대사 엔진. modDailyClose.bas의 규칙을 그대로 이식한다.
+/// 2026-12-06부터 일정산은 <see cref="MatchReconcileEngine"/>(누적·금액 기준 행 매칭)을 쓰고,
+/// 이 클래스는 자료 읽기 규칙(SplitStore·CodeKey·KindOf·IncludeVendor)과 기존 방식 검증 테스트용으로 남긴다.
 /// 비교 단위는 점포코드 × 구분(입고/반품)별 합계 금액(반올림 정수).
 /// 요구사항 5.1에 따라 "다른 날짜에 같은 금액 있음(입고일자 오입력 의심)" 참고 표시는 제외한다.
 /// </summary>
@@ -198,7 +200,7 @@ public sealed class ReconcileEngine
     // ---- 포팅 유틸 (modDailyClose.bas 대응) ----
 
     /// <summary>업체구분에 "세븐"이 들어간 건만 대상. 업체구분이 없으면 전부 포함.</summary>
-    internal static bool IncludeVendor(string? vendor)
+    public static bool IncludeVendor(string? vendor)
     {
         if (string.IsNullOrEmpty(vendor)) return true;
         return vendor.Contains("세븐", StringComparison.Ordinal);

@@ -13,12 +13,14 @@ namespace SmileStore.App.Portal;
 /// 윈도우 기본 Edge(msedge 채널)를 헤드리스로 사용한다(별도 브라우저 설치 없음).
 ///
 /// 포탈은 넥사크로(Nexacro N) 화면이라 일반 HTML 선택자 대신 넥사크로 컴포넌트 이름으로 찾는다.
-/// 순서(사용자 캡처 document\파트너포탈\1~5 와 같음, 2026-12-05 실제 화면 구조 확인):
+/// 순서(2026-12-06 실제 화면 구조 확인, analysis.txt 4.6):
 ///   1) 로그인 : edtUserId / edtUserPw 입력 → btnLogin
-///   2) 메뉴 검색칸(edtMenuNm)에 "직납 매입 매출 조회" → 검색 결과 클릭 (발주 > 직납관리, PPOD0125)
-///   3) 입고일자 시작~끝 = 대상일 (divCalFromTo.fnSetFromDate/ToDate, 값 형식 yyyyMMdd)
-///   4) [점포별] 탭에서 조회 → 조회 완료(fnTranCallback)까지 대기
-///   5) 그리드 우클릭 → "엑셀 다운로드" (파일명은 grdTab2.xlsx) → 완료\yyyy-mm-dd\ 에 저장
+///   2) 메뉴 검색칸(edtMenuNm)에 "직납 입고 내역 조정" → 검색 결과 클릭 (PPOD0140)
+///   3) 입고일 시작~끝 = 그달 1일 ~ 정산일 (divCal.fnSetFromDate/ToDate + dsRetvCnd.strtDt/endDt, yyyyMMdd)
+///   4) [조회] 탭(Tabpage1)에서 조회 → 조회 완료(fnTranCallback)까지 대기
+///   5) 그리드 우클릭 → "엑셀 다운로드" (파일명은 grdTab01.xlsx) → 완료\기준 출고일\ 에 저장
+/// ※ 이 화면에는 저장·수정·삭제 버튼과 [입고 및 조정] 탭(Tabpage2)이 있다. 자동화는 조회 버튼과
+///    그리드의 "엑셀 다운로드"만 누르며, 다른 버튼·탭은 절대 건드리지 않는다.
 /// 단계마다 화면을 logs\portal\ 에 캡처해 두어 사무 PC에서 실패해도 어디서 막혔는지 알 수 있게 한다.
 /// </summary>
 public sealed class PlaywrightSevenDownloader : ISevenDataProvider
@@ -28,8 +30,8 @@ public sealed class PlaywrightSevenDownloader : ISevenDataProvider
     private readonly AppLog? _log;
 
     private const string DefaultLoginUrl = "https://pp.korea7.co.kr/nxgen/index.html";
-    private const string MenuName = "직납 매입 매출 조회";
-    private const string ProgramId = "PPOD0125";
+    private const string MenuName = "직납 입고 내역 조정";
+    private const string ProgramId = "PPOD0140";
 
     // 넥사크로 컴포넌트의 HTML id 끝부분(앞부분 프레임 경로는 실행마다 달라질 수 있어 끝으로 찾는다)
     private const string SelUserId = "input[id$='div00.form.edtUserId:input']";
@@ -38,18 +40,30 @@ public sealed class PlaywrightSevenDownloader : ISevenDataProvider
     private const string SelMenuSearch = "input[id$='LeftFrame.form.divTop.form.edtMenuNm:input']";
     private const string SelMenuPopup = "[id*='LeftFrame.form.pdvFindMenu.form']"; // 숨은 pdvFindMenu_sample 제외
     private const string SelSearchBtn = "[id*='" + ProgramId + "'][id$='divWork.form.divSearch.form.btnSearch']";
-    private const string SelGridBody = "[id*='" + ProgramId + "'][id$='grdTab2.body']";               // 점포별 그리드 본문
-    private const string SelGridMenuExport = "[id*='" + ProgramId + "'][id*='pdvMnugrdTab2.form.grdMenu.body'][id$=':text']:text-is('엑셀 다운로드')";
+    private const string SelGridBody = "[id*='" + ProgramId + "'][id$='tabMain.Tabpage1.form.grdTab01.body']"; // [조회] 탭 그리드 본문
+    private const string SelGridMenuExport = "[id*='" + ProgramId + "'][id*='pdvMnugrdTab01.form.grdMenu.body'][id$=':text']:text-is('엑셀 다운로드')";
 
-    // 현재 열린 PPOD0125 화면의 작업 폼(divWork.form)을 찾는 스크립트 조각
+    // 현재 열린 PPOD0140 화면의 작업 폼(divWork.form)을 찾는 스크립트 조각
     private const string JsWorkForm = """
         (() => {
           const app = nexacro.getApplication();
           const f = app && app.getActiveForm && app.getActiveForm();
           const wf = f && f.divWork && f.divWork.form;
-          return (wf && String(f.divWork.url || '').indexOf('PPOD0125') >= 0 && wf.fvTabs) ? wf : null;
+          return (wf && String(f.divWork.url || '').indexOf('PPOD0140') >= 0
+                  && wf.divContent && wf.divContent.form.tabMain && wf.divContent.form.tabMain.Tabpage1) ? wf : null;
         })()
         """;
+
+    // [조회] 탭(Tabpage1) 폼
+    private const string JsQueryTab = "(" + JsWorkForm + ").divContent.form.tabMain.Tabpage1.form";
+
+    /// <summary>내려받은 포탈 엑셀을 두는 경로 : 완료\기준 출고일\세븐일레븐_직납입고내역_시작~끝.xlsx</summary>
+    public static string PortalExcelPath(string dataRoot, DateOnly folderDate, DateOnly from, DateOnly to) =>
+        Path.Combine(dataRoot, "완료", folderDate.ToString("yyyy-MM-dd"),
+            $"세븐일레븐_직납입고내역_{from:yyyy-MM-dd}~{to:yyyy-MM-dd}.xlsx");
+
+    /// <summary>포탈 엑셀을 저장할 완료 폴더의 날짜(기준 출고일). 지정하지 않으면 조회 끝 날짜.</summary>
+    public DateOnly? FolderDate { get; set; }
 
     /// <summary>진행 단계(쉬운 말)를 화면에 알리는 통로. UI 스레드에서 만든 Progress를 넣는다.</summary>
     public IProgress<string>? Progress { get; set; }
@@ -74,8 +88,10 @@ public sealed class PlaywrightSevenDownloader : ISevenDataProvider
         _log = log;
     }
 
-    public async Task<IReadOnlyList<SevRow>> GetAsync(DateOnly targetDate, CancellationToken ct = default)
+    public async Task<IReadOnlyList<SevRow>> GetAsync(DateOnly from, DateOnly to, CancellationToken ct = default)
     {
+        if (to < from || to.DayNumber - from.DayNumber > 31)
+            throw new SevenDataException($"파트너포탈 조회 기간이 올바르지 않습니다. ({from:yyyy-MM-dd} ~ {to:yyyy-MM-dd})");
         var id = _settings.Get(SettingsRepository.KeyPortalId);
         var pw = _settings.GetPortalPassword();
         if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(pw))
@@ -87,7 +103,7 @@ public sealed class PlaywrightSevenDownloader : ISevenDataProvider
 
         Directory.CreateDirectory(_downloadDir);
         var shotDir = ShotDir();
-        _log?.Info($"파트너포탈 자동 다운로드 시작 ({targetDate:yyyy-MM-dd}, 브라우저 {(showBrowser ? "보이게" : "숨김")})");
+        _log?.Info($"파트너포탈 자동 다운로드 시작 (직납 입고 내역 조정, 입고일 {from:yyyy-MM-dd} ~ {to:yyyy-MM-dd}, 브라우저 {(showBrowser ? "보이게" : "숨김")})");
         var sw = System.Diagnostics.Stopwatch.StartNew();
         // 단계 진입을 기록한다(어느 단계에서 오래 걸리거나 멈췄는지 로그로 바로 보이게)
         Progress?.Report("브라우저 여는 중");
@@ -161,53 +177,54 @@ public sealed class PlaywrightSevenDownloader : ISevenDataProvider
             await page.WaitForFunctionAsync($"() => !!{JsWorkForm}");
             await Shot(page, shotDir, "3-조회화면");
 
-            // 3) 입고일자 = 대상일 ~ 대상일, [점포별] 탭
+            // 3) 입고일 = 시작 ~ 끝, [조회] 탭
             step = Step("입고일자 입력");
-            var ymd = targetDate.ToString("yyyyMMdd");
-            // 포탈 달력 부품(CommCalFromTo)은 화면이 열린 뒤 0.2초 타이머로 늦게 초기화되며
+            var ymdFrom = from.ToString("yyyyMMdd");
+            var ymdTo = to.ToString("yyyyMMdd");
+            var want = ymdFrom + "~" + ymdTo;
+            // 포탈 달력 부품(CommCalFromTo)은 화면이 열린 뒤 타이머로 늦게 초기화되며
             // 이때 기간을 "이번 달 1일~오늘"로 덮어쓴다. 초기화가 끝난 뒤에 날짜를 넣어야 한다.
             await page.WaitForFunctionAsync($$"""
                 () => {
                   const wf = {{JsWorkForm}};
-                  const cal = wf.divSearch.form.divCalFromTo.form;
+                  const cal = wf.divSearch.form.divCal.form;
                   return !!cal.mskCalFrom.value && !!cal.mskCalTo.value
                       && !!wf.dsRetvCnd.getColumn(0, 'strtDt') && !!wf.dsRetvCnd.getColumn(0, 'endDt');
                 }
                 """, null, new() { Timeout = 20_000 });
             await page.WaitForTimeoutAsync(1000); // 초기화 직후 남은 처리 여유
             var set = await page.EvaluateAsync<string>($$"""
-                (ymd) => {
+                ([from, to]) => {
                   const wf = {{JsWorkForm}};
-                  wf.divContent.form.tabMain.set_tabindex(0);
-                  const cal = wf.divSearch.form.divCalFromTo.form;
-                  cal.fnSetFromDate(ymd); cal.fnSetToDate(ymd);
+                  wf.divContent.form.tabMain.set_tabindex(0);   // [조회] 탭 (Tabpage2 [입고 및 조정]은 쓰지 않음)
+                  const cal = wf.divSearch.form.divCal.form;
+                  cal.fnSetFromDate(from); cal.fnSetToDate(to);
                   // 조회는 달력 표시가 아니라 조회조건 데이터셋(dsRetvCnd.strtDt/endDt)을 쓴다.
-                  // 달력 함수로는 이 값이 바뀌지 않아(초기값 = 이번 달 1일~오늘) 직접 넣는다.
                   const ds = wf.dsRetvCnd;
-                  ds.setColumn(0, 'strtDt', ymd); ds.setColumn(0, 'endDt', ymd);
+                  ds.setColumn(0, 'strtDt', from); ds.setColumn(0, 'endDt', to);
                   return ds.getColumn(0, 'strtDt') + '~' + ds.getColumn(0, 'endDt');
                 }
-                """, ymd);
+                """, new[] { ymdFrom, ymdTo });
             // 넣은 날짜가 덮어써지지 않았는지 잠시 뒤 화면 표시·조회조건을 다시 확인
             await page.WaitForTimeoutAsync(500);
             var shown = await page.EvaluateAsync<string>($$"""
                 () => {
                   const wf = {{JsWorkForm}};
-                  const cal = wf.divSearch.form.divCalFromTo.form;
+                  const cal = wf.divSearch.form.divCal.form;
                   const ds = wf.dsRetvCnd;
                   return cal.fnGetFromDate() + '~' + cal.fnGetToDate() + '|' + ds.getColumn(0, 'strtDt') + '~' + ds.getColumn(0, 'endDt');
                 }
                 """);
-            if (shown != $"{ymd}~{ymd}|{ymd}~{ymd}")
+            if (shown != $"{want}|{want}")
                 throw new SevenDataException($"파트너포탈 조회 날짜가 바뀌었습니다. 다시 실행해 주세요. (화면|조건 {shown})");
-            if (set != ymd + "~" + ymd)
+            if (set != want)
                 throw new SevenDataException($"파트너포탈 조회 날짜를 넣지 못했습니다. (입력값 {set})");
 
-            // 4) 조회 : 점포별 탭의 조회 완료 콜백을 가로채 끝날 때까지 기다린다
+            // 4) 조회 : [조회] 탭의 조회 완료 콜백을 가로채 끝날 때까지 기다린다
             step = Step("조회");
             await page.EvaluateAsync($$"""
                 () => {
-                  const tf = {{JsWorkForm}}.fvTabs[0].form;
+                  const tf = {{JsQueryTab}};
                   window.__ssDone = null;
                   if (!tf.__ssHooked) {
                     const orig = tf.fnTranCallback;
@@ -232,14 +249,14 @@ public sealed class PlaywrightSevenDownloader : ISevenDataProvider
             // 다른 기간 자료로 대사하지 않도록, 실제 조회에 쓰인 기간을 다시 확인
             var used = await page.EvaluateAsync<string>(
                 $"() => {{ const ds = {JsWorkForm}.dsRetvCnd; return ds.getColumn(0,'strtDt') + '~' + ds.getColumn(0,'endDt'); }}");
-            if (used != ymd + "~" + ymd)
-                throw new SevenDataException($"파트너포탈 조회 기간이 대상일과 다릅니다. (조회 기간 {used})");
+            if (used != want)
+                throw new SevenDataException($"파트너포탈 조회 기간이 정산 기간과 다릅니다. (조회 기간 {used})");
 
-            int rowCount = await page.EvaluateAsync<int>($"() => {JsWorkForm}.fvTabs[0].form.dsTab2.getRowCount()");
+            int rowCount = await page.EvaluateAsync<int>($"() => {JsQueryTab}.dsTab01.getRowCount()");
             _log?.Info($"파트너포탈 조회 완료: {rowCount}건");
             if (rowCount == 0)
                 throw new SevenDataException(
-                    $"파트너포탈에 {targetDate:M월 d일} 입고·반품 자료가 없습니다(0건).\n" +
+                    $"파트너포탈에 {from:M월 d일} ~ {to:M월 d일} 입고·반품 자료가 없습니다(0건).\n" +
                     "날짜를 확인하거나, 점주 입력이 끝난 뒤 다시 실행해 주세요.");
 
             // 5) 엑셀 다운로드 : 사용자와 똑같이 그리드 우클릭 → "엑셀 다운로드"
@@ -251,10 +268,8 @@ public sealed class PlaywrightSevenDownloader : ISevenDataProvider
                 await page.Locator(SelGridBody).ClickAsync(new() { Button = MouseButton.Right, Position = new() { X = 300, Y = 15 } });
                 await page.Locator(SelGridMenuExport).ClickAsync();
             });
-            var dayFolder = Path.Combine(_downloadDir, "완료", targetDate.ToString("yyyy-MM-dd"));
-            Directory.CreateDirectory(dayFolder);
-            var ext = Path.GetExtension(download.SuggestedFilename);
-            var saved = Path.Combine(dayFolder, $"세븐일레븐_직납매입매출_점포별_{targetDate:yyyy-MM-dd}{(string.IsNullOrEmpty(ext) ? ".xlsx" : ext)}");
+            var saved = PortalExcelPath(_downloadDir, FolderDate ?? to, from, to);
+            Directory.CreateDirectory(Path.GetDirectoryName(saved)!);
             if (FileGuard.IsLocked(saved))
                 throw new SevenDataException(FileGuard.OpenFileMessage(saved));
             await download.SaveAsAsync(saved);
@@ -262,12 +277,18 @@ public sealed class PlaywrightSevenDownloader : ISevenDataProvider
 
             // 6) 읽기
             step = Step("엑셀 읽기");
-            if (ExcelInputReader.Detect(saved) != InputKind.SevStore)
+            if (ExcelInputReader.Detect(saved) != InputKind.Sev)
                 throw new SevenDataException(
-                    "내려받은 파일이 '직납 매입 매출 조회(점포별)' 형식이 아닙니다.\n" +
-                    "포탈 화면이 바뀌었을 수 있습니다. 엑셀 직접 넣기로 진행해 주세요.");
-            var rows = ExcelInputReader.ReadSevStore(saved, targetDate);
-            _log?.Info($"파트너포탈 엑셀 읽기: 점포 {rowCount}건 → 대사 행 {rows.Count}건, " +
+                    "내려받은 파일이 '직납 입고 내역 조정' 조회 엑셀 형식이 아닙니다.\n" +
+                    "포탈 화면이 바뀌었을 수 있습니다. 잠시 뒤 다시 실행하고, 계속 안 되면 개발자에게 logs 폴더의 기록을 전달해 주세요.");
+            var rows = ExcelInputReader.ReadSev(saved);
+            var outside = rows.Count(r => r.Date < from || r.Date > to);
+            if (outside > 0)
+                throw new SevenDataException(
+                    $"내려받은 엑셀에 조회 기간({from:M/d}~{to:M/d}) 밖의 입고일이 {outside}건 있습니다.\n다시 실행해 주세요.");
+            if (rows.Count != rowCount)
+                _log?.Warn($"파트너포탈 화면 {rowCount}건과 엑셀 {rows.Count}행 수가 다름");
+            _log?.Info($"파트너포탈 엑셀 읽기: 화면 {rowCount}건 → 엑셀 {rows.Count}행, " +
                        string.Join(", ", rows.GroupBy(r => r.PurchaseKind).Select(g => $"{g.Key} {g.Count()}건 {g.Sum(r => r.Amount):N0}원")) +
                        $" (총 {sw.Elapsed.TotalSeconds:N1}초)");
             return rows;
@@ -284,7 +305,7 @@ public sealed class PlaywrightSevenDownloader : ISevenDataProvider
             _log?.Error($"파트너포탈 자동 다운로드 시간 초과 (단계: {step})", ex);
             throw new SevenDataException(
                 $"파트너포탈 '{step}' 단계에서 시간이 너무 오래 걸립니다.\n" +
-                "인터넷 연결을 확인하거나, 엑셀 직접 넣기로 진행해 주세요.", ex);
+                "인터넷 연결을 확인한 뒤 다시 실행해 주세요. 계속 안 되면 개발자에게 logs 폴더의 기록을 전달해 주세요.", ex);
         }
         catch (Exception ex) when (ex is PlaywrightException or ReconcileException)
         {
@@ -292,7 +313,7 @@ public sealed class PlaywrightSevenDownloader : ISevenDataProvider
             _log?.Error($"파트너포탈 자동 다운로드 오류 (단계: {step})", ex);
             throw new SevenDataException(
                 $"파트너포탈 자동 다운로드가 '{step}' 단계에서 멈췄습니다.\n" +
-                "포탈 화면이 바뀌었을 수 있습니다. 엑셀 직접 넣기로 진행해 주세요.", ex);
+                "포탈 화면이 바뀌었을 수 있습니다. 잠시 뒤 다시 실행하고, 계속 안 되면 개발자에게 logs 폴더의 기록을 전달해 주세요.", ex);
         }
         finally
         {
