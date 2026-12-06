@@ -5,7 +5,7 @@ using SmileStore.Core.DailyClose;
 namespace SmileStore.App.Forms;
 
 // 판매박사 DB 가져오기는 별도 메뉴 없이 일정산 실행 때 자동으로 한다(DailyCloseView.EnsureLatestDb).
-public enum NavKey { Home, DailyClose, Settings, StoreCourse, OrderQty, MonthClose, CardClose }
+public enum NavKey { Home, DailyClose, Settings, Log, StoreCourse, OrderQty, MonthClose, CardClose }
 
 /// <summary>
 /// 셸 화면: 다크 사이드바(전체 메뉴) + 우측 콘텐츠 + 하단 모드 배너.
@@ -28,6 +28,9 @@ public sealed class MainForm : Form
 
     // 설정은 메뉴 맨 아래(추후 기능 다음)에 둔다
     private static readonly MenuDef SettingsMenu = new(NavKey.Settings, 0xE713, "설정", false);
+
+    // 로그 보기: 문제가 생기면 사무원이 화면을 사진 찍어 개발자에게 전달하는 용도(설정 바로 아래)
+    private static readonly MenuDef LogMenu = new(NavKey.Log, 0xE8A5, "로그", false);
 
     private static readonly MenuDef[] Future =
     [
@@ -79,6 +82,7 @@ public sealed class MainForm : Form
         foreach (var d in Future) list.Controls.Add(MakeNav(d));
         list.Controls.Add(SectionLabel("관리"));
         list.Controls.Add(MakeNav(SettingsMenu));
+        list.Controls.Add(MakeNav(LogMenu));
 
         side.Controls.Add(list);
         side.Controls.Add(BuildBrand());
@@ -142,6 +146,7 @@ public sealed class MainForm : Form
 
     public void NavigateTo(NavKey key)
     {
+        _host.Log.Info($"화면 이동: {key}"); // 문제 생기기 전 사용자가 어떤 순서로 움직였는지 추적용
         if (!_views.TryGetValue(key, out var view))
         {
             try
@@ -159,6 +164,7 @@ public sealed class MainForm : Form
         }
 
         if (view is HomeView home) home.Refresh();
+        if (view is LogView log && log.IsHandleCreated) log.Reload(); // 다시 열 때 최신 기록 반영
 
         _content.SuspendLayout();
         _content.Controls.Clear();
@@ -174,12 +180,14 @@ public sealed class MainForm : Form
         NavKey.Home => new HomeView(_host, this),
         NavKey.DailyClose => new DailyCloseView(_host, this),
         NavKey.Settings => new SettingsView(_host),
+        NavKey.Log => new LogView(_host),
         _ => ComingSoon(key),
     };
 
     /// <summary>일정산 실행 후 결과 화면을 셸 안에 띄운다('일정산으로 돌아가기'로 준비 화면 복귀).</summary>
     public void ShowDailyCloseResult(DateOnly date, DailyCloseOutput output)
     {
+        _host.Log.Info($"화면 이동: 일정산 결과 ({date:yyyy-MM-dd})");
         var view = new ResultsView(_host, this, date, output) { Dock = DockStyle.Fill };
         _content.SuspendLayout();
         _content.Controls.Clear();

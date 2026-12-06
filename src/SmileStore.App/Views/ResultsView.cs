@@ -48,7 +48,7 @@ public sealed class ResultsView : UserControl
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));  // 상단바
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 72));  // 제목
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 98));  // 요약 카드
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));  // 금액 줄
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 96));  // 금액 카드
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));  // 필터
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));  // 표
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));  // 하단 안내
@@ -84,6 +84,7 @@ public sealed class ResultsView : UserControl
         memo.Click += (_, _) => Ui.RunSafe(this, _host.Log, "메모 엑셀 반영", () =>
         {
             ResultExcelWriter.UpdateMemos(_output.ExcelPath, _result);
+            _host.Log.Info($"확인메모 엑셀 반영: {_output.ExcelPath} (메모 {_result.Rows.Count(r => r.Memo.Length > 0)}건)");
             Ui.Info(this, "확인메모를 결과 엑셀에 반영했습니다.");
         });
         bar.Controls.Add(memo);
@@ -130,16 +131,53 @@ public sealed class ResultsView : UserControl
         return card;
     }
 
+    /// <summary>금액 카드 3장: 판매박사 합계 · 세븐 합계 · 차이(세븐-판매박사). 차이가 있으면 빨강, 없으면 초록.</summary>
     private Control BuildAmounts()
     {
         var s = _result.Summary;
-        var lbl = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Font = AppStyle.Font(11f, true), Padding = new Padding(4, 0, 0, 0) };
-        var diffColor = Math.Round(s.Diff) != 0 ? AppStyle.CheckRedText : AppStyle.Ready;
-        lbl.Text = $"판매박사 합계 {s.PanSum:N0}원      세븐 합계 {s.SevSum:N0}원      차이(세븐-판매박사) {s.Diff:N0}원";
-        lbl.ForeColor = AppStyle.TextPrimary;
-        // 차이 색은 전체 라벨로는 못 나누므로, 차이가 있으면 라벨 전체를 빨강 톤으로
-        if (Math.Round(s.Diff) != 0) lbl.ForeColor = diffColor;
-        return lbl;
+        bool hasDiff = Math.Round(s.Diff) != 0;
+
+        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Padding = new Padding(0, 10, 0, 0) };
+        for (int i = 0; i < 3; i++) grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / 3));
+        grid.Controls.Add(AmountCard("판매박사 합계", "판매박사 판매 전표", s.PanSum, AppStyle.TextPrimary, AppStyle.CardBg, null), 0, 0);
+        grid.Controls.Add(AmountCard("세븐 합계", "세븐 입고·반품", s.SevSum, AppStyle.TextPrimary, AppStyle.CardBg, null), 1, 0);
+        grid.Controls.Add(hasDiff
+            ? AmountCard("차이 (세븐 − 판매박사)", "금액이 맞지 않아요", s.Diff, AppStyle.CheckRedText, AppStyle.CheckRedBg, Color.FromArgb(0xF2, 0xC6, 0xC6))
+            : AmountCard("차이 (세븐 − 판매박사)", "금액이 모두 맞아요", s.Diff, AppStyle.OkGreenText, AppStyle.OkGreenBg, Color.FromArgb(0xC5, 0xDD, 0xB8)), 2, 0);
+        return grid;
+    }
+
+    private static Card AmountCard(string label, string hint, decimal amount, Color numColor, Color fill, Color? edge)
+    {
+        var card = new Card { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 10, 0), Padding = new Padding(16, 8, 16, 8) };
+        card.FillColor = fill; card.BackColor = fill;
+        if (edge is { } e) card.EdgeColor = e;
+
+        // 위: 항목 이름(왼쪽) + 짧은 설명(오른쪽), 아래: 금액(오른쪽 정렬, 크게)
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, BackColor = fill };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.Controls.Add(new Label
+        {
+            Text = label, Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft,
+            Font = AppStyle.Font(9.5f, true), ForeColor = AppStyle.TextSecondary,
+        }, 0, 0);
+        layout.Controls.Add(new Label
+        {
+            Text = hint, Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleRight,
+            Font = AppStyle.Font(9f), ForeColor = AppStyle.Faint,
+        }, 1, 0);
+        var num = new Label
+        {
+            Text = $"{amount:N0}원", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight,
+            Font = AppStyle.Font(18f, true), ForeColor = numColor,
+        };
+        layout.Controls.Add(num, 0, 1);
+        layout.SetColumnSpan(num, 2);
+        card.Controls.Add(layout);
+        return card;
     }
 
     private Control BuildFilter()
@@ -184,7 +222,7 @@ public sealed class ResultsView : UserControl
         AppStyle.StyleGrid(_grid);
 
         string[] headers = ["상태", "점포", "구분", "판매박사", "세븐", "차이", "참고", "확인메모 (원인/조치)"];
-        int[] widths = [96, 190, 56, 104, 104, 94, 220, 280];
+        int[] widths = [200, 190, 56, 104, 104, 94, 200, 280]; // 상태: '판매박사 판매 이력 미존재'가 한 줄에 들어가게
         for (int i = 0; i < headers.Length; i++)
         {
             var col = new DataGridViewTextBoxColumn
@@ -257,7 +295,11 @@ public sealed class ResultsView : UserControl
         if (row.Tag is not ReconcileRow d) return;
         var memo = Convert.ToString(row.Cells[MemoCol].Value) ?? "";
         d.Memo = memo;
-        Ui.RunSafe(this, _host.Log, "확인메모 저장", () => _repo.SaveMemo(_date, d.StoreCode, d.Kind, memo));
+        Ui.RunSafe(this, _host.Log, "확인메모 저장", () =>
+        {
+            _repo.SaveMemo(_date, d.StoreCode, d.Kind, memo);
+            _host.Log.Info($"확인메모 저장: {_date:yyyy-MM-dd} {d.StoreName}({d.StoreCode}) {d.Kind} — {(memo.Length == 0 ? "(지움)" : memo)}");
+        });
     }
 
     private Control BuildBottom()

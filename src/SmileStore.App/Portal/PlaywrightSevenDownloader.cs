@@ -51,6 +51,22 @@ public sealed class PlaywrightSevenDownloader : ISevenDataProvider
         })()
         """;
 
+    /// <summary>진행 단계(쉬운 말)를 화면에 알리는 통로. UI 스레드에서 만든 Progress를 넣는다.</summary>
+    public IProgress<string>? Progress { get; set; }
+
+    /// <summary>로그 단계 이름 → 화면에 보여 줄 쉬운 말.</summary>
+    private static string StepText(string step) => step switch
+    {
+        "로그인 화면 열기" => "포탈 접속 중",
+        "로그인" => "로그인 중",
+        "입고일자 입력" => "조회 날짜 넣는 중",
+        "조회" => "자료 조회 중",
+        "엑셀 다운로드" => "엑셀 내려받는 중",
+        "엑셀 읽기" => "엑셀 읽는 중",
+        _ when step.StartsWith("메뉴") => "조회 화면 여는 중",
+        _ => step,
+    };
+
     public PlaywrightSevenDownloader(SettingsRepository settings, string downloadDir, AppLog? log = null)
     {
         _settings = settings;
@@ -71,7 +87,16 @@ public sealed class PlaywrightSevenDownloader : ISevenDataProvider
 
         Directory.CreateDirectory(_downloadDir);
         var shotDir = ShotDir();
-        _log?.Info($"파트너포탈 자동 다운로드 시작 ({targetDate:yyyy-MM-dd})");
+        _log?.Info($"파트너포탈 자동 다운로드 시작 ({targetDate:yyyy-MM-dd}, 브라우저 {(showBrowser ? "보이게" : "숨김")})");
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        // 단계 진입을 기록한다(어느 단계에서 오래 걸리거나 멈췄는지 로그로 바로 보이게)
+        Progress?.Report("브라우저 여는 중");
+        string Step(string name)
+        {
+            _log?.Info($"파트너포탈 단계: {name} ({sw.Elapsed.TotalSeconds:N1}초)");
+            Progress?.Report(StepText(name));
+            return name;
+        }
 
         IPlaywright? playwright = null;
         IBrowser? browser = null;
@@ -98,27 +123,37 @@ public sealed class PlaywrightSevenDownloader : ISevenDataProvider
             page = await context.NewPageAsync();
             page.SetDefaultTimeout(30_000);
 
-            // 1) 로그인
-            step = "로그인 화면 열기";
-            await page.GotoAsync(loginUrl, new PageGotoOptions { WaitUntil = WaitUntilState.Load });
-            await page.WaitForFunctionAsync("() => !!(window.nexacro && nexacro.getApplication && nexacro.getApplication())");
-            await page.Locator(SelUserId).WaitForAsync();
-            await Shot(page, shotDir, "1-로그인화면");
-
-            step = "로그인";
-            await TypeInto(page.Locator(SelUserId), id!);
-            await TypeInto(page.Locator(SelUserPw), pw!);
-            await page.Locator(SelLoginBtn).ClickAsync();
-            if (!await WaitLoggedIn(page))
+            // 1) 로그인 (가끔 '사용자 정보가 일치하지 않습니다'로 실패했다가 다시 하면 성공 → 1회 자동 재시도)
+            LoginResult login = LoginResult.Timeout;
+            for (int attempt = 1; attempt <= MaxLoginAttempts; attempt++)
             {
-                await Shot(page, shotDir, "1-로그인실패");
+                step = Step("로그인 화면 열기");
+                await page.GotoAsync(loginUrl, new PageGotoOptions { WaitUntil = WaitUntilState.Load });
+                await page.WaitForFunctionAsync("() => !!(window.nexacro && nexacro.getApplication && nexacro.getApplication())");
+                await page.Locator(SelUserId).WaitForAsync();
+                await WaitQuiet(page); // 넥사크로가 화면 준비를 끝낼 때까지(늦게 입력칸을 비우는 경우 대비)
+                await Shot(page, shotDir, attempt == 1 ? "1-로그인화면" : $"1-로그인화면-{attempt}차");
+
+                step = Step("로그인");
+                await FillLogin(page, id!, pw!, attempt);
+                await page.Locator(SelLoginBtn).ClickAsync();
+                login = await WaitLoggedIn(page);
+                if (login == LoginResult.Success) break;
+
+                await Shot(page, shotDir, $"1-로그인실패-{attempt}차");
+                _log?.Warn($"파트너포탈 로그인 실패 ({attempt}/{MaxLoginAttempts}차, " +
+                           (login == LoginResult.WrongInfo ? "포탈 안내: 사용자 정보 불일치" : "30초 안에 로그인되지 않음") + ")");
+                if (attempt < MaxLoginAttempts) Progress?.Report("로그인이 안 되어 다시 시도하는 중");
+            }
+            if (login != LoginResult.Success)
+            {
                 throw new SevenDataException(
                     "파트너포탈 로그인에 실패했습니다.\n비밀번호가 바뀌었을 수 있습니다.\n설정 화면에서 비밀번호를 다시 입력해 주세요.");
             }
             await Shot(page, shotDir, "2-로그인후");
 
             // 2) 메뉴 열기 : 메뉴 검색칸 → 검색 결과 클릭
-            step = "메뉴(" + MenuName + ") 열기";
+            step = Step("메뉴(" + MenuName + ") 열기");
             var menuSearch = page.Locator(SelMenuSearch);
             await TypeInto(menuSearch, MenuName);
             await menuSearch.PressAsync("Enter");
@@ -127,7 +162,7 @@ public sealed class PlaywrightSevenDownloader : ISevenDataProvider
             await Shot(page, shotDir, "3-조회화면");
 
             // 3) 입고일자 = 대상일 ~ 대상일, [점포별] 탭
-            step = "입고일자 입력";
+            step = Step("입고일자 입력");
             var ymd = targetDate.ToString("yyyyMMdd");
             // 포탈 달력 부품(CommCalFromTo)은 화면이 열린 뒤 0.2초 타이머로 늦게 초기화되며
             // 이때 기간을 "이번 달 1일~오늘"로 덮어쓴다. 초기화가 끝난 뒤에 날짜를 넣어야 한다.
@@ -169,7 +204,7 @@ public sealed class PlaywrightSevenDownloader : ISevenDataProvider
                 throw new SevenDataException($"파트너포탈 조회 날짜를 넣지 못했습니다. (입력값 {set})");
 
             // 4) 조회 : 점포별 탭의 조회 완료 콜백을 가로채 끝날 때까지 기다린다
-            step = "조회";
+            step = Step("조회");
             await page.EvaluateAsync($$"""
                 () => {
                   const tf = {{JsWorkForm}}.fvTabs[0].form;
@@ -210,7 +245,7 @@ public sealed class PlaywrightSevenDownloader : ISevenDataProvider
             // 5) 엑셀 다운로드 : 사용자와 똑같이 그리드 우클릭 → "엑셀 다운로드"
             //    (fnGridExport를 직접 부르면 화면 권한값(fvAuthSeq=-1) 때문에 "엑셀다운로드 권한이 없습니다"가 뜸.
             //     우클릭 메뉴는 공통 메뉴(gdsGridMenu, export/DO)가 권한을 넣어 호출한다.)
-            step = "엑셀 다운로드";
+            step = Step("엑셀 다운로드");
             var download = await WaitDownload(context, page, async () =>
             {
                 await page.Locator(SelGridBody).ClickAsync(new() { Button = MouseButton.Right, Position = new() { X = 300, Y = 15 } });
@@ -226,13 +261,15 @@ public sealed class PlaywrightSevenDownloader : ISevenDataProvider
             _log?.Info($"파트너포탈 엑셀 저장: {saved} (원래 이름 {download.SuggestedFilename})");
 
             // 6) 읽기
-            step = "엑셀 읽기";
+            step = Step("엑셀 읽기");
             if (ExcelInputReader.Detect(saved) != InputKind.SevStore)
                 throw new SevenDataException(
                     "내려받은 파일이 '직납 매입 매출 조회(점포별)' 형식이 아닙니다.\n" +
                     "포탈 화면이 바뀌었을 수 있습니다. 엑셀 직접 넣기로 진행해 주세요.");
             var rows = ExcelInputReader.ReadSevStore(saved, targetDate);
-            _log?.Info($"파트너포탈 엑셀 읽기: 점포 {rowCount}건 → 대사 행 {rows.Count}건");
+            _log?.Info($"파트너포탈 엑셀 읽기: 점포 {rowCount}건 → 대사 행 {rows.Count}건, " +
+                       string.Join(", ", rows.GroupBy(r => r.PurchaseKind).Select(g => $"{g.Key} {g.Count()}건 {g.Sum(r => r.Amount):N0}원")) +
+                       $" (총 {sw.Elapsed.TotalSeconds:N1}초)");
             return rows;
         }
         catch (SevenDataException ex)
@@ -273,17 +310,117 @@ public sealed class PlaywrightSevenDownloader : ISevenDataProvider
         await input.PressSequentiallyAsync(text, new() { Delay = 30 });
     }
 
-    /// <summary>로그인 후 메뉴 목록(gdsMenu)이 채워지면 성공. 30초 안에 안 되면 실패로 본다.</summary>
-    private static async Task<bool> WaitLoggedIn(IPage page)
+    private const int MaxLoginAttempts = 2;   // 처음 1회 + 자동 재시도 1회 (계정 잠김 방지로 더 늘리지 않는다)
+    private const int MaxTypeAttempts = 3;    // 입력값이 다르게 들어갔을 때 다시 입력하는 횟수
+    private const string WrongInfoText = "사용자 정보가 일치하지 않습니다";
+
+    private enum LoginResult { Success, WrongInfo, Timeout }
+
+    /// <summary>
+    /// 로그인 화면 열린 직후 네트워크가 잠잠해질 때까지 잠깐 기다린다(최대 5초, 안 돼도 진행).
+    /// </summary>
+    private static async Task WaitQuiet(IPage page)
+    {
+        try { await page.WaitForLoadStateAsync(LoadState.NetworkIdle, new() { Timeout = 5_000 }); }
+        catch (TimeoutException) { }
+        await page.WaitForTimeoutAsync(300);
+    }
+
+    /// <summary>
+    /// 아이디·비밀번호를 입력하고, 포탈 입력칸에 실제로 들어간 값이 저장된 값과 같은지 확인한다.
+    /// 다르면 다시 입력한다. 기록에는 값이 아니라 글자 수만 남긴다(비밀번호 보호).
+    /// </summary>
+    private async Task FillLogin(IPage page, string id, string pw, int loginAttempt)
+    {
+        for (int t = 1; t <= MaxTypeAttempts; t++)
+        {
+            await TypeInto(page.Locator(SelUserId), id);
+            await page.Locator(SelUserId).PressAsync("Tab");   // 넥사크로는 칸을 벗어날 때 값을 확정한다
+            await TypeInto(page.Locator(SelUserPw), pw);
+            await page.Locator(SelUserPw).PressAsync("Tab");
+
+            var idCheck = await CheckField(page, SelUserId, id);
+            var pwCheck = await CheckField(page, SelUserPw, pw);
+            if (idCheck.Ok && pwCheck.Ok)
+            {
+                if (t > 1) _log?.Info($"파트너포탈 로그인 입력: {t}번째 입력에서 값이 맞게 들어감 (로그인 {loginAttempt}차)");
+                return;
+            }
+            _log?.Warn($"파트너포탈 로그인 입력값이 다르게 들어감 (로그인 {loginAttempt}차, 입력 {t}/{MaxTypeAttempts}번째): " +
+                       $"아이디 칸 {idCheck.Describe(id.Length)}, 비밀번호 칸 {pwCheck.Describe(pw.Length)}");
+            await page.WaitForTimeoutAsync(500);
+        }
+        // 여러 번 해도 다르면 그대로 로그인해 보고, 실패하면 바깥에서 화면을 새로 열어 재시도한다.
+    }
+
+    private readonly record struct FieldCheck(bool Ok, int Length, string Source)
+    {
+        public string Describe(int expected) =>
+            Ok ? $"정상({expected}자)" : $"{expected}자 중 {Length}자 들어감, 일치 안 함 [{Source}]";
+    }
+
+    /// <summary>
+    /// 입력칸의 넥사크로 컴포넌트 값(포탈이 실제로 서버에 보내는 값)을 읽어 기대값과 비교한다.
+    /// 컴포넌트를 찾지 못하면 화면의 입력칸(DOM) 값으로 비교한다. 비교는 브라우저 안에서 하고 결과만 받는다.
+    /// </summary>
+    private static async Task<FieldCheck> CheckField(IPage page, string selector, string expected)
     {
         try
         {
-            await page.WaitForFunctionAsync(
-                "() => { const a = nexacro.getApplication(); return !!(a && a.gdsMenu && a.gdsMenu.getRowCount() > 0); }",
-                null, new() { Timeout = 30_000 });
-            return true;
+            var r = await page.Locator(selector).EvaluateAsync<FieldCheckJs>("""
+                (el, expected) => {
+                  let v = null, src = 'dom';
+                  try {
+                    // HTML id 'mainframe.….form.edtUserId:input' → 넥사크로 컴포넌트 경로를 따라간다
+                    const parts = el.id.replace(/:input$/, '').split('.');
+                    let o = nexacro.getApplication().mainframe;
+                    if (o && parts[0] === o.name) {
+                      for (const p of parts.slice(1)) { o = o && o[p]; }
+                      if (o && 'value' in o) { v = o.value; src = 'component'; }
+                    }
+                  } catch (e) { }
+                  if (v === null || v === undefined) { v = el.value; src = 'dom'; }
+                  v = String(v ?? '');
+                  return { ok: v === expected, length: v.length, source: src };
+                }
+                """, expected);
+            return new FieldCheck(r.Ok, r.Length, r.Source ?? "?");
         }
-        catch (TimeoutException) { return false; }
+        catch (Exception)
+        {
+            // 확인 자체가 안 되면 막지 않는다(로그인 결과로 판단)
+            return new FieldCheck(true, expected.Length, "확인불가");
+        }
+    }
+
+    private sealed class FieldCheckJs
+    {
+        public bool Ok { get; set; }
+        public int Length { get; set; }
+        public string? Source { get; set; }
+    }
+
+    /// <summary>
+    /// 로그인 후 메뉴 목록(gdsMenu)이 채워지면 성공. 포탈이 '사용자 정보가 일치하지 않습니다'를 띄우면 바로 실패.
+    /// 30초 안에 둘 다 아니면 시간 초과.
+    /// </summary>
+    private static async Task<LoginResult> WaitLoggedIn(IPage page)
+    {
+        var until = DateTime.Now.AddSeconds(30);
+        while (DateTime.Now < until)
+        {
+            try
+            {
+                if (await page.EvaluateAsync<bool>(
+                        "() => { const a = nexacro.getApplication(); return !!(a && a.gdsMenu && a.gdsMenu.getRowCount() > 0); }"))
+                    return LoginResult.Success;
+                if (await page.GetByText(WrongInfoText).CountAsync() > 0)
+                    return LoginResult.WrongInfo;
+            }
+            catch (PlaywrightException) { /* 로그인 직후 화면 전환 중에는 잠깐 실패할 수 있음 */ }
+            await page.WaitForTimeoutAsync(500);
+        }
+        return LoginResult.Timeout;
     }
 
     /// <summary>

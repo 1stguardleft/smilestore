@@ -64,7 +64,19 @@ public sealed class AppHost
         try { db.BackupDaily(host.DbBackupDir, keepDays: 30); }
         catch (Exception ex) { log.Error("SQLite 백업 실패", ex); }
 
-        log.Info($"프로그램 시작 (환경={config.Environment})");
+        // 사진·로그만 보고도 어느 PC의 어느 배포본인지 알 수 있도록 시작 정보를 남긴다
+        string built = "알 수 없음";
+        try
+        {
+            if (Environment.ProcessPath is { } exe && File.Exists(exe))
+                built = File.GetLastWriteTime(exe).ToString("yyyy-MM-dd HH:mm");
+        }
+        catch { /* 표시용 */ }
+        log.Info($"========== 프로그램 시작 (환경={config.Environment}, 배포본 {built}) ==========");
+        log.Info($"PC {Environment.MachineName} / 사용자 {Environment.UserName} / {Environment.OSVersion} / " +
+                 $"{(Environment.Is64BitProcess ? "64" : "32")}비트 실행 / .NET {Environment.Version}");
+        log.Info($"프로그램 폴더 {baseDir} / 자료 폴더 {dataRoot}");
+        if (config.IsDevelopment) log.Info("개발 모드: 메인 PC 가져오기를 건너뛰고 db 폴더 파일을 사용");
         return host;
     }
 

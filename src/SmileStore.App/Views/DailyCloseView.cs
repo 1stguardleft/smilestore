@@ -1,3 +1,4 @@
+using SmileStore.App.Controls;
 using SmileStore.App.Forms;
 using SmileStore.App.Portal;
 using SmileStore.Core.DailyClose;
@@ -41,6 +42,11 @@ public sealed class DailyCloseView : UserControl
 
     private bool _useExcel;
 
+    // 진행 상태 카드의 단계 번호
+    private const int StepPull = 0, StepPan = 1, StepSev = 2, StepClose = 3;
+    private readonly RunProgress _progress = new(
+        ["메인 PC DB 가져오기", "판매박사 전표 읽기", "세븐일레븐 자료 내려받기", "대사 · 결과 저장"]) { Width = W, Margin = new Padding(4, 0, 0, 12) };
+
     public DailyCloseView(AppHost host, MainForm shell)
     {
         _host = host;
@@ -71,6 +77,7 @@ public sealed class DailyCloseView : UserControl
             "판매박사 DB에서 그날 세븐일레븐 판매 전표를 한꺼번에 가져옵니다. 실행할 때마다 메인 PC DB를 먼저 가져옵니다.", _panMeta, _panState, null));
         root.Controls.Add(BuildSourceCard(_sevCheck, "세븐일레븐 입고 · 반품",
             "코리아세븐 파트너포탈에 자동으로 로그인해 내려받습니다.", _sevMeta, _sevState, _connTest));
+        root.Controls.Add(_progress);   // 실행 중에만 보임(끝난 뒤에는 마지막 상태 유지)
         root.Controls.Add(BuildBottomBar());
 
         Controls.Add(root);
@@ -262,7 +269,11 @@ public sealed class DailyCloseView : UserControl
         _bottomHint.Text = $"파트너포탈에서 {date:M월 d일} 자료를 받는 중입니다... (30초~1분)";
         try
         {
-            var downloader = new PlaywrightSevenDownloader(_host.Settings, _host.DataRootDir, _host.Log);
+            _host.Log.Info($"===== 포탈 연결 테스트 버튼: {date:yyyy-MM-dd} =====");
+            var downloader = new PlaywrightSevenDownloader(_host.Settings, _host.DataRootDir, _host.Log)
+            {
+                Progress = new Progress<string>(s => _bottomHint.Text = $"파트너포탈 · {s}..."),
+            };
             var rows = await Task.Run(() => downloader.GetAsync(date));
             int inCnt = rows.Count(r => r.PurchaseKind == "입고");
             int rtCnt = rows.Count(r => r.PurchaseKind == "반품");
@@ -296,11 +307,9 @@ public sealed class DailyCloseView : UserControl
     /// 판매박사 DB를 읽기 전에 메인 PC DB를 무조건 가져온다(요구사항 5.3).
     /// 가져오지 못하면(설정 없음·연결 안 됨·판매박사 실행 중·복사 실패·취소) 일정산은 실패 — 안내 후 false.
     /// </summary>
-    private bool PullFromMainPc()
+    private bool PullFromMainPc(out string? error)
     {
-        _bottomHint.Text = "메인 PC에서 판매박사 DB를 가져오는 중입니다...";
         bool ok;
-        string? error;
         using (var f = new DbPullForm(_host))
         {
             f.ShowDialog(this);
@@ -341,67 +350,110 @@ public sealed class DailyCloseView : UserControl
     private async void OnRun(object? sender, EventArgs e)
     {
         var date = DateOnly.FromDateTime(_date.Value.Date);
+        var mode = _useExcel ? "엑셀 직접 넣기" : _host.IsDevelopment ? "자동(개발 모드)" : "자동";
+        _host.Log.Info($"===== 일정산 실행 버튼: 정산일 {date:yyyy-MM-dd}({date.DayOfWeek}), 방식 {mode} =====");
+
+        // 덮어쓸 결과·포탈 엑셀이 열려 있으면 오래 기다리기 전에 바로 안내
+        if (!CheckFilesClosed(date, includePortal: !_useExcel, includeResult: true))
+        {
+            _bottomHint.Text = "열려 있는 엑셀을 닫은 뒤 다시 실행해 주세요.";
+            return;
+        }
+
         _run.Enabled = false;
+        _connTest.Enabled = false;
         var runText = _run.Text;
         _run.Text = "처리 중...";
-        _bottomHint.Text = "자료를 가져오는 중입니다...";
+        _progress.Start();
+        int current = StepPull; // 실패 표시용: 지금 진행 중인 단계
+        void Begin(int step, string detail)
+        {
+            current = step;
+            _progress.Begin(step, detail);
+            _bottomHint.Text = detail;
+        }
+        void Stop(string reason, string? stepDetail = null)
+        {
+            _progress.Fail(current, stepDetail ?? reason);
+            _progress.Finish(false, $"일정산을 끝내지 못했어요 — {reason}");
+            _bottomHint.Text = $"중단 — {reason}";
+            _host.Log.Warn($"일정산 중단 ({date:yyyy-MM-dd}, 단계 {current + 1}): {reason}");
+        }
+
         try
         {
-            // 덮어쓸 결과·포탈 엑셀이 열려 있으면 오래 기다리기 전에 바로 안내
-            if (!CheckFilesClosed(date, includePortal: !_useExcel, includeResult: true))
+            // 1) 판매박사 DB를 읽기 전에 메인 PC DB를 무조건 가져온다. 못 가져오면 일정산 실패.
+            //    (개발 모드는 메인 PC가 없으므로 db 폴더 파일 사용, 엑셀 직접 넣기는 DB를 읽지 않음)
+            if (_useExcel) _progress.Skip(StepPull, "엑셀 직접 넣기라 건너뜀");
+            else if (_host.IsDevelopment) _progress.Skip(StepPull, "개발 모드라 건너뜀 (db 폴더 파일 사용)");
+            else
             {
-                _bottomHint.Text = "열려 있는 엑셀을 닫은 뒤 다시 실행해 주세요.";
-                return;
+                Begin(StepPull, "메인 PC에서 판매박사 DB를 가져오는 중...");
+                if (!PullFromMainPc(out var pullError))
+                {
+                    Stop("메인 PC DB를 가져오지 못했어요", FirstLine(pullError));
+                    return;
+                }
+                _progress.Done(StepPull, "메인 PC DB 가져옴");
             }
 
-            // 판매박사 DB를 읽기 전에 메인 PC DB를 무조건 가져온다. 못 가져오면 일정산 실패.
-            // (개발 모드는 메인 PC가 없으므로 db 폴더 파일 사용, 엑셀 직접 넣기는 DB를 읽지 않음)
-            if (!_useExcel && !_host.IsDevelopment && !PullFromMainPc())
-            {
-                _bottomHint.Text = "일정산 실패 — 메인 PC DB를 가져오지 못했습니다.";
-                return;
-            }
-            _bottomHint.Text = "자료를 가져오는 중입니다...";
-
+            // 2) 판매박사 전표
+            Begin(StepPan, _useExcel ? "넣는곳의 판매박사 엑셀을 읽는 중..." : "판매박사 DB에서 전표를 읽는 중...");
             var (pan, panmaeTime, zeroInfo) = await Task.Run(() => GatherPan(date));
-
             // 판매박사 전표가 0건이면 오래된 DB를 읽었을 수 있으므로, 어느 DB인지 보여 주고 확인
-            if (zeroInfo is not null && !Ui.Confirm(this, zeroInfo))
+            if (zeroInfo is not null)
             {
-                _bottomHint.Text = "정산을 취소했습니다.";
-                return;
+                _progress.Detail(StepPan, "전표 0건 — 계속할지 확인 중");
+                if (!Ui.Confirm(this, zeroInfo))
+                {
+                    _host.Log.Info("판매박사 전표 0건 안내에서 사용자가 정산 취소");
+                    Stop("전표 0건이라 정산을 취소했어요", "전표 0건 — 사용자가 취소");
+                    return;
+                }
+                _host.Log.Info("판매박사 전표 0건 안내에서 사용자가 계속 진행 선택");
             }
-            _bottomHint.Text = "세븐일레븐 자료를 가져오는 중입니다...";
+            _progress.Done(StepPan, $"전표 {pan.Count}건 · 합계 {pan.Sum(p => p.Amount):N0}원");
 
-            DailyCloseOutput? output = null;
-            await Task.Run(() =>
+            // 3) 세븐 입고·반품 (포탈 단계는 진행 상태에 그대로 보여 준다)
+            Begin(StepSev, _useExcel ? "넣는곳의 세븐일레븐 엑셀을 읽는 중..." : "파트너포탈 준비 중...");
+            var portalStep = new Progress<string>(s =>
             {
-                var sev = GatherSev(date);
-                var svc = new DailyCloseService(_host.Db, _host.DataRootDir, _host.Log);
-                output = svc.Run(date, pan, sev, panmaeTime);
+                _progress.Detail(StepSev, $"파트너포탈 · {s}...");
+                _bottomHint.Text = $"세븐일레븐 자료 · {s}...";
             });
+            var sev = await Task.Run(() => GatherSev(date, portalStep));
+            int inCnt = sev.Count(r => r.PurchaseKind == "입고"), rtCnt = sev.Count(r => r.PurchaseKind == "반품");
+            _progress.Done(StepSev, $"입고 {inCnt}건 · 반품 {rtCnt}건");
 
-            if (output is not null)
-            {
-                _bottomHint.Text = $"완료 — 확인 필요 {output.Result.Summary.CheckCount}건";
-                _shell.ShowDailyCloseResult(date, output);
-            }
+            // 4) 대사 · 결과 저장
+            Begin(StepClose, "판매박사와 세븐 금액을 맞춰 보고 결과 엑셀을 만드는 중...");
+            var output = await Task.Run(() =>
+                new DailyCloseService(_host.Db, _host.DataRootDir, _host.Log).Run(date, pan, sev, panmaeTime));
+            var sum = output.Result.Summary;
+            _progress.Done(StepClose, $"전체 {sum.Total}건 · 확인 필요 {sum.CheckCount}건");
+            _progress.Finish(true, "일정산을 마쳤어요");
+            _bottomHint.Text = $"완료 — 확인 필요 {sum.CheckCount}건";
+            _shell.ShowDailyCloseResult(date, output);
         }
-        catch (ReconcileException ex) { Ui.Warn(this, ex.Message); _bottomHint.Text = "중단되었습니다."; }
-        catch (PanmaeReadException ex) { Ui.Warn(this, ex.Message); _bottomHint.Text = "중단되었습니다."; }
-        catch (SevenDataException ex) { Ui.Warn(this, ex.Message); _bottomHint.Text = "중단되었습니다."; }
+        catch (ReconcileException ex) { Stop(FirstLine(ex.Message)); Ui.Warn(this, ex.Message); }
+        catch (PanmaeReadException ex) { Stop(FirstLine(ex.Message)); Ui.Warn(this, ex.Message); }
+        catch (SevenDataException ex) { Stop(FirstLine(ex.Message)); Ui.Warn(this, ex.Message); }
         catch (Exception ex)
         {
-            _host.Log.Error("일정산 실행", ex);
+            _host.Log.Error($"일정산 실행 (단계 {current + 1})", ex);
+            Stop("예상치 못한 오류", ex.Message);
             Ui.Error(this, $"일정산 중 문제가 발생했습니다.\n\n{ex.Message}\n\n문제가 계속되면 개발자에게 logs 폴더의 기록을 전달해 주세요.");
-            _bottomHint.Text = "오류가 발생했습니다.";
         }
         finally
         {
             _run.Enabled = true;
+            _connTest.Enabled = true;
             _run.Text = runText;
         }
     }
+
+    private static string FirstLine(string? text) =>
+        string.IsNullOrWhiteSpace(text) ? "알 수 없는 이유" : text.Split('\n')[0].Trim();
 
     /// <returns>전표, DB 수정 시각, 0건일 때 사용자에게 보여 줄 확인 문구(아니면 null).</returns>
     private (IReadOnlyList<PanRow> pan, DateTime? time, string? zeroInfo) GatherPan(DateOnly date)
@@ -441,25 +493,31 @@ public sealed class DailyCloseView : UserControl
         }
 
         var scan = ScanInbox();
+        _host.Log.Info($"넣는곳 판매박사 엑셀 {scan.pan.Count}개: {string.Join(", ", scan.pan.Select(Path.GetFileName))}");
         if (scan.pan.Count == 0)
             throw new ReconcileException("넣는곳에 판매박사 자료 엑셀이 없습니다.\n판매박사 전표 목록을 넣어 주세요.");
         if (scan.pan.Count > 1)
             throw new ReconcileException("판매박사 자료 엑셀이 여러 개입니다.\n이번 정산 대상 1개만 남겨 주세요.");
-        return (ExcelInputReader.ReadPan(scan.pan[0]), File.GetLastWriteTime(scan.pan[0]), null);
+        var panRows = ExcelInputReader.ReadPan(scan.pan[0]);
+        _host.Log.Info($"넣는곳 판매박사 엑셀 읽음: {panRows.Count}행");
+        return (panRows, File.GetLastWriteTime(scan.pan[0]), null);
     }
 
-    private IReadOnlyList<SevRow> GatherSev(DateOnly date)
+    private IReadOnlyList<SevRow> GatherSev(DateOnly date, IProgress<string>? progress = null)
     {
         if (!_useExcel)
         {
-            var downloader = new PlaywrightSevenDownloader(_host.Settings, _host.DataRootDir, _host.Log);
+            var downloader = new PlaywrightSevenDownloader(_host.Settings, _host.DataRootDir, _host.Log) { Progress = progress };
             return downloader.GetAsync(date).GetAwaiter().GetResult();
         }
 
         var scan = ScanInbox();
+        _host.Log.Info($"넣는곳 세븐일레븐 엑셀 {scan.sev.Count}개: {string.Join(", ", scan.sev.Select(Path.GetFileName))}");
         if (scan.sev.Count == 0)
             throw new SevenDataException("넣는곳에 세븐일레븐 자료 엑셀이 없습니다.\n파트너포탈에서 내려받은 엑셀을 넣어 주세요.");
-        return new ManualSevenProvider(scan.sev).GetAsync(date).GetAwaiter().GetResult();
+        var rows = new ManualSevenProvider(scan.sev).GetAsync(date).GetAwaiter().GetResult();
+        _host.Log.Info($"넣는곳 세븐일레븐 엑셀 읽음: {rows.Count}행");
+        return rows;
     }
 
     private (List<string> pan, List<string> sev) ScanInbox()

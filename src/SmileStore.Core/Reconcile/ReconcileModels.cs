@@ -16,9 +16,9 @@ public static class ReconcileStatusText
 {
     public static string ToDisplay(this ReconcileStatus s) => s switch
     {
-        ReconcileStatus.금액다름 => "금액 다름",
-        ReconcileStatus.세븐에없음 => "세븐에 없음",
-        ReconcileStatus.판매박사에없음 => "판매박사에 없음",
+        ReconcileStatus.금액다름 => "금액 불일치",
+        ReconcileStatus.세븐에없음 => "세븐 입고 이력 미존재",
+        ReconcileStatus.판매박사에없음 => "판매박사 판매 이력 미존재",
         ReconcileStatus.확인불필요0원 => "확인 불필요(0원)",
         ReconcileStatus.일치 => "일치",
         _ => s.ToString(),

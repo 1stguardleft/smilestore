@@ -109,11 +109,20 @@ public sealed class PanmaeDbReader
         cmd.Parameters.Add("@from", FbDbType.TimeStamp).Value = from;
         cmd.Parameters.Add("@to", FbDbType.TimeStamp).Value = to;
 
+        // 0건·건수 이상 원인 파악용: 그 날짜 전체 전표 수와 제외된 전표구분별 건수를 남긴다
+        int total = 0;
+        var skipped = new Dictionary<string, int>();
         using var r = cmd.ExecuteReader();
         while (r.Read())
         {
+            total++;
             var junpu = KoreanText.Decode(r.GetValue(2)).Replace(" ", "");
-            if (!junpu.Contains("판매")) continue; // "판 매"만 대상
+            if (!junpu.Contains("판매")) // "판 매"만 대상
+            {
+                var key = junpu.Length == 0 ? "(빈 값)" : junpu;
+                skipped[key] = skipped.GetValueOrDefault(key) + 1;
+                continue;
+            }
 
             var name = KoreanText.Decode(r.GetValue(0));
             var vendor = KoreanText.Decode(r.GetValue(1));
@@ -122,7 +131,13 @@ public sealed class PanmaeDbReader
 
             rows.Add(new PanRow(name, pay, DateOnly.FromDateTime(panmaeDate), vendor));
         }
-        _log?.Info($"판매박사 전표 {rows.Count}건 읽음 ({date:yyyy-MM-dd})");
+        var skippedText = skipped.Count == 0 ? "없음"
+            : string.Join(", ", skipped.OrderByDescending(k => k.Value).Select(k => $"{k.Key} {k.Value}건"));
+        _log?.Info($"판매박사 전표 {rows.Count}건 읽음 ({date:yyyy-MM-dd}) — 그 날짜 전체 {total}건, 판매 아님 제외: {skippedText}");
+        if (rows.Count > 0)
+            _log?.Info($"판매박사 판매 합계 {rows.Sum(x => x.Amount):N0}원, 업체구분: " +
+                       string.Join(", ", rows.GroupBy(x => string.IsNullOrEmpty(x.Vendor) ? "(빈 값)" : x.Vendor)
+                                             .Select(g => $"{g.Key} {g.Count()}건")));
         return rows;
     }
 

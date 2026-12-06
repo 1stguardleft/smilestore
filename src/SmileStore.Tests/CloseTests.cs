@@ -84,6 +84,6 @@ public sealed class CloseTests : IDisposable
         // 요약 '전체'=1, 상세에 금액 다름 상태 존재
         var ws = wb.Worksheet("결과");
         Assert.Contains("일정산 결과", ws.Cell(1, 1).GetString());
-        Assert.Equal("금액 다름", ws.Cell(7, 1).GetString());
+        Assert.Equal("금액 불일치", ws.Cell(7, 1).GetString());
     }
 }

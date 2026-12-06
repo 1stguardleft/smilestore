@@ -28,6 +28,7 @@ internal static class Program
             return;
         }
 
+        Application.ApplicationExit += (_, _) => _host?.Log.Info("========== 프로그램 종료 ==========");
         Application.Run(new MainForm(_host));
     }
 

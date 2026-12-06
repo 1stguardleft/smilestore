@@ -16,6 +16,7 @@ public sealed class DbPullForm : Form
     private readonly Button _cancel = new() { Text = "취소", Width = 130, Height = 36, Enabled = false };
     private CancellationTokenSource? _cts;
     private bool _running;
+    private DbCompareInfo? _cmp; // 점검에서 얻은 메인 PC·사무 PC DB 정보(이력 기록용)
 
     /// <summary>가져오기(교체)가 끝까지 성공했는지.</summary>
     public bool Succeeded { get; private set; }
@@ -87,6 +88,7 @@ public sealed class DbPullForm : Form
         }
         catch (DbPullException ex) { Fail(ex.Message); return; }
         catch (Exception ex) { _host.Log.Error("DB 가져오기 점검", ex); Fail(ex.Message); return; }
+        _cmp = cmp;
 
         _host.Log.Info($"DB 가져오기 시작: 메인 PC {cmp.RemoteModified:yyyy-MM-dd HH:mm} / 이 PC {cmp.LocalModified:yyyy-MM-dd HH:mm}");
         _status.Text = $"메인 PC DB({cmp.RemoteModified:M월 d일 HH:mm})를 가져오는 중입니다...\n기존 DB는 백업 폴더에 보관됩니다.";
@@ -108,15 +110,18 @@ public sealed class DbPullForm : Form
             if (result.Outcome == DbPullOutcome.Canceled)
             {
                 ErrorMessage = "DB 가져오기를 취소했습니다.";
+                RecordHistory(DbPullLogRepository.ResultCanceled, ErrorMessage);
             }
             else
             {
                 _bar.Value = 100;
                 Succeeded = true;
+                RecordHistory(DbPullLogRepository.ResultSuccess,
+                    result.BackupPath is { } bp ? $"기존 DB 백업: {bp}" : null);
             }
         }
-        catch (DbPullException ex) { ErrorMessage = ex.Message; }
-        catch (Exception ex) { _host.Log.Error("DB 가져오기", ex); ErrorMessage = ex.Message; }
+        catch (DbPullException ex) { ErrorMessage = ex.Message; RecordHistory(DbPullLogRepository.ResultFailed, ex.Message); }
+        catch (Exception ex) { _host.Log.Error("DB 가져오기", ex); ErrorMessage = ex.Message; RecordHistory(DbPullLogRepository.ResultFailed, ex.Message); }
         finally
         {
             _running = false;
@@ -130,6 +135,32 @@ public sealed class DbPullForm : Form
     private void Fail(string message)
     {
         ErrorMessage = message;
+        RecordHistory(DbPullLogRepository.ResultFailed, message);
         Close();
+    }
+
+    /// <summary>
+    /// 가져오기 결과를 db_pull_log에 남긴다. 사무 PC 정보는 '가져오기 전' 값이다.
+    /// 기록 실패가 일정산을 막지 않도록 예외는 로그만 남기고 넘어간다.
+    /// </summary>
+    private void RecordHistory(string result, string? message)
+    {
+        try
+        {
+            new DbPullLogRepository(_host.Db).Add(new DbPullLogEntry
+            {
+                PulledAt = DateTime.Now,
+                RemoteModified = _cmp?.RemoteModified,
+                RemoteSize = _cmp?.RemoteSize,
+                LocalModified = _cmp?.LocalModified,
+                LocalSize = _cmp?.LocalSize,
+                Result = result,
+                Message = message,
+            });
+        }
+        catch (Exception ex)
+        {
+            _host.Log.Warn($"DB 가져오기 이력 기록 실패: {ex.Message}");
+        }
     }
 }

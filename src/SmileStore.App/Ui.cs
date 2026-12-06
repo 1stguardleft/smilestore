@@ -35,11 +35,12 @@ internal static class Ui
             action();
             return true;
         }
-        catch (ReconcileException ex) { Warn(owner, ex.Message); }
-        catch (DbPullException ex) { Warn(owner, ex.Message); }
-        catch (PanmaeReadException ex) { Warn(owner, ex.Message); }
-        catch (SevenDataException ex) { Warn(owner, ex.Message); }
-        catch (OperationCanceledException) { /* 사용자 취소 */ }
+        // 안내용 예외도 사용자에게 어떤 안내가 나갔는지 로그에 남긴다
+        catch (ReconcileException ex) { LogNotice(log, actionName, ex); Warn(owner, ex.Message); }
+        catch (DbPullException ex) { LogNotice(log, actionName, ex); Warn(owner, ex.Message); }
+        catch (PanmaeReadException ex) { LogNotice(log, actionName, ex); Warn(owner, ex.Message); }
+        catch (SevenDataException ex) { LogNotice(log, actionName, ex); Warn(owner, ex.Message); }
+        catch (OperationCanceledException) { log?.Info($"[{actionName}] 사용자가 취소"); }
         catch (Exception ex)
         {
             log?.Error($"[{actionName}] 오류", ex);
@@ -49,6 +50,9 @@ internal static class Ui
         }
         return false;
     }
+
+    private static void LogNotice(AppLog? log, string actionName, Exception ex) =>
+        log?.Warn($"[{actionName}] 사용자 안내: {ex.Message.Replace('\n', ' ')}");
 
     public static void OpenFolder(string path)
     {

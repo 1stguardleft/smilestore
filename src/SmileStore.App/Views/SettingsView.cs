@@ -100,13 +100,23 @@ public sealed class SettingsView : UserControl
             };
             if (!_host.IsDevelopment)
                 values.Add(new(SettingsRepository.KeyPanmaeDbPath, _panmaeDb.Text.Trim()));
+
+            // 바뀐 항목만 기록(이전 → 새 값). 비밀번호는 값 없이 '바뀜'만 남긴다.
+            var changes = values
+                .Where(v => (s.Get(v.Key) ?? "") != (v.Value ?? ""))
+                .Select(v => $"{v.Key}: '{s.Get(v.Key)}' → '{v.Value}'")
+                .ToList();
             s.SetMany(values);
 
             if (!string.IsNullOrEmpty(_portalPw.Text))
             {
                 s.SetPortalPassword(_portalPw.Text);
                 _portalPw.Clear();
+                changes.Add("파트너포탈 비밀번호: 새로 저장(값은 기록하지 않음)");
             }
+            _host.Log.Info(changes.Count == 0
+                ? "설정 저장: 바뀐 항목 없음"
+                : $"설정 저장: {string.Join(" / ", changes)}");
 
             Ui.Info(this, "설정을 저장했습니다.\n자료 폴더 변경은 다음 실행부터 적용됩니다.");
             LoadValues();

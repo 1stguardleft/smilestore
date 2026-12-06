@@ -180,7 +180,7 @@ internal static class AppStyle
 }
 
 /// <summary>흰 바탕에 옅은 테두리와 둥근 모서리를 가진 카드 패널.</summary>
-internal sealed class Card : Panel
+internal class Card : Panel
 {
     public int Radius { get; set; } = 12;
 

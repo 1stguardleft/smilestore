@@ -276,7 +276,8 @@ public sealed class HomeView : UserControl
         if (content.Length == 0) { Ui.Warn(this, "일정 내용을 입력해 주세요."); return; }
         Ui.RunSafe(this, _host.Log, "일정 저장", () =>
         {
-            _eventRepo.Add(_selected, _kind, content, _repeat.Checked);
+            var id = _eventRepo.Add(_selected, _kind, content, _repeat.Checked);
+            _host.Log.Info($"홈 일정 추가 #{id}: {_selected:yyyy-MM-dd} [{_kind}]{(_repeat.Checked ? " 매달 반복" : "")} {content}");
             _input.Clear(); _repeat.Checked = false;
             ReloadMonth(); UpdateRight();
         });

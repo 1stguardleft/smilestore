@@ -37,6 +37,35 @@ public sealed class StorageTests : IDisposable
     }
 
     [Fact]
+    public void DB_가져오기_이력_기록_조회()
+    {
+        var repo = new DbPullLogRepository(NewDb());
+        var remote = new DateTime(2026, 12, 6, 9, 30, 0);
+        repo.Add(new DbPullLogEntry
+        {
+            PulledAt = new DateTime(2026, 12, 6, 9, 31, 0),
+            RemoteModified = remote, RemoteSize = 1000,
+            LocalModified = remote.AddHours(-12), LocalSize = 900,
+            Result = DbPullLogRepository.ResultSuccess, Message = "기존 DB 백업: x",
+        });
+        repo.Add(new DbPullLogEntry
+        {
+            PulledAt = new DateTime(2026, 12, 6, 10, 0, 0),
+            Result = DbPullLogRepository.ResultFailed, Message = "메인 PC에 연결할 수 없습니다.",
+        });
+
+        var list = repo.GetRecent();
+        Assert.Equal(2, list.Count);
+        Assert.Equal(DbPullLogRepository.ResultFailed, list[0].Result); // 최신이 먼저
+        Assert.Null(list[0].RemoteModified);
+        Assert.Null(list[0].LocalSize);
+        Assert.Equal(remote, list[1].RemoteModified);
+        Assert.Equal(1000, list[1].RemoteSize);
+        Assert.Equal(900, list[1].LocalSize);
+        Assert.Equal("기존 DB 백업: x", list[1].Message);
+    }
+
+    [Fact]
     public void 설정_저장_조회()
     {
         var repo = new SettingsRepository(NewDb());

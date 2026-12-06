@@ -82,8 +82,19 @@ public sealed class DailyCloseService
             throw new ReconcileException(FileGuard.OpenFileMessage(outPath));
         }
 
-        _log?.Info($"일정산 완료 {date:yyyy-MM-dd} : 전체 {result.Summary.Total}, " +
-                   $"확인 필요 {result.Summary.CheckCount} → {outPath}");
+        var s = result.Summary;
+        _log?.Info($"일정산 완료 {date:yyyy-MM-dd} : 전체 {s.Total}, 일치 {s.OkCount}, 확인 필요 {s.CheckCount}, 0원 {s.ZeroCount} / " +
+                   $"판매박사 {s.PanSum:N0}원, 세븐 {s.SevSum:N0}원, 차이 {s.Diff:N0}원 (저장 번호 {runId}) → {outPath}");
+
+        // 확인 필요 건은 어떤 점포가 왜 걸렸는지 바로 보이도록 남긴다(너무 길어지지 않게 최대 30건)
+        const int maxDetail = 30;
+        var checks = result.Rows.Where(r => r.Status.NeedsCheck()).ToList();
+        foreach (var r in checks.Take(maxDetail))
+            _log?.Info($"  확인 필요: {r.Status.ToDisplay()} | {r.StoreName}({r.StoreCode}) {r.Kind} | " +
+                       $"판매박사 {r.PanAmount?.ToString("N0") ?? "-"} / 세븐 {r.SevAmount?.ToString("N0") ?? "-"} / 차이 {r.Diff:N0}" +
+                       (string.IsNullOrEmpty(r.Note) ? "" : $" | 참고: {r.Note}"));
+        if (checks.Count > maxDetail)
+            _log?.Info($"  확인 필요 나머지 {checks.Count - maxDetail}건은 결과 엑셀 참고");
 
         return new DailyCloseOutput { Result = result, ExcelPath = outPath, RunId = runId, PanmaeDbTime = panmaeDbTime };
     }

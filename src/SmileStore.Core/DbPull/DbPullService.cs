@@ -25,6 +25,8 @@ public sealed class DbPullService
     /// </summary>
     public void CheckPreconditions()
     {
+        _log?.Info($"DB 가져오기 점검: 메인 PC {_opt.RemoteDbPath} → 이 PC {_opt.LocalDbPath}" +
+                   (string.IsNullOrWhiteSpace(_opt.ProcessName) ? " (판매박사 실행 확인 안 함)" : $" (판매박사 실행 확인: {_opt.ProcessName})"));
         // 1. 사무 PC 판매박사 프로세스
         if (!string.IsNullOrWhiteSpace(_opt.ProcessName))
         {
@@ -34,6 +36,7 @@ public sealed class DbPullService
             if (procs.Length > 0)
             {
                 foreach (var p in procs) p.Dispose();
+                _log?.Warn($"DB 가져오기 점검 실패: 이 PC에서 판매박사({_opt.ProcessName}) 실행 중 {procs.Length}개");
                 throw new DbPullException(
                     "이 PC에서 판매박사가 실행 중입니다.\n판매박사를 종료한 뒤 다시 실행하세요.");
             }
@@ -41,12 +44,20 @@ public sealed class DbPullService
 
         // 2. 사무 PC DB 파일 잠금
         if (File.Exists(_opt.LocalDbPath) && !IsUnlocked(_opt.LocalDbPath))
+        {
+            _log?.Warn($"DB 가져오기 점검 실패: 이 PC DB 파일 사용 중 {_opt.LocalDbPath}");
             throw new DbPullException(
                 $"이 PC의 DB 파일이 사용 중입니다.\n{_opt.LocalDbPath}");
+        }
 
         // 3. 메인 PC 접근
         if (!File.Exists(_opt.RemoteDbPath))
-            throw new DbPullException(DescribeRemoteFailure());
+        {
+            var why = DescribeRemoteFailure();
+            _log?.Warn($"DB 가져오기 점검 실패: 메인 PC DB에 접근 못 함 {_opt.RemoteDbPath} — {why.Replace('\n', ' ')}");
+            throw new DbPullException(why);
+        }
+        _log?.Info("DB 가져오기 점검 통과");
     }
 
     /// <summary>메인 PC·사무 PC DB 비교 정보를 만든다(교체 확인 화면용).</summary>
@@ -85,7 +96,8 @@ public sealed class DbPullService
         var temp = _opt.LocalDbPath + ".incoming";
         long total = remoteInfo.Length;
 
-        _log?.Info($"DB 가져오기 시작: {_opt.RemoteDbPath} ({total:N0} bytes)");
+        _log?.Info($"DB 가져오기 시작: {_opt.RemoteDbPath} ({total / 1024.0 / 1024.0:N1} MB, 메인 PC 수정 {remoteInfo.LastWriteTime:yyyy-MM-dd HH:mm})");
+        var sw = Stopwatch.StartNew();
 
         byte[] remoteHash;
         try
@@ -97,8 +109,9 @@ public sealed class DbPullService
                 src = new FileStream(_opt.RemoteDbPath, FileMode.Open, FileAccess.Read,
                     FileShare.Read, _opt.BufferSize, FileOptions.SequentialScan);
             }
-            catch (IOException)
+            catch (IOException ex)
             {
+                _log?.Warn($"메인 PC DB 열기 실패(판매박사 실행 중 추정): {ex.Message}");
                 throw new DbPullException(
                     "메인 PC에서 판매박사가 실행 중인 것 같습니다.\n" +
                     "메인 PC의 판매박사를 종료한 뒤 다시 실행하세요.");
@@ -127,7 +140,7 @@ public sealed class DbPullService
         catch (OperationCanceledException)
         {
             TryDelete(temp);
-            _log?.Info("DB 가져오기 취소됨");
+            _log?.Info($"DB 가져오기 취소됨 ({sw.Elapsed.TotalSeconds:N0}초 경과)");
             return new DbPullResult { Outcome = DbPullOutcome.Canceled };
         }
         catch (DbPullException)
@@ -141,10 +154,11 @@ public sealed class DbPullService
         if (!remoteHash.AsSpan().SequenceEqual(tempHash))
         {
             TryDelete(temp);
-            _log?.Error("해시 불일치로 중단");
+            _log?.Error($"해시 불일치로 중단 (복사본 {new FileInfo(temp).Length:N0} bytes / 원본 {total:N0} bytes)");
             throw new DbPullException("복사본이 원본과 일치하지 않습니다. 다시 시도하세요.");
         }
-        _log?.Info("복사·검증 완료");
+        var secs = Math.Max(sw.Elapsed.TotalSeconds, 0.1);
+        _log?.Info($"복사·검증 완료 ({secs:N1}초, {total / 1024.0 / 1024.0 / secs:N1} MB/초)");
 
         // 기존 DB 백업 후 교체.
         string? backupPath = null;
@@ -186,7 +200,7 @@ public sealed class DbPullService
         foreach (var f in backups)
         {
             try { f.Delete(); _log?.Info($"오래된 백업 삭제: {f.Name}"); }
-            catch { /* 정리 실패 무시 */ }
+            catch (Exception ex) { _log?.Warn($"오래된 백업 삭제 실패(무시): {f.Name} — {ex.Message}"); }
         }
     }
 
