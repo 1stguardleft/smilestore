@@ -25,6 +25,10 @@ if (Get-Process -Name "스마일상회" -ErrorAction SilentlyContinue) {
 }
 
 # 예전 배포(WSL 등)에서 남은 Playwright 구동 파일을 지우고 새로 넣는다(설정·로그 폴더는 그대로 둠)
+# 예전 배포본에 남은 개발용 appsettings.json(Development)을 지운다 → 운영 모드로 실행되게
+$devSettings = Join-Path $out "appsettings.json"
+if (Test-Path $devSettings) { Remove-Item -Force $devSettings; Write-Host "예전 appsettings.json(개발용) 삭제" }
+
 $pwDir = Join-Path $out ".playwright"
 if (Test-Path $pwDir) { Remove-Item -Recurse -Force $pwDir }
 
@@ -40,6 +44,9 @@ if ($LASTEXITCODE -ne 0) {
 
 if (-not (Test-Path (Join-Path $out ".playwright\node\win32_x64\node.exe"))) {
   Write-Warning "배포본에 Playwright 구동 파일(.playwright\node\win32_x64\node.exe)이 없습니다 → 포탈 자동 다운로드가 동작하지 않습니다."
+}
+if (Test-Path (Join-Path $out "appsettings.json")) {
+  Write-Warning "배포본에 appsettings.json 이 있습니다 → 개발 모드로 실행될 수 있으니 지우고 배포하세요."
 }
 foreach ($f in @("fbembed.dll", "intl\fbintl.dll", "icuuc30.dll", "msvcr80.dll")) {
   if (-not (Test-Path (Join-Path $out $f))) {
