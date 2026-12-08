@@ -300,7 +300,27 @@ internal sealed class CoursePanel : UserControl
     {
         _notice.Controls.Clear();
         _remake.Visible = _courses.Count > 0;
-        if (_courses.Count > 0) { _notice.Height = 0; return; }
+        if (_courses.Count > 0)
+        {
+            // 코스가 있으면 판매박사 자료와 맞지 않는 매장을 알려 준다 (requirement 8.3 변경 알림)
+            var notices = CourseChecker.Check(_catalog, _courses);
+            if (notices.Count == 0) { _notice.Height = 0; return; }
+            var bar = new Card { Dock = DockStyle.Fill, FillColor = AppStyle.AttnBg, EdgeColor = AppStyle.AttnBorder, Padding = new Padding(18, 6, 10, 6), Margin = new Padding(0) };
+            var msg = new Label
+            {
+                Text = "코스를 확인할 매장이 있어요 :  " + CourseChecker.Summary(notices),
+                Dock = DockStyle.Fill, Font = AppStyle.Font(10.5f, true), ForeColor = AppStyle.Attn, TextAlign = ContentAlignment.MiddleLeft,
+            };
+            var more = AppStyle.SecondaryButton("자세히 보기");
+            more.Dock = DockStyle.Right; AppStyle.FitWidth(more, 40);
+            more.Click += (_, _) => Ui.RunSafe(this, _host.Log, "변경 알림 보기", () => ShowNotices(notices));
+            bar.Controls.Add(msg);
+            bar.Controls.Add(more);
+            _notice.Height = 60;
+            _notice.Padding = new Padding(0, 4, 0, 4);
+            _notice.Controls.Add(bar);
+            return;
+        }
         var card = new Card { Dock = DockStyle.Fill, FillColor = AppStyle.AttnBg, EdgeColor = AppStyle.AttnBorder, Padding = new Padding(18, 10, 12, 10), Margin = new Padding(0) };
         var text = new Label
         {
@@ -316,6 +336,34 @@ internal sealed class CoursePanel : UserControl
         _notice.Height = 74;
         _notice.Padding = new Padding(0, 4, 0, 4);
         _notice.Controls.Add(card);
+    }
+
+    /// <summary>변경 알림 목록을 보여 주고, 고른 매장의 코스로 간다.</summary>
+    private void ShowNotices(IReadOnlyList<CourseNotice> notices)
+    {
+        using var f = new CourseNoticeForm(notices);
+        if (f.ShowDialog(this) != DialogResult.OK || f.Selected is not { } n) return;
+        if (n.Courses.Count > 0)
+        {
+            var c = n.Courses[0];
+            _driver = c.Driver;
+            _day = c.Day;
+            _search.Text = "";
+            ShowCourse();
+            int idx = _current.IndexOf(n.StoreId);
+            if (idx >= 0) FillGrid(idx);
+        }
+        else
+        {
+            // 코스에 없는 매장 : 담당 기사 코스를 열고 오른쪽 목록에서 찾아 둔다
+            var store = _catalog.Store(n.StoreId);
+            if (store is not null && store.Driver.Length > 0 && _catalog.Drivers(_courses).Contains(store.Driver)) _driver = store.Driver;
+            else _allDrivers.Checked = true;
+            ShowCourse();
+            _search.Text = store?.Code.Length > 0 ? store.Code : store?.Name ?? "";
+            if (_pool.Rows.Count > 0) { _pool.ClearSelection(); _pool.Rows[0].Selected = true; }
+            Ui.Info(this, $"‘{n.StoreName}’을(를) 넣을 요일을 위에서 고른 뒤, 오른쪽 목록에서 골라 [코스에 넣기]를 눌러 주세요.");
+        }
     }
 
     private void Saved(string what)

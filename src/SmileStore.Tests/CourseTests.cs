@@ -221,4 +221,38 @@ public sealed class CourseTests : IDisposable
         Assert.Equal(["바나나", "감귤"], sheet.Items);                // 쓰지 않는 품목은 빠짐
         Assert.Equal("B 금요일 코스", sheet.Title);
     }
+
+    [Fact]
+    public void 변경알림_코스없음_세븐아님_판매박사없음_기사다름()
+    {
+        var stores = new[]
+        {
+            CourseSourceReader.ToStore(1, "가매장 10001", "A", "세븐일레븐", "", ""),   // 정상
+            CourseSourceReader.ToStore(2, "나매장 10002", "A", "세븐일레븐", "", ""),   // 코스 없음
+            CourseSourceReader.ToStore(3, "다매장 10003", "A", "거래중지점포", "", ""), // 세븐 아님
+            CourseSourceReader.ToStore(4, "라매장 10004", "B", "세븐일레븐", "", ""),   // 기사 다름
+        };
+        var cat = new CourseCatalog(new CourseSource(stores, [], [], [], default, default), new Dictionary<long, string>());
+        var courses = new[]
+        {
+            new CourseEntry("A", DayOfWeek.Monday, [1, 3, 4, 9]),
+            new CourseEntry("B", DayOfWeek.Tuesday, [4]),
+        };
+
+        var n = CourseChecker.Check(cat, courses);
+        Assert.Equal(
+            [(CourseNoticeKind.코스없음, 2L), (CourseNoticeKind.세븐아님, 3L), (CourseNoticeKind.판매박사없음, 9L), (CourseNoticeKind.기사다름, 4L)],
+            n.Select(x => (x.Kind, x.StoreId)));
+        Assert.Equal("A", Assert.Single(n.Single(x => x.Kind == CourseNoticeKind.기사다름).Courses).Driver);
+        Assert.Contains("코스에 없는 세븐 매장 1곳", CourseChecker.Summary(n));
+    }
+
+    [Fact]
+    public void 다음_배송일은_내일부터_코스가_있는_요일()
+    {
+        var courses = new[] { new CourseEntry("A", DayOfWeek.Monday, [1]), new CourseEntry("A", DayOfWeek.Friday, [1]) };
+        Assert.Equal(new DateOnly(2026, 12, 11), CourseChecker.NextDeliveryDate(new DateOnly(2026, 12, 8), courses));   // 화 → 금
+        Assert.Equal(new DateOnly(2026, 12, 14), CourseChecker.NextDeliveryDate(new DateOnly(2026, 12, 11), courses));  // 금 → 월
+        Assert.Equal(new DateOnly(2026, 12, 9), CourseChecker.NextDeliveryDate(new DateOnly(2026, 12, 8), []));          // 코스 없음 → 내일
+    }
 }

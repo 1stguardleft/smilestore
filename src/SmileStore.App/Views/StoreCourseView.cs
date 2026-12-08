@@ -19,11 +19,12 @@ public sealed class StoreCourseView : UserControl
     private readonly Button _pull = AppStyle.SecondaryButton("메인 PC에서 최신 자료 가져오기");
     private readonly Panel _body = new() { Dock = DockStyle.Fill, Margin = new Padding(0) };
     private readonly Dictionary<string, Button> _tabs = new();
-    private string _tab = "course";
+    private string _tab = "print";
 
     private CourseCatalog? _catalog;
     private CoursePanel? _coursePanel;
     private ItemPanel? _itemPanel;
+    private OrderPrintPanel? _printPanel;
     private bool _loading;
 
     public StoreCourseView(AppHost host)
@@ -47,7 +48,7 @@ public sealed class StoreCourseView : UserControl
         head.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        var title = new Label { Text = "매장·코스 관리", Font = AppStyle.PageTitle(), ForeColor = AppStyle.TextPrimary, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0) };
+        var title = new Label { Text = "발주서 · 매장·코스", Font = AppStyle.PageTitle(), ForeColor = AppStyle.TextPrimary, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0) };
         _pull.Height = 38; AppStyle.FitWidth(_pull, 40); _pull.Anchor = AnchorStyles.Right; _pull.Margin = new Padding(0);
         _pull.Click += async (_, _) => await LoadSourceAsync(pullFirst: true);
         head.Controls.Add(title, 0, 0);
@@ -55,7 +56,7 @@ public sealed class StoreCourseView : UserControl
         head.Controls.Add(_pull, 2, 0);
 
         var tabs = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = new Padding(0), Padding = new Padding(0, 4, 0, 0) };
-        foreach (var (key, text) in new[] { ("course", "코스 (기사 × 요일)"), ("item", "발주서 품목") })
+        foreach (var (key, text) in new[] { ("print", "발주서 출력"), ("course", "코스 (기사 × 요일)"), ("item", "발주서 품목") })
         {
             var b = AppStyle.SecondaryButton(text);
             b.Height = 38; AppStyle.FitWidth(b, 44, 120); b.Margin = new Padding(0, 0, 8, 0);
@@ -82,9 +83,13 @@ public sealed class StoreCourseView : UserControl
         _tab = key;
         UpdateTabs();
         if (_catalog is null) return;   // 자료를 읽는 중이거나 못 읽음 → 안내 화면 그대로
-        Control panel = key == "item"
-            ? _itemPanel ??= new ItemPanel(_host, _repo, _catalog)
-            : _coursePanel ??= new CoursePanel(_host, _repo, _catalog);
+        Control panel = key switch
+        {
+            "item" => _itemPanel ??= new ItemPanel(_host, _repo, _catalog),
+            "print" => _printPanel ??= new OrderPrintPanel(_host, _repo, _catalog),
+            _ => _coursePanel ??= new CoursePanel(_host, _repo, _catalog),
+        };
+        if (panel == _printPanel) _printPanel.Reload();   // 다른 탭에서 고친 코스·품목 반영
         panel.Dock = DockStyle.Fill;
         _body.SuspendLayout();
         _body.Controls.Clear();
@@ -127,6 +132,7 @@ public sealed class StoreCourseView : UserControl
             _catalog = new CourseCatalog(source, _repo.GetDisplayNames());
             _coursePanel?.Dispose(); _coursePanel = null;
             _itemPanel?.Dispose(); _itemPanel = null;
+            _printPanel?.Dispose(); _printPanel = null;
             _sourceInfo.Text = $"판매박사 자료 : {SourceTimeText()} · 세븐 매장 {source.Stores.Count(s => s.IsSeven)}곳";
             ShowTab(_tab);
         }
