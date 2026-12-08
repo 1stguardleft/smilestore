@@ -244,5 +244,30 @@ public sealed class SmileDatabase
             created_at     TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS ix_home_event_date ON home_event(event_date);
+
+        -- 매장·코스·발주서 (2차, requirement 8장). 매장 기본 정보는 판매박사 거래처에서 읽고 여기엔 보완만 둔다
+        CREATE TABLE IF NOT EXISTS store_extra (
+            store_id     INTEGER PRIMARY KEY,   -- 판매박사 GOGAEKCOUNT
+            display_name TEXT,                  -- 발주서 표시 이름 (비우면 점포코드 뺀 이름)
+            updated_at   TEXT NOT NULL
+        );
+
+        -- 코스 = 배송기사 × 요일. seq 순서 = 발주서 위 → 아래 = 배송 순서
+        CREATE TABLE IF NOT EXISTS course_store (
+            driver     TEXT    NOT NULL,        -- 배송기사 이름 (판매박사 담당)
+            weekday    INTEGER NOT NULL,        -- 0 = 일 … 6 = 토 (.NET DayOfWeek)
+            store_id   INTEGER NOT NULL,        -- 판매박사 GOGAEKCOUNT
+            seq        INTEGER NOT NULL,
+            updated_at TEXT    NOT NULL,
+            PRIMARY KEY (driver, weekday, store_id)
+        );
+
+        -- 발주서 품목 (모든 코스 공통 1벌). seq 순서 = 발주서 품목 순서
+        CREATE TABLE IF NOT EXISTS order_item (
+            seq          INTEGER PRIMARY KEY,
+            name         TEXT    NOT NULL,
+            in_use       INTEGER NOT NULL DEFAULT 1,
+            pan_item_id  INTEGER                -- 판매박사 JAEPUMCOUNT (없으면 NULL)
+        );
         """;
 }

@@ -217,20 +217,6 @@ public sealed class PanmaeDbReader
         }
     }
 
-    private string BuildConnectionString(string dbPath)
-    {
-        var b = new FbConnectionStringBuilder
-        {
-            ServerType = FbServerType.Embedded,
-            UserID = "SYSDBA",
-            Password = "masterkey",
-            Database = dbPath,
-            Dialect = 1,
-            Charset = "NONE",
-            Pooling = false,
-        };
-        if (!string.IsNullOrWhiteSpace(_opt.ClientLibrary))
-            b.ClientLibrary = _opt.ClientLibrary;
-        return b.ToString();
-    }
+    private string BuildConnectionString(string dbPath) =>
+        PanmaeConnection.BuildConnectionString(dbPath, _opt.ClientLibrary);
 }
