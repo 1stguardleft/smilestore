@@ -38,11 +38,24 @@ public sealed class MatchReconcileEngineTests
     }
 
     [Fact]
-    public void 기준출고일_찾기_정산일_전날까지의_마지막_출고일()
+    public void 정산대상일_확인_대상일까지의_마지막_출고일()
     {
         var dates = new[] { D(12, 1), D(12, 4), D(12, 7), D(12, 2) };
-        Assert.Equal(D(12, 4), ClosePeriod.FindBaseShipDate(dates, D(12, 7)));
-        Assert.Null(ClosePeriod.FindBaseShipDate(dates, D(12, 1)));
+        Assert.Equal(D(12, 4), ClosePeriod.LastShipDateOnOrBefore(dates, D(12, 4)));   // 대상일에 전표 있음 → 그대로
+        Assert.Equal(D(12, 4), ClosePeriod.LastShipDateOnOrBefore(dates, D(12, 6)));   // 일요일 등 전표 없음 → 마지막 출고일 제안
+        Assert.Null(ClosePeriod.LastShipDateOnOrBefore(dates, D(11, 30)));
+    }
+
+    [Fact]
+    public void 정산대상일_기간_세븐은_오늘까지_그달_말일_넘지_않음()
+    {
+        var p = new ClosePeriod(D(12, 8), D(12, 4));       // 12/8에 12/4를 정산
+        Assert.Equal((D(12, 1), D(12, 4)), (p.PanFrom, p.PanTo));
+        Assert.Equal((D(12, 1), D(12, 8)), (p.SevFrom, p.SevTo));
+        var nov = new ClosePeriod(D(12, 8), D(11, 30));    // 12/8에 11/30을 정산
+        Assert.Equal((D(11, 1), D(11, 30)), (nov.PanFrom, nov.PanTo));
+        Assert.Equal((D(11, 1), D(11, 30)), (nov.SevFrom, nov.SevTo));
+        Assert.Throws<ArgumentException>(() => new ClosePeriod(D(12, 8), D(12, 8)));   // 오늘은 대상일로 못 고름
     }
 
     [Fact]

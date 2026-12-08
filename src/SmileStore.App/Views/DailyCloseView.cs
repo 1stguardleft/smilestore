@@ -55,7 +55,9 @@ public sealed class DailyCloseView : UserControl
         _host = host;
         _shell = shell;
         BackColor = AppStyle.PageBg;
-        _date.Value = DailyCloseService.DefaultSettleDate().ToDateTime(TimeOnly.MinValue);
+        // 정산 대상일 = 기준 출고일(사용자가 고름). 오늘 전표는 아직 다 안 들어왔으므로 어제까지만 고를 수 있다
+        _date.MaxDate = DateTime.Today.AddDays(-1);
+        _date.Value = DailyCloseService.DefaultTargetDate().ToDateTime(TimeOnly.MinValue);
         _useExcel = false; // 기본은 자동(DB·포탈). 자동이 안 되면 링크로 엑셀 전환.
 
         Build();
@@ -75,9 +77,9 @@ public sealed class DailyCloseView : UserControl
         root.Controls.Add(BuildReminder());
         root.Controls.Add(BuildPrepHeader());
         root.Controls.Add(BuildSourceCard(_panCheck, "판매박사 전표",
-            "판매박사 DB에서 그달 1일부터 기준 출고일까지 세븐일레븐 판매 전표를 가져옵니다. 실행할 때마다 메인 PC DB를 먼저 가져와요.", _panMeta, _panState, null));
+            "판매박사 DB에서 그달 1일부터 정산 대상일까지 세븐일레븐 판매 전표를 가져옵니다. 실행할 때마다 메인 PC DB를 먼저 가져와요.", _panMeta, _panState, null));
         root.Controls.Add(BuildSourceCard(_sevCheck, "세븐일레븐 입고 · 반품",
-            "파트너포탈 [직납 입고 내역 조정]에서 그달 1일부터 정산일까지 입고 · 반품을 자동으로 내려받습니다.", _sevMeta, _sevState, _connTest));
+            "파트너포탈 [직납 입고 내역 조정]에서 그달 1일부터 오늘까지(그달 말일까지) 입고 · 반품을 자동으로 내려받습니다.", _sevMeta, _sevState, _connTest));
         root.Controls.Add(_progress);   // 실행 중에만 보임(끝난 뒤에는 마지막 상태 유지)
         root.Controls.Add(BuildBottomBar());
 
@@ -101,7 +103,7 @@ public sealed class DailyCloseView : UserControl
         hero.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 
         var left = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Anchor = AnchorStyles.Left | AnchorStyles.Bottom, Margin = new Padding(0) };
-        left.Controls.Add(new Label { Text = "정산일 (기본은 오늘)", AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(2, 0, 0, 0) });
+        left.Controls.Add(new Label { Text = "정산 대상일 (기본은 어제)", AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(2, 0, 0, 0) });
         left.Controls.Add(_dateBig);
         var chips = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = new Padding(0, 8, 0, 0) };
         _chipBase.Margin = new Padding(0, 0, 8, 0);
@@ -117,7 +119,7 @@ public sealed class DailyCloseView : UserControl
         var prev = AppStyle.SecondaryButton(((char)0xE76B).ToString()); prev.Width = 38; prev.Height = 34; prev.Font = AppStyle.IconFont(10f); prev.Margin = new Padding(0, 0, 8, 0);
         var next = AppStyle.SecondaryButton(((char)0xE76C).ToString()); next.Width = 38; next.Height = 34; next.Font = AppStyle.IconFont(10f); next.Margin = new Padding(8, 0, 0, 0);
         prev.Click += (_, _) => _date.Value = _date.Value.AddDays(-1);
-        next.Click += (_, _) => _date.Value = _date.Value.AddDays(1);
+        next.Click += (_, _) => { if (_date.Value.Date < _date.MaxDate.Date) _date.Value = _date.Value.AddDays(1); };
         _date.Margin = new Padding(0, 4, 0, 0);
         nav.Controls.Add(prev);
         nav.Controls.Add(_date);
@@ -213,17 +215,18 @@ public sealed class DailyCloseView : UserControl
         };
         _dateBig.Text = $"{d.Month}월 {d.Day}일 ({dow})";
 
-        // 기준 출고일은 실행할 때 판매박사 전표로 정해지므로, 여기서는 정산일 전날을 기준으로 예상 기간만 보여 준다
-        var (from, to) = ExpectedSevRange(d);
-        _chipBase.Set("기준 출고일", "실행할 때 정해져요", pending: true);
-        _chipPan.Set("판매박사 출고일", $"{from:M/d} ~ 기준 출고일");
-        _chipSev.Set("세븐 입고일", $"{from:M/d} ~ {to:M/d}");
+        // 고른 날짜가 곧 기준 출고일. 그 날 전표가 없으면 실행할 때 마지막 전표 날로 바꿀지 묻는다
+        var p = ExpectedPeriod(d);
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        _chipBase.Set("정산하는 날", $"{today:M/d} ({DowText(today)}) 오늘");
+        _chipPan.Set("판매박사 출고일", $"{p.PanFrom:M/d} ~ {p.PanTo:M/d}");
+        _chipSev.Set("세븐 입고일", $"{p.SevFrom:M/d} ~ {p.SevTo:M/d}");
     }
 
     /// <summary>실행 뒤 실제 정산 기간으로 칩을 채운다.</summary>
     private void ShowPeriod(ClosePeriod p)
     {
-        _chipBase.Set("기준 출고일", $"{p.BaseShipDate:M/d} ({DowText(p.BaseShipDate)})");
+        _chipBase.Set("정산 대상일", $"{p.BaseShipDate:M/d} ({DowText(p.BaseShipDate)})");
         _chipPan.Set("판매박사 출고일", $"{p.PanFrom:M/d} ~ {p.PanTo:M/d}");
         _chipSev.Set("세븐 입고일", $"{p.SevFrom:M/d} ~ {p.SevTo:M/d}");
     }
@@ -286,11 +289,11 @@ public sealed class DailyCloseView : UserControl
         }
     }
 
-    /// <summary>정산일 전날이 기준 출고일이라고 가정한 세븐 조회 기간(연결 테스트·화면 안내용).</summary>
-    private static (DateOnly from, DateOnly to) ExpectedSevRange(DateOnly settle)
+    /// <summary>오늘 고른 대상일을 정산할 때의 기간(연결 테스트·화면 안내용). 대상일이 오늘 이후면 어제로 본다.</summary>
+    private static ClosePeriod ExpectedPeriod(DateOnly target)
     {
-        var p = new ClosePeriod(settle, settle.AddDays(-1));
-        return (p.SevFrom, p.SevTo);
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        return new ClosePeriod(today, target < today ? target : today.AddDays(-1));
     }
 
     private void RefreshState()
@@ -370,8 +373,8 @@ public sealed class DailyCloseView : UserControl
     }
 
     /// <summary>
-    /// 파트너포탈에서 정산일 기준 세븐 기간(그달 1일 ~ 정산일) 자료를 실제로 내려받아 본다(판매박사 DB 없이 포탈만 확인).
-    /// 받은 엑셀은 정산일 전날 날짜의 완료 폴더에 저장된다(일정산 때는 기준 출고일 폴더).
+    /// 파트너포탈에서 정산 대상일 기준 세븐 기간(그달 1일 ~ 오늘, 그달 말일까지) 자료를 실제로 내려받아 본다(판매박사 DB 없이 포탈만 확인).
+    /// 받은 엑셀은 정산 대상일 날짜의 완료 폴더에 저장된다(일정산 때와 같은 폴더).
     /// </summary>
     private async void OnConnTest(object? sender, EventArgs e)
     {
@@ -382,9 +385,9 @@ public sealed class DailyCloseView : UserControl
             return;
         }
 
-        var settle = DateOnly.FromDateTime(_date.Value.Date);
-        var (from, to) = ExpectedSevRange(settle);
-        var folderDate = settle.AddDays(-1);
+        var expected = ExpectedPeriod(DateOnly.FromDateTime(_date.Value.Date));
+        var (from, to) = (expected.SevFrom, expected.SevTo);
+        var folderDate = expected.BaseShipDate;
         var portalPath = PlaywrightSevenDownloader.PortalExcelPath(_host.DataRootDir, folderDate, from, to);
         if (!CheckFilesClosed(portalPath)) return;
         var oldText = _connTest.Text;
@@ -468,9 +471,17 @@ public sealed class DailyCloseView : UserControl
 
     private async void OnRun(object? sender, EventArgs e)
     {
-        var settle = DateOnly.FromDateTime(_date.Value.Date);
+        var target = DateOnly.FromDateTime(_date.Value.Date);
+        var today = DateOnly.FromDateTime(DateTime.Today);   // 정산일 = 실행하는 날
         var mode = _useExcel ? "엑셀 직접 넣기" : _host.IsDevelopment ? "자동(개발 모드)" : "자동";
-        _host.Log.Info($"===== 일정산 실행 버튼: 정산일 {settle:yyyy-MM-dd}({settle.DayOfWeek}), 방식 {mode} =====");
+        _host.Log.Info($"===== 일정산 실행 버튼: 정산 대상일 {target:yyyy-MM-dd}({target.DayOfWeek}), 정산일(오늘) {today:yyyy-MM-dd}, 방식 {mode} =====");
+        if (target >= today)
+        {
+            // 프로그램을 켜 둔 채 자정이 지난 경우 등
+            Ui.Warn(this, "정산 대상일은 어제까지 고를 수 있어요.\n날짜를 다시 골라 주세요.");
+            _date.MaxDate = DateTime.Today.AddDays(-1);
+            return;
+        }
 
         _run.Enabled = false;
         _connTest.Enabled = false;
@@ -489,7 +500,7 @@ public sealed class DailyCloseView : UserControl
             _progress.Fail(current, stepDetail ?? reason);
             _progress.Finish(false, $"일정산을 끝내지 못했어요 — {reason}");
             _bottomHint.Text = $"중단 — {reason}";
-            _host.Log.Warn($"일정산 중단 (정산일 {settle:yyyy-MM-dd}, 단계 {current + 1}): {reason}");
+            _host.Log.Warn($"일정산 중단 (정산 대상일 {target:yyyy-MM-dd}, 단계 {current + 1}): {reason}");
         }
 
         try
@@ -509,25 +520,34 @@ public sealed class DailyCloseView : UserControl
                 _progress.Done(StepPull, "메인 PC DB 가져옴");
             }
 
-            // 2) 판매박사 전표 : 기준 출고일을 찾고 그달 1일 ~ 기준 출고일 전표를 읽는다
-            Begin(StepPan, _useExcel ? "넣는곳의 판매박사 엑셀을 읽는 중..." : "판매박사 DB에서 기준 출고일과 전표를 찾는 중...");
-            var (period, pan, panmaeTime, gapInfo) = await Task.Run(() => GatherPan(settle));
-            _host.Log.Info($"정산 기간: {period.Describe()}");
-            // 기준 출고일이 정산일보다 많이 앞서면(연휴 또는 오래된 DB) 사용자에게 확인
-            if (gapInfo is not null)
+            // 2) 판매박사 전표 : 그달 1일 ~ 정산 대상일 전표를 읽는다. 대상일에 세븐 전표가 없으면 마지막 전표 날로 바꿀지 묻는다
+            Begin(StepPan, _useExcel ? "넣는곳의 판매박사 엑셀을 읽는 중..." : "판매박사 DB에서 전표를 읽는 중...");
+            var (allPan, lastShip, panmaeTime, source) = await Task.Run(() => GatherPan(target));
+            var baseDate = target;
+            if (lastShip != target)
             {
-                _progress.Detail(StepPan, $"기준 출고일 {period.BaseShipDate:M/d} — 계속할지 확인 중");
-                if (!Ui.Confirm(this, gapInfo))
+                _progress.Detail(StepPan, $"{target:M/d}에 전표 없음 — {lastShip:M/d}로 바꿀지 확인 중");
+                _host.Log.Info($"정산 대상일 {target:yyyy-MM-dd}에 세븐 전표 없음, 마지막 전표 날 {lastShip:yyyy-MM-dd}");
+                if (!Ui.Confirm(this,
+                        $"{target:M월 d일}({DowText(target)})에는 판매박사 세븐일레븐 전표가 없어요.\n\n" +
+                        $"전표가 있는 마지막 날은 {lastShip:M월 d일}({DowText(lastShip)})이에요.\n" +
+                        $"{source}\n\n" +
+                        $"{lastShip:M월 d일} 기준으로 정산할까요?\n" +
+                        "(연휴가 아닌데 날짜가 많이 앞서면 오래된 판매박사 자료일 수 있어요)"))
                 {
-                    _host.Log.Info("기준 출고일 확인 안내에서 사용자가 정산 취소");
-                    Stop("기준 출고일 확인에서 정산을 취소했어요", $"기준 출고일 {period.BaseShipDate:M/d} — 사용자가 취소");
+                    _host.Log.Info("정산 대상일 변경 안내에서 사용자가 정산 취소");
+                    Stop("정산 대상일 확인에서 정산을 취소했어요", $"{target:M/d} 전표 없음 — 사용자가 취소");
                     return;
                 }
-                _host.Log.Info("기준 출고일 확인 안내에서 사용자가 계속 진행 선택");
+                _host.Log.Info($"정산 대상일을 {lastShip:yyyy-MM-dd}로 바꿔 진행");
+                baseDate = lastShip;
             }
+            var period = new ClosePeriod(today, baseDate);
+            var pan = allPan.Where(r => period.InPan(r.Date)).ToList();
+            _host.Log.Info($"정산 기간: {period.Describe()} · 판매박사 전표 {pan.Count}건, 합계 {pan.Sum(r => r.Amount):N0}원");
             int panSeven = pan.Count(p => ReconcileEngine.IncludeVendor(p.Vendor));
             _progress.Done(StepPan,
-                $"기준 출고일 {period.BaseShipDate:M/d} · 출고일 {period.PanFrom:M/d}~{period.PanTo:M/d} 전표 {panSeven}건");
+                $"정산 대상일 {period.BaseShipDate:M/d} · 출고일 {period.PanFrom:M/d}~{period.PanTo:M/d} 전표 {panSeven}건");
             ShowPeriod(period);
 
             // 덮어쓸 결과·포탈 엑셀이 열려 있으면 오래 기다리기 전에 바로 안내
@@ -539,7 +559,7 @@ public sealed class DailyCloseView : UserControl
                 return;
             }
 
-            // 3) 세븐 입고·반품 : 그달 1일 ~ 정산일(그달 말일을 넘지 않음)
+            // 3) 세븐 입고·반품 : 그달 1일 ~ 오늘(그달 말일을 넘지 않음)
             Begin(StepSev, _useExcel ? "넣는곳의 세븐일레븐 엑셀을 읽는 중..." : "파트너포탈 준비 중...");
             var portalStep = new Progress<string>(s =>
             {
@@ -580,57 +600,33 @@ public sealed class DailyCloseView : UserControl
     private static string FirstLine(string? text) =>
         string.IsNullOrWhiteSpace(text) ? "알 수 없는 이유" : text.Split('\n')[0].Trim();
 
-    /// <summary>기준 출고일이 정산일보다 이만큼(일) 넘게 앞서면 확인을 받는다(연휴·오래된 DB 대비).</summary>
-    private const int BaseGapConfirmDays = 4;
-
-    /// <returns>정산 기간, 전표(그달 1일 ~ 기준 출고일), DB 수정 시각, 확인 문구(필요 없으면 null).</returns>
-    private (ClosePeriod period, IReadOnlyList<PanRow> pan, DateTime? time, string? gapInfo) GatherPan(DateOnly settle)
+    /// <returns>판매박사 전표(대상일 전 약 95일 ~ 대상일, 기간은 호출 측이 거름), 대상일까지 세븐 전표가 있는 마지막 날,
+    /// DB 수정 시각, 읽은 자료 설명.</returns>
+    private (IReadOnlyList<PanRow> rows, DateOnly lastShip, DateTime? time, string source) GatherPan(DateOnly target)
     {
-        ClosePeriod period;
-        IReadOnlyList<PanRow> rows;
-        DateTime? modified;
-        string source;
-
         if (!_useExcel)
         {
             var reader = new PanmaeDbReader(_host.CreatePanmaeOptions(), _host.Log);
             // DB를 열면 Firebird가 내부 정보를 기록해 파일 수정 시각이 바뀌므로, 읽기 전에 기준 시각을 잡는다
-            modified = reader.GetSourceModified();
-            (period, rows) = reader.ReadForClose(settle);
-            source = $"읽은 DB : {reader.SourceDbPath}\nDB 수정 시각 : {modified:yyyy-MM-dd HH:mm}";
-        }
-        else
-        {
-            var scan = ScanInbox();
-            _host.Log.Info($"넣는곳 판매박사 엑셀 {scan.pan.Count}개: {string.Join(", ", scan.pan.Select(Path.GetFileName))}");
-            if (scan.pan.Count == 0)
-                throw new ReconcileException("넣는곳에 판매박사 자료 엑셀이 없습니다.\n판매박사 전표 목록을 넣어 주세요.");
-            if (scan.pan.Count > 1)
-                throw new ReconcileException("판매박사 자료 엑셀이 여러 개입니다.\n이번 정산 대상 1개만 남겨 주세요.");
-            var all = ExcelInputReader.ReadPan(scan.pan[0]);
-            _host.Log.Info($"넣는곳 판매박사 엑셀 읽음: {all.Count}행");
-            var seven = all.Where(r => !string.IsNullOrWhiteSpace(r.StoreName) && ReconcileEngine.IncludeVendor(r.Vendor));
-            if (ClosePeriod.FindBaseShipDate(seven.Select(r => r.Date), settle) is not { } b)
-                throw new ReconcileException(
-                    $"판매박사 엑셀에 정산일({settle:M월 d일}) 전의 세븐일레븐 전표가 없습니다.\n" +
-                    "그달 1일부터 정산일 전날까지의 전표 목록을 넣어 주세요.");
-            period = new ClosePeriod(settle, b);
-            rows = all.Where(r => period.InPan(r.Date)).ToList();
-            modified = File.GetLastWriteTime(scan.pan[0]);
-            source = $"읽은 엑셀 : {Path.GetFileName(scan.pan[0])}";
+            var modified = reader.GetSourceModified();
+            var (rows, last) = reader.ReadForClose(target);
+            return (rows, last, modified, $"읽은 DB : {reader.SourceDbPath}\nDB 수정 시각 : {modified:yyyy-MM-dd HH:mm}");
         }
 
-        string? gapInfo = null;
-        int gap = settle.DayNumber - period.BaseShipDate.DayNumber;
-        if (gap > BaseGapConfirmDays)
-        {
-            gapInfo =
-                $"판매박사 전표가 있는 마지막 날(기준 출고일)이 {period.BaseShipDate:M월 d일}로, 정산일보다 {gap}일 앞섭니다.\n\n" +
-                $"{source}\n\n" +
-                "연휴가 아니라면 오래된 판매박사 자료를 읽은 것일 수 있습니다.\n" +
-                $"그래도 {period.BaseShipDate:M월 d일} 기준으로 정산할까요?";
-        }
-        return (period, rows, modified, gapInfo);
+        var scan = ScanInbox();
+        _host.Log.Info($"넣는곳 판매박사 엑셀 {scan.pan.Count}개: {string.Join(", ", scan.pan.Select(Path.GetFileName))}");
+        if (scan.pan.Count == 0)
+            throw new ReconcileException("넣는곳에 판매박사 자료 엑셀이 없습니다.\n판매박사 전표 목록을 넣어 주세요.");
+        if (scan.pan.Count > 1)
+            throw new ReconcileException("판매박사 자료 엑셀이 여러 개입니다.\n이번 정산 대상 1개만 남겨 주세요.");
+        var all = ExcelInputReader.ReadPan(scan.pan[0]);
+        _host.Log.Info($"넣는곳 판매박사 엑셀 읽음: {all.Count}행");
+        var seven = all.Where(r => !string.IsNullOrWhiteSpace(r.StoreName) && ReconcileEngine.IncludeVendor(r.Vendor));
+        if (ClosePeriod.LastShipDateOnOrBefore(seven.Select(r => r.Date), target) is not { } b)
+            throw new ReconcileException(
+                $"판매박사 엑셀에 정산 대상일({target:M월 d일})까지의 세븐일레븐 전표가 없습니다.\n" +
+                "그달 1일부터 정산 대상일까지의 전표 목록을 넣어 주세요.");
+        return (all, b, File.GetLastWriteTime(scan.pan[0]), $"읽은 엑셀 : {Path.GetFileName(scan.pan[0])}");
     }
 
     private IReadOnlyList<SevRow> GatherSev(ClosePeriod period, IProgress<string>? progress = null)

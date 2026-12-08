@@ -16,7 +16,7 @@ namespace SmileStore.App.Portal;
 /// 순서(2026-12-06 실제 화면 구조 확인, analysis.txt 4.6):
 ///   1) 로그인 : edtUserId / edtUserPw 입력 → btnLogin
 ///   2) 메뉴 검색칸(edtMenuNm)에 "직납 입고 내역 조정" → 검색 결과 클릭 (PPOD0140)
-///   3) 입고일 시작~끝 = 그달 1일 ~ 정산일 (divCal.fnSetFromDate/ToDate + dsRetvCnd.strtDt/endDt, yyyyMMdd)
+///   3) 입고일 시작~끝 = 그달 1일 ~ 오늘(그달 말일까지) (divCal.fnSetFromDate/ToDate + dsRetvCnd.strtDt/endDt, yyyyMMdd)
 ///   4) [조회] 탭(Tabpage1)에서 조회 → 조회 완료(fnTranCallback)까지 대기
 ///   5) 그리드 우클릭 → "엑셀 다운로드" (파일명은 grdTab01.xlsx) → 완료\기준 출고일\ 에 저장
 /// ※ 이 화면에는 저장·수정·삭제 버튼과 [입고 및 조정] 탭(Tabpage2)이 있다. 자동화는 조회 버튼과

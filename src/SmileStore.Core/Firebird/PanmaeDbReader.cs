@@ -87,10 +87,11 @@ public sealed class PanmaeDbReader
     }
 
     /// <summary>
-    /// 누적 일정산용(요구사항 5.1) : 정산일 전날까지 세븐일레븐 판매 전표가 있는 마지막 출고일을 기준 출고일로 정하고,
-    /// 그달 1일 ~ 기준 출고일의 전표를 읽는다. 정산일 전 약 두 달 안에 전표가 없으면 안내 예외.
+    /// 누적 일정산용(요구사항 5.1) : 정산 대상일 전 95일 ~ 대상일의 판매 전표를 읽고(그달 1일까지 덮음),
+    /// 대상일까지(포함) 세븐일레븐 판매 전표가 있는 마지막 출고일을 돌려준다.
+    /// 대상일 전 약 두 달 안에 세븐 전표가 없으면 안내 예외. 기간으로 거르는 일은 호출 측(ClosePeriod.InPan)이 한다.
     /// </summary>
-    public (ClosePeriod period, IReadOnlyList<PanRow> rows) ReadForClose(DateOnly settleDate)
+    public (IReadOnlyList<PanRow> rows, DateOnly lastShipDate) ReadForClose(DateOnly targetDate)
     {
         LastSlipDate = null;
         var src = new FileInfo(_opt.SourceDbPath);
@@ -108,31 +109,27 @@ public sealed class PanmaeDbReader
                                     | FbTransactionBehavior.RecVersion | FbTransactionBehavior.NoWait,
             });
 
-            // 기준 출고일은 정산일 전날 이전 62일 안에서 찾고, 그달 1일까지 덮도록 95일을 한 번에 읽는다
-            var from = settleDate.AddDays(-95);
-            var all = Query(conn, tx, from, settleDate, $"{from:yyyy-MM-dd} ~ {settleDate.AddDays(-1):yyyy-MM-dd}");
+            // 마지막 출고일은 대상일 전 62일 안에서 찾고, 그달 1일까지 덮도록 95일을 한 번에 읽는다
+            var from = targetDate.AddDays(-95);
+            var all = Query(conn, tx, from, targetDate.AddDays(1), $"{from:yyyy-MM-dd} ~ {targetDate:yyyy-MM-dd}");
             var seven = all.Where(r => !string.IsNullOrWhiteSpace(r.StoreName) && ReconcileEngine.IncludeVendor(r.Vendor)).ToList();
-            var baseDate = ClosePeriod.FindBaseShipDate(seven.Select(r => r.Date), settleDate);
-            if (baseDate is not { } b || b < settleDate.AddDays(-62))
+            var last = ClosePeriod.LastShipDateOnOrBefore(seven.Select(r => r.Date), targetDate);
+            if (last is not { } b || b < targetDate.AddDays(-62))
             {
                 LastSlipDate = QueryLastSlipDate(conn, tx);
                 tx.Commit();
-                _log?.Warn($"기준 출고일을 찾지 못함 (정산일 {settleDate:yyyy-MM-dd}) - 이 DB의 마지막 전표 날짜: {LastSlipDate:yyyy-MM-dd}, DB {src.FullName}");
-                var last = LastSlipDate is { } l ? $"{l:yyyy-MM-dd}" : "알 수 없음";
+                _log?.Warn($"정산할 출고일을 찾지 못함 (대상일 {targetDate:yyyy-MM-dd}) - 이 DB의 마지막 전표 날짜: {LastSlipDate:yyyy-MM-dd}, DB {src.FullName}");
+                var lastText = LastSlipDate is { } l ? $"{l:yyyy-MM-dd}" : "알 수 없음";
                 throw new PanmaeReadException(
-                    $"정산일({settleDate:M월 d일}) 전에 세븐일레븐 판매 전표가 없어 정산할 출고일을 찾지 못했습니다.\n\n" +
+                    $"정산 대상일({targetDate:M월 d일})과 그 전 두 달 안에 세븐일레븐 판매 전표가 없어 정산할 수 없습니다.\n\n" +
                     $"읽은 DB : {src.FullName}\n" +
                     $"DB 수정 시각 : {src.LastWriteTime:yyyy-MM-dd HH:mm}\n" +
-                    $"이 DB의 마지막 전표 날짜 : {last}\n\n" +
-                    "정산일을 확인하거나, 메인 PC의 최신 DB를 가져왔는지 확인해 주세요.");
+                    $"이 DB의 마지막 전표 날짜 : {lastText}\n\n" +
+                    "정산 대상일을 확인하거나, 메인 PC의 최신 DB를 가져왔는지 확인해 주세요.");
             }
             tx.Commit();
-
-            var period = new ClosePeriod(settleDate, b);
-            var rows = all.Where(r => period.InPan(r.Date)).ToList();
-            _log?.Info($"기준 출고일 {b:yyyy-MM-dd} → 판매박사 {period.PanFrom:M/d}~{period.PanTo:M/d} 전표 {rows.Count}건 " +
-                       $"(세븐 {rows.Count(r => ReconcileEngine.IncludeVendor(r.Vendor))}건), 합계 {rows.Sum(r => r.Amount):N0}원");
-            return (period, rows);
+            _log?.Info($"정산 대상일 {targetDate:yyyy-MM-dd} : 세븐 전표가 있는 마지막 출고일 {b:yyyy-MM-dd}");
+            return (all, b);
         }
         catch (FbException ex)
         {

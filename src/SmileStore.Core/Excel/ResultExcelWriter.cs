@@ -83,8 +83,8 @@ public static class ResultExcelWriter
         var info = new List<(string label, string value)>();
         if (result.Period is { } per)
         {
-            info.Add(("정산일", DateText(per.SettleDate)));
-            info.Add(("기준 출고일", $"{DateText(per.BaseShipDate)}  (정산일 전날까지 판매박사 전표가 있는 마지막 날)"));
+            info.Add(("정산일", $"{DateText(per.SettleDate)}  (정산한 날)"));
+            info.Add(("기준 출고일", $"{DateText(per.BaseShipDate)}  (정산 대상일)"));
             info.Add(("이 엑셀의 날짜", $"{DateText(result.CloseDate)} 건  (출고일 기준, 판매박사 쪽이 없으면 입고일)"));
             info.Add(("판매박사 출고일", $"{per.PanFrom:yyyy-MM-dd} ~ {per.PanTo:yyyy-MM-dd}"));
             info.Add(("세븐 입고일", $"{per.SevFrom:yyyy-MM-dd} ~ {per.SevTo:yyyy-MM-dd}  (그달 1일부터 누적 대사)"));

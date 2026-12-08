@@ -46,9 +46,9 @@ public sealed class DailyCloseService
         _log = log;
     }
 
-    /// <summary>정산일 기본값: 오늘(요구사항 5.1). 기준 출고일은 판매박사 전표로 자동으로 찾는다.</summary>
-    public static DateOnly DefaultSettleDate()
-        => DateOnly.FromDateTime(DateTime.Today);
+    /// <summary>정산 대상일(기준 출고일) 기본값: 어제(요구사항 5.1). 정산일은 실행하는 날(오늘).</summary>
+    public static DateOnly DefaultTargetDate()
+        => DateOnly.FromDateTime(DateTime.Today).AddDays(-1);
 
     /// <summary>완료 폴더 안의 결과 엑셀 경로(날짜 = 기준 출고일).</summary>
     /// <summary>이번 정산에서 다시 쓸 수 있는 날짜별 결과 엑셀 경로(그달 1일 ~ 세븐 조회 끝 날. 기준 출고일 이후 입고 건도 그 날짜 엑셀에 둠).</summary>
