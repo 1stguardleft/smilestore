@@ -20,8 +20,7 @@ public sealed class ResultsView : UserControl
     private readonly CloseRepository _repo;
 
     private readonly DataGridView _grid = new();
-    private readonly Dictionary<string, Button> _filterButtons = new();
-    private string _filter = "check";
+    private readonly Dictionary<string, (Button Button, RowCategory[] Set)> _filterButtons = new();
     private const int MemoCol = 9;
     private const int ConfirmCol = 10;     // 확인 완료 체크(확인 필요 건만)
 
@@ -42,7 +41,6 @@ public sealed class ResultsView : UserControl
     private int ForcedCount => _result.Rows.Count(ForcedOk);
 
     // 일치 목록 안에서 "확인 완료 건만 보기" 토글(일치 필터일 때만 보임)
-    private bool _onlyForced;
     private Button? _forcedToggle;
     private int OkCount => _result.Rows.Count(AsOk);
 
@@ -50,11 +48,65 @@ public sealed class ResultsView : UserControl
     private readonly bool _lookup;
     private readonly Control? _lookupBar;
 
-    /// <param name="lookupBar">조회 모드에서 상단 왼쪽에 넣을 날짜 고르기 막대(null이면 일정산 수행 결과 모드).</param>
-    public ResultsView(AppHost host, MainForm shell, DateOnly date, DailyCloseOutput output, Control? lookupBar = null)
+    /// <summary>조회 모드에서 여러 날짜를 합쳐 볼 때 끝 날짜(_date ~ _rangeEnd). 하루만 보면 null.</summary>
+    private readonly DateOnly? _rangeEnd;
+
+    /// <summary>여러 날짜를 합쳐 볼 때 각 행이 어느 날짜 결과 엑셀에서 왔는지(메모·확인 완료 저장용).</summary>
+    private readonly Dictionary<ReconcileRow, DateOnly> _rowDay = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>필터 탭·토글을 사용자가 바꿨을 때(조회 화면의 상태 고르기와 맞추기용).</summary>
+    public event Action<IReadOnlySet<RowCategory>>? FilterChanged;
+
+    /// <summary>
+    /// 화면에 보이는 상태(행마다 정확히 하나). 확인 필요 건을 확인 완료로 체크하면 '일치 (확인 완료)'로 넘어간다.
+    /// 상태 필터는 이 중 여러 개를 골라 보는 방식이고, 표 위 탭은 자주 쓰는 묶음이다.
+    /// </summary>
+    public enum RowCategory { 금액불일치, 세븐없음, 판매박사없음, 확인완료, 일치, 영원 }
+
+    public static string CategoryText(RowCategory c) => c switch
+    {
+        RowCategory.금액불일치 => "금액 불일치",
+        RowCategory.세븐없음 => "세븐 입고 이력 미존재",
+        RowCategory.판매박사없음 => "판매박사 판매 전표 미존재",
+        RowCategory.확인완료 => "일치 (확인 완료)",
+        RowCategory.일치 => "일치",
+        _ => "확인 불필요 (0원)",
+    };
+
+    public static RowCategory CategoryOf(ReconcileRow r) =>
+        r.Status.NeedsCheck() && r.Confirmed ? RowCategory.확인완료 : r.Status switch
+        {
+            ReconcileStatus.금액다름 => RowCategory.금액불일치,
+            ReconcileStatus.세븐에없음 => RowCategory.세븐없음,
+            ReconcileStatus.판매박사에없음 => RowCategory.판매박사없음,
+            ReconcileStatus.확인불필요0원 => RowCategory.영원,
+            _ => RowCategory.일치,
+        };
+
+    public static readonly RowCategory[] AllCategories = Enum.GetValues<RowCategory>();
+    private static readonly RowCategory[] CheckSet = [RowCategory.금액불일치, RowCategory.세븐없음, RowCategory.판매박사없음];
+    private static readonly RowCategory[] OkSet = [RowCategory.확인완료, RowCategory.일치];
+    private static readonly RowCategory[] ZeroSet = [RowCategory.영원];
+    private static readonly RowCategory[] ForcedSet = [RowCategory.확인완료];
+
+    /// <summary>지금 보이는 상태들.</summary>
+    private HashSet<RowCategory> _cats = [.. CheckSet];
+
+    /// <summary>지금 고른 상태들(조회 화면 상태 고르기용).</summary>
+    public IReadOnlySet<RowCategory> Filter => _cats;
+
+    /// <summary>그 상태의 건수(조회 화면 상태 고르기에 표시).</summary>
+    public int CountOf(RowCategory c) => _result.Rows.Count(r => CategoryOf(r) == c);
+
+    /// <param name="lookupBar">조회 모드에서 상단 왼쪽에 넣을 조회 조건 막대(null이면 일정산 수행 결과 모드).</param>
+    /// <param name="rangeEnd">조회 모드에서 여러 날짜를 합쳐 볼 때 끝 날짜(date ~ rangeEnd). output.DayExcels에 날짜별 결과가 있어야 한다.</param>
+    /// <param name="filter">처음 보여 줄 상태들. null이면 확인 필요(남은 건이 없으면 전체).</param>
+    public ResultsView(AppHost host, MainForm shell, DateOnly date, DailyCloseOutput output, Control? lookupBar = null,
+                       DateOnly? rangeEnd = null, IEnumerable<RowCategory>? filter = null)
     {
         _lookup = lookupBar is not null;
         _lookupBar = lookupBar;
+        _rangeEnd = _lookup && rangeEnd is { } e && e > date ? e : null;
         _host = host;
         _shell = shell;
         _date = date;
@@ -64,14 +116,44 @@ public sealed class ResultsView : UserControl
         BackColor = AppStyle.PageBg;
 
         // 메모·확인 완료를 먼저 불러와야 건수(확인 필요/일치)가 맞다
-        _repo.ApplyMemos(_date, _result.Rows);
+        if (_rangeEnd is not null)
+        {
+            foreach (var de in output.DayExcels)
+            {
+                foreach (var r in de.Result.Rows) _rowDay[r] = de.Date;
+                _repo.ApplyMemos(de.Date, de.Result.Rows);
+            }
+        }
+        else _repo.ApplyMemos(_date, _result.Rows);
 
-        // 남은 확인 필요 건이 없으면 기본 필터를 전체로
-        if (PendingCount == 0) _filter = "all";
+        if (filter is not null) _cats = [.. filter];
+        else if (PendingCount == 0) _cats = [.. AllCategories];   // 남은 확인 필요 건이 없으면 기본 필터를 전체로
 
         Build();
         Load += (_, _) => FillGrid();
     }
+
+    /// <summary>행이 속한 결과 날짜(메모·확인 완료 저장에 씀). 하루만 볼 때는 화면 날짜.</summary>
+    private DateOnly RowDay(ReconcileRow r) => _rowDay.TryGetValue(r, out var d) ? d : _date;
+
+    /// <summary>조회 화면의 상태 고르기로 필터를 바꾼다.</summary>
+    public void SetFilter(IEnumerable<RowCategory> cats)
+    {
+        _grid.EndEdit();
+        _cats = [.. cats];
+        if (IsHandleCreated) FillGrid();
+    }
+
+    /// <summary>탭·토글로 필터를 바꾼다(조회 화면에도 알림).</summary>
+    private void SetFilterFromUi(RowCategory[] cats)
+    {
+        _grid.EndEdit();
+        _cats = [.. cats];
+        FillGrid();
+        FilterChanged?.Invoke(_cats);
+    }
+
+    private bool Is(RowCategory[] set) => _cats.SetEquals(set);
 
     private void Build()
     {
@@ -143,9 +225,13 @@ public sealed class ResultsView : UserControl
         });
         buttons.Controls.Add(memo);
 
-        var open = AppStyle.PineButton("결과 엑셀 열기");
+        var open = AppStyle.PineButton(_rangeEnd is null ? "결과 엑셀 열기" : "결과 엑셀 폴더 열기");
         open.AutoSize = false; open.Height = 36; open.Font = AppStyle.Font(10f, true); AppStyle.FitWidth(open, 44); open.Margin = new Padding(0);
-        open.Click += (_, _) => Ui.OpenFile(_output.ExcelPath);
+        open.Click += (_, _) =>
+        {
+            if (_rangeEnd is null) Ui.OpenFile(_output.ExcelPath);
+            else Ui.OpenFolder(Path.GetDirectoryName(Path.GetDirectoryName(_output.ExcelPath)) ?? _output.ExcelPath);   // 완료 폴더
+        };
         buttons.Controls.Add(open);
         bar.Controls.Add(buttons, 1, 0);
         return bar;
@@ -154,13 +240,17 @@ public sealed class ResultsView : UserControl
     private Control BuildHeader()
     {
         var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(0, 6, 0, 0) };
-        var title = _lookup ? $"{DateText(_date)} 일정산 결과" : $"기준 출고일 {DateText(_date)} 정산 결과";
+        var title = !_lookup ? $"기준 출고일 {DateText(_date)} 정산 결과"
+            : _rangeEnd is { } end ? $"{DateText(_date)} ~ {DateText(end)} 일정산 결과"
+            : $"{DateText(_date)} 일정산 결과";
         flow.Controls.Add(new Label { Text = title, AutoSize = true, Font = AppStyle.PageTitle(), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0, 0, 0, 4) });
         var parts = new List<string>();
         if (_result.Period is { } per)
             parts.Add($"정산일 {per.SettleDate:M월 d일}  ·  판매박사 출고일 {per.PanFrom:M/d} ~ {per.PanTo:M/d}  ·  세븐 입고일 {per.SevFrom:M/d} ~ {per.SevTo:M/d}");
+        if (_rangeEnd is not null)
+            parts.Add($"날짜별 결과 엑셀 {_output.DayExcels.Count}개를 합쳐서 보여 줘요 (날짜 = 출고일, 판매박사 쪽이 없으면 입고일)");
         if (_output.PanmaeDbTime is { } dbt) parts.Add($"판매박사 DB {dbt:M월 d일 HH:mm} 기준");
-        parts.Add(_lookup ? $"결과 엑셀 저장 {_output.RanAt:M월 d일 HH:mm}" : $"정산한 시각 {_output.RanAt:M월 d일 HH:mm}");
+        parts.Add(_lookup ? $"결과 엑셀 {(_rangeEnd is null ? "" : "마지막 ")}저장 {_output.RanAt:M월 d일 HH:mm}" : $"정산한 시각 {_output.RanAt:M월 d일 HH:mm}");
         var sub = string.Join("  ·  ", parts);
         flow.Controls.Add(new Label { Text = sub, AutoSize = true, Font = AppStyle.Font(9.5f), ForeColor = AppStyle.Faint, Margin = new Padding(1, 0, 0, 0) });
         return flow;
@@ -259,10 +349,10 @@ public sealed class ResultsView : UserControl
 
         var s = _result.Summary;
         var tabs = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Anchor = AnchorStyles.Left, Margin = new Padding(0) };
-        tabs.Controls.Add(FilterButton("check", $"확인 필요  {PendingCount}"));
-        tabs.Controls.Add(FilterButton("all", $"전체  {s.Total}"));
-        tabs.Controls.Add(FilterButton("ok", $"일치  {OkCount}"));
-        tabs.Controls.Add(FilterButton("zero", $"0원  {s.ZeroCount}"));
+        tabs.Controls.Add(FilterButton("check", $"확인 필요  {PendingCount}", CheckSet));
+        tabs.Controls.Add(FilterButton("all", $"전체  {s.Total}", AllCategories));
+        tabs.Controls.Add(FilterButton("ok", $"일치  {OkCount}", OkSet));
+        tabs.Controls.Add(FilterButton("zero", $"0원  {s.ZeroCount}", ZeroSet));
         grid.Controls.Add(tabs, 0, 0);
 
         grid.Controls.Add(new Label
@@ -277,21 +367,20 @@ public sealed class ResultsView : UserControl
         _forcedToggle.Anchor = AnchorStyles.Right;
         _forcedToggle.Click += (_, _) =>
         {
-            _grid.EndEdit();
-            _onlyForced = !_onlyForced;
-            _host.Log.Info($"결과 화면: 일치 중 확인 완료 건만 보기 {(_onlyForced ? "켬" : "끔")}");
-            FillGrid();
+            bool on = !Is(ForcedSet);
+            _host.Log.Info($"결과 화면: 일치 중 확인 완료 건만 보기 {(on ? "켬" : "끔")}");
+            SetFilterFromUi(on ? ForcedSet : OkSet);
         };
         grid.Controls.Add(_forcedToggle, 2, 0);
         return grid;
     }
 
-    private Button FilterButton(string key, string text)
+    private Button FilterButton(string key, string text, RowCategory[] set)
     {
         var b = AppStyle.SecondaryButton(text);
         b.AutoSize = false; b.Height = 34; AppStyle.FitWidth(b, 32, 80); b.Margin = new Padding(0, 0, 8, 0);
-        b.Click += (_, _) => { _filter = key; FillGrid(); };
-        _filterButtons[key] = b;
+        b.Click += (_, _) => SetFilterFromUi(set);
+        _filterButtons[key] = (b, set);
         return b;
     }
 
@@ -400,7 +489,7 @@ public sealed class ResultsView : UserControl
             foreach (var d in targets)
             {
                 var old = d.Memo;
-                _repo.DeleteMemo(_date, d);
+                _repo.DeleteMemo(RowDay(d), d);
                 _host.Log.Info($"확인메모 삭제: 기준 출고일 {_date:yyyy-MM-dd} {d.StoreName}({d.StoreCode}) {d.Kind} " +
                                $"출고 {d.PanDate?.ToString("M/d") ?? "-"} 입고 {d.SevDate?.ToString("M/d") ?? "-"} — 지운 메모: {old}");
             }
@@ -454,27 +543,20 @@ public sealed class ResultsView : UserControl
         return ordered.Concat(empty);
     }
 
+    /// <summary>고른 상태들에 드는 행(화면에 보이는 상태 기준 : 확인 완료로 넘긴 건은 '일치 (확인 완료)').</summary>
     private IEnumerable<ReconcileRow> Filtered() =>
-        Sorted(_filter == "ok" && _onlyForced ? _result.Rows.Where(ForcedOk) : ByStatus());
-
-    private IEnumerable<ReconcileRow> ByStatus() => (_filter switch
-    {
-        "check" => _result.Rows.Where(Pending),
-        "ok" => _result.Rows.Where(AsOk),
-        "zero" => _result.Rows.Where(r => r.Status == ReconcileStatus.확인불필요0원),
-        _ => _result.Rows,
-    });
+        Sorted(_result.Rows.Where(r => _cats.Contains(CategoryOf(r))));
 
     private void FillGrid() => FillGrid(keepScroll: false);
 
     private void FillGrid(bool keepScroll)
     {
         int top = keepScroll ? _grid.FirstDisplayedScrollingRowIndex : -1;
-        foreach (var (k, b) in _filterButtons) AppStyle.SetToggle(b, k == _filter);
+        foreach (var (b, set) in _filterButtons.Values) AppStyle.SetToggle(b, Is(set));
         if (_forcedToggle is not null)
         {
-            _forcedToggle.Visible = _filter == "ok";   // 일치 목록에서만 쓰는 토글
-            AppStyle.SetToggle(_forcedToggle, _onlyForced);
+            _forcedToggle.Visible = Is(OkSet) || Is(ForcedSet);   // 일치 목록에서만 쓰는 토글
+            AppStyle.SetToggle(_forcedToggle, Is(ForcedSet));
         }
         _filling = true;
 
@@ -539,7 +621,7 @@ public sealed class ResultsView : UserControl
         if (on == d.Confirmed) return;
         Ui.RunSafe(this, _host.Log, "확인 완료 저장", () =>
         {
-            _repo.SetConfirmed(_date, d, on);
+            _repo.SetConfirmed(RowDay(d), d, on);
             _host.Log.Info($"확인 완료 {(on ? "체크" : "해제")}: {d.StoreName}({d.StoreCode}) {d.Kind} " +
                            $"출고 {d.PanDate?.ToString("M/d") ?? "-"} 입고 {d.SevDate?.ToString("M/d") ?? "-"}");
         });
@@ -561,8 +643,8 @@ public sealed class ResultsView : UserControl
             _checkNum.ForeColor = any ? AppStyle.CheckRedText : AppStyle.TextPrimary;
             _checkCard.Invalidate(true);
         }
-        if (_filterButtons.TryGetValue("check", out var cb)) { cb.Text = $"확인 필요  {pending}"; AppStyle.FitWidth(cb, 32, 80); }
-        if (_filterButtons.TryGetValue("ok", out var ob)) { ob.Text = $"일치  {ok}"; AppStyle.FitWidth(ob, 32, 80); }
+        if (_filterButtons.TryGetValue("check", out var cb)) { cb.Button.Text = $"확인 필요  {pending}"; AppStyle.FitWidth(cb.Button, 32, 80); }
+        if (_filterButtons.TryGetValue("ok", out var ob)) { ob.Button.Text = $"일치  {ok}"; AppStyle.FitWidth(ob.Button, 32, 80); }
         if (_forcedToggle is not null) { _forcedToggle.Text = $"확인 완료 건만 보기  {ForcedCount}"; AppStyle.FitWidth(_forcedToggle, 40); }
     }
 
@@ -575,7 +657,7 @@ public sealed class ResultsView : UserControl
         d.Memo = memo;
         Ui.RunSafe(this, _host.Log, "확인메모 저장", () =>
         {
-            _repo.SaveMemo(_date, d, memo);
+            _repo.SaveMemo(RowDay(d), d, memo);
             _host.Log.Info($"확인메모 저장: 기준 출고일 {_date:yyyy-MM-dd} {d.StoreName}({d.StoreCode}) {d.Kind} " +
                            $"출고 {d.PanDate?.ToString("M/d") ?? "-"} 입고 {d.SevDate?.ToString("M/d") ?? "-"} — {(memo.Length == 0 ? "(지움)" : memo)}");
         });
