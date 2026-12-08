@@ -1,0 +1,444 @@
+using SmileStore.App.Forms;
+using SmileStore.Core.Course;
+using SmileStore.Core.Storage;
+
+namespace SmileStore.App.Views;
+
+/// <summary>
+/// 코스 관리 (requirement 8.3) : 기사·요일을 고르면 그 코스의 매장 순서(위 → 아래 = 배송 순서)를 보여 주고
+/// 위/아래 이동·순서 거꾸로·빼기·다른 코스로 옮기기·매장 넣기를 한다. 고칠 때마다 바로 저장.
+/// </summary>
+internal sealed class CoursePanel : UserControl
+{
+    private readonly AppHost _host;
+    private readonly CourseRepository _repo;
+    private readonly CourseCatalog _catalog;
+
+    private List<CourseEntry> _courses = [];
+    private string? _driver;
+    private DayOfWeek _day = DayOfWeek.Monday;
+    private List<long> _current = [];
+
+    private readonly FlowLayoutPanel _driverBar = NewBar();
+    private readonly FlowLayoutPanel _dayBar = NewBar();
+    private readonly Dictionary<DayOfWeek, Button> _dayButtons = new();
+    private readonly Panel _notice = new() { Dock = DockStyle.Fill, Margin = new Padding(0) };
+    private readonly Label _courseTitle = new() { Dock = DockStyle.Top, Height = 34, Font = AppStyle.Section(), ForeColor = AppStyle.TextPrimary, TextAlign = ContentAlignment.MiddleLeft };
+    private readonly Label _courseHint = new() { Dock = DockStyle.Top, Height = 24, Font = AppStyle.Small(), ForeColor = AppStyle.TextSecondary, TextAlign = ContentAlignment.TopLeft,
+                                                 Text = "위에서 아래가 배송 순서예요. 발주서 이름 칸을 두 번 누르면 고칠 수 있어요." };
+    private readonly DataGridView _grid = new();
+    private readonly DataGridView _pool = new();
+    private readonly TextBox _search = new() { Font = AppStyle.Body(), PlaceholderText = "매장 이름·점포코드로 찾기" };
+    private readonly CheckBox _allDrivers = new() { Text = "다른 기사 매장도 보기", AutoSize = true, Font = AppStyle.Font(9.5f), ForeColor = AppStyle.TextSecondary };
+    private readonly Button _remake = AppStyle.SecondaryButton("전표로 코스 다시 만들기");
+    private readonly Label _saved = new() { AutoSize = true, Font = AppStyle.Small(), ForeColor = AppStyle.OkGreenText, Margin = new Padding(0, 10, 0, 0) };
+
+    private const int ColName = 1;
+
+    public CoursePanel(AppHost host, CourseRepository repo, CourseCatalog catalog)
+    {
+        _host = host;
+        _repo = repo;
+        _catalog = catalog;
+        BackColor = AppStyle.PageBg;
+        Build();
+        ReloadCourses();
+        _driver = _catalog.Drivers(_courses).FirstOrDefault();
+        BuildDriverButtons();
+        ShowCourse();
+    }
+
+    private static FlowLayoutPanel NewBar() => new()
+    {
+        Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false,
+        Margin = new Padding(0), Padding = new Padding(0, 2, 0, 0),
+    };
+
+    // ---------------- 화면 구성 ----------------
+
+    private void Build()
+    {
+        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, BackColor = AppStyle.PageBg };
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));   // 기사
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));   // 요일
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // 안내(코스가 없을 때)
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));   // 코스 / 넣을 매장
+
+        root.Controls.Add(Labeled("기사", _driverBar), 0, 0);
+        root.Controls.Add(Labeled("요일", _dayBar), 0, 1);
+        root.Controls.Add(_notice, 0, 2);
+        root.Controls.Add(BuildMain(), 0, 3);
+        foreach (Control c in root.Controls) c.Margin = new Padding(0);
+        Controls.Add(root);
+
+        foreach (var d in DayText.Week)
+        {
+            var b = AppStyle.SecondaryButton(DayText.Short(d));
+            b.Width = 52; b.Height = 36; b.Margin = new Padding(0, 0, 6, 0);
+            var day = d;
+            b.Click += (_, _) => { _day = day; ShowCourse(); };
+            _dayButtons[d] = b;
+            _dayBar.Controls.Add(b);
+        }
+        var remake = _remake;
+        remake.Height = 36; AppStyle.FitWidth(remake, 36); remake.Margin = new Padding(24, 0, 0, 0);
+        remake.Click += (_, _) => Ui.RunSafe(this, _host.Log, "코스 다시 만들기", () => MakeFromSlips(confirmReplace: true));
+        _dayBar.Controls.Add(remake);
+        _dayBar.Controls.Add(_saved);
+    }
+
+    private static Control Labeled(string caption, Control bar)
+    {
+        var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
+        t.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 56));
+        t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        t.Controls.Add(new Label { Text = caption, Font = AppStyle.Font(10.5f, true), ForeColor = AppStyle.TextSecondary, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft }, 0, 0);
+        t.Controls.Add(bar, 1, 0);
+        return t;
+    }
+
+    private Control BuildMain()
+    {
+        var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = new Padding(0), Padding = new Padding(0, 8, 0, 0) };
+        t.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58));
+        t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 212));
+        t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42));
+
+        // 왼쪽 : 코스 매장
+        SetupGrid(_grid);
+        _grid.Columns.Add(Col("순서", 70, readOnly: true, center: true));
+        _grid.Columns.Add(Col("발주서 이름", 180, readOnly: false));
+        _grid.Columns.Add(Col("판매박사 상호", 220, readOnly: true, fill: true));
+        _grid.Columns.Add(Col("연락처", 190, readOnly: true));
+        _grid.Columns.Add(Col("확인할 점", 130, readOnly: true));
+        _grid.CellEndEdit += OnNameEdited;
+        var left = new Card { Dock = DockStyle.Fill, Padding = new Padding(16, 10, 8, 8), Margin = new Padding(0) };
+        left.Controls.Add(_grid);
+        left.Controls.Add(_courseHint);
+        left.Controls.Add(_courseTitle);
+        _grid.Dock = DockStyle.Fill;
+
+        // 가운데 : 버튼
+        var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(10, 60, 10, 0), Margin = new Padding(0) };
+        Button Btn(string text, Action act, bool pine = false)
+        {
+            var b = pine ? AppStyle.PineButton(text) : AppStyle.SecondaryButton(text);
+            b.Width = 190; b.Height = 40; b.Margin = new Padding(0, 0, 0, 8);
+            b.Click += (_, _) => Ui.RunSafe(this, _host.Log, $"코스 {text.Trim()}", act);
+            buttons.Controls.Add(b);
+            return b;
+        }
+        Btn("◀  코스에 넣기", AddSelected, pine: true);
+        buttons.Controls.Add(new Label { Height = 12, Width = 10 });
+        Btn("▲  위로", () => MoveSelected(-1));
+        Btn("▼  아래로", () => MoveSelected(+1));
+        Btn("⇅  순서 거꾸로", ReverseOrder);
+        buttons.Controls.Add(new Label { Height = 12, Width = 10 });
+        Btn("다른 코스로 옮기기", MoveToOtherCourse);
+        Btn("코스에서 빼기", RemoveSelected);
+
+        // 오른쪽 : 넣을 매장
+        SetupGrid(_pool);
+        _pool.MultiSelect = true;
+        _pool.Columns.Add(Col("매장", 200, readOnly: true, fill: true));
+        _pool.Columns.Add(Col("담당 기사", 110, readOnly: true));
+        _pool.Columns.Add(Col("들어간 코스", 130, readOnly: true));
+        _pool.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0) Ui.RunSafe(this, _host.Log, "코스에 넣기", AddSelected); };
+        var poolTitle = new Label { Text = "코스에 넣을 매장", Dock = DockStyle.Top, Height = 34, Font = AppStyle.Section(), ForeColor = AppStyle.TextPrimary, TextAlign = ContentAlignment.MiddleLeft };
+        var poolHint = new Label { Text = "세븐 매장 중 이 코스에 없는 곳이에요. 코스가 하나도 없는 매장이 위에 나와요.", Dock = DockStyle.Top, Height = 24, Font = AppStyle.Small(), ForeColor = AppStyle.TextSecondary };
+        var searchRow = new TableLayoutPanel { Dock = DockStyle.Top, Height = 44, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
+        searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var searchBox = new InputBox(_search) { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 10, 6) };
+        _allDrivers.Anchor = AnchorStyles.Left; _allDrivers.Margin = new Padding(0, 0, 0, 6);
+        searchRow.Controls.Add(searchBox, 0, 0);
+        searchRow.Controls.Add(_allDrivers, 1, 0);
+        _search.TextChanged += (_, _) => FillPool();
+        _allDrivers.CheckedChanged += (_, _) => FillPool();
+        var right = new Card { Dock = DockStyle.Fill, Padding = new Padding(16, 10, 8, 8), Margin = new Padding(0) };
+        _pool.Dock = DockStyle.Fill;
+        right.Controls.Add(_pool);
+        right.Controls.Add(searchRow);
+        right.Controls.Add(poolHint);
+        right.Controls.Add(poolTitle);
+
+        t.Controls.Add(left, 0, 0);
+        t.Controls.Add(buttons, 1, 0);
+        t.Controls.Add(right, 2, 0);
+        return t;
+    }
+
+    private static void SetupGrid(DataGridView g)
+    {
+        AppStyle.StyleGrid(g);
+        g.AllowUserToAddRows = false;
+        g.AllowUserToDeleteRows = false;
+        g.AllowUserToResizeRows = false;
+        g.AllowUserToOrderColumns = false;
+        g.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
+        g.MultiSelect = false;
+        g.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None;
+        g.EditMode = DataGridViewEditMode.EditOnF2;
+        g.CellDoubleClick += (_, e) =>
+        {
+            if (e.RowIndex >= 0 && e.ColumnIndex >= 0 && !g.Columns[e.ColumnIndex].ReadOnly) g.BeginEdit(true);
+        };
+    }
+
+    private static DataGridViewTextBoxColumn Col(string header, int width, bool readOnly, bool fill = false, bool center = false)
+    {
+        var c = new DataGridViewTextBoxColumn
+        {
+            HeaderText = header, Width = width, ReadOnly = readOnly, SortMode = DataGridViewColumnSortMode.NotSortable,
+            AutoSizeMode = fill ? DataGridViewAutoSizeColumnMode.Fill : DataGridViewAutoSizeColumnMode.None,
+        };
+        if (fill) c.MinimumWidth = 120;
+        if (center) c.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
+        if (!readOnly) c.DefaultCellStyle.BackColor = AppStyle.MemoYellow;
+        return c;
+    }
+
+    // ---------------- 표시 ----------------
+
+    private void ReloadCourses() => _courses = _repo.GetAllCourses().ToList();
+
+    private void BuildDriverButtons()
+    {
+        _driverBar.SuspendLayout();
+        _driverBar.Controls.Clear();
+        foreach (var d in _catalog.Drivers(_courses))
+        {
+            var b = AppStyle.SecondaryButton(d);
+            b.Height = 36; AppStyle.FitWidth(b, 32, 84); b.Margin = new Padding(0, 0, 6, 0);
+            b.Tag = d;
+            var driver = d;
+            b.Click += (_, _) => { _driver = driver; ShowCourse(); };
+            _driverBar.Controls.Add(b);
+        }
+        _driverBar.ResumeLayout();
+    }
+
+    private void ShowCourse()
+    {
+        foreach (Button b in _driverBar.Controls) AppStyle.SetToggle(b, (string)b.Tag! == _driver);
+        foreach (var (d, b) in _dayButtons)
+        {
+            int n = _courses.FirstOrDefault(c => c.Driver == _driver && c.Day == d)?.StoreIds.Count ?? 0;
+            b.Text = n > 0 ? $"{DayText.Short(d)} {n}" : DayText.Short(d);
+            b.Width = n > 0 ? 64 : 52;
+            AppStyle.SetToggle(b, d == _day);
+        }
+        UpdateNotice();
+
+        _current = _driver is null ? [] : _repo.GetCourse(_driver, _day).ToList();
+        _courseTitle.Text = _driver is null ? "기사를 골라 주세요"
+            : $"{_driver} {DayText.Short(_day)}요일 코스 · {_current.Count}곳" +
+              (_current.Count > OrderSheetLayout.StoresPerPage ? $" (발주서 {(_current.Count + OrderSheetLayout.StoresPerPage - 1) / OrderSheetLayout.StoresPerPage}쪽)" : "");
+        FillGrid();
+        FillPool();
+    }
+
+    private void FillGrid(int select = -1)
+    {
+        _grid.Rows.Clear();
+        for (int i = 0; i < _current.Count; i++)
+        {
+            var id = _current[i];
+            var s = _catalog.Store(id);
+            int r = _grid.Rows.Add(i + 1, _catalog.DisplayName(id), s?.FullName ?? "", s?.Contact ?? "", Problem(id, s));
+            _grid.Rows[r].Tag = id;
+            if (Problem(id, s).Length > 0) _grid.Rows[r].Cells[4].Style.ForeColor = AppStyle.CheckRedText;
+        }
+        if (_grid.Rows.Count > 0)
+        {
+            int idx = Math.Clamp(select < 0 ? 0 : select, 0, _grid.Rows.Count - 1);
+            _grid.ClearSelection();
+            _grid.Rows[idx].Selected = true;
+            _grid.CurrentCell = _grid.Rows[idx].Cells[0];
+        }
+    }
+
+    /// <summary>코스 매장에서 확인할 점 : 세븐이 아니게 됨, 판매박사에 없음, 담당 기사가 다름.</summary>
+    private string Problem(long id, PanStore? s)
+    {
+        if (s is null) return "판매박사에 없음";
+        if (!s.IsSeven) return $"세븐 아님({s.Vendor})";
+        if (s.Driver.Length > 0 && s.Driver != _driver) return $"판매박사 담당 {s.Driver}";
+        return "";
+    }
+
+    private void FillPool()
+    {
+        if (_driver is null) { _pool.Rows.Clear(); return; }
+        var inCourse = _current.ToHashSet();
+        var daysOf = _courses.SelectMany(c => c.StoreIds.Select(id => (id, c)))
+                             .GroupBy(x => x.id)
+                             .ToDictionary(g => g.Key, g => string.Join(" ", g.Select(x => (x.c.Driver == _driver ? "" : x.c.Driver + " ") + DayText.Short(x.c.Day))));
+        var q = _search.Text.Trim();
+        var list = _catalog.SevenStores
+            .Where(s => !inCourse.Contains(s.Id))
+            .Where(s => _allDrivers.Checked || s.Driver == _driver || s.Driver.Length == 0)
+            .Where(s => q.Length == 0 || s.FullName.Contains(q, StringComparison.OrdinalIgnoreCase)
+                        || _catalog.DisplayName(s.Id).Contains(q, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(s => daysOf.ContainsKey(s.Id) ? 1 : 0)
+            .ThenBy(s => s.Name, StringComparer.CurrentCulture)
+            .ToList();
+        _pool.Rows.Clear();
+        foreach (var s in list)
+        {
+            int r = _pool.Rows.Add(s.FullName, s.Driver.Length == 0 ? "(없음)" : s.Driver, daysOf.GetValueOrDefault(s.Id, "없음"));
+            _pool.Rows[r].Tag = s.Id;
+            if (!daysOf.ContainsKey(s.Id)) _pool.Rows[r].Cells[2].Style.ForeColor = AppStyle.CheckRedText;
+        }
+        _pool.ClearSelection();
+    }
+
+    /// <summary>코스가 하나도 없으면 전표로 만들기 안내를 보여 준다.</summary>
+    private void UpdateNotice()
+    {
+        _notice.Controls.Clear();
+        _remake.Visible = _courses.Count > 0;
+        if (_courses.Count > 0) { _notice.Height = 0; return; }
+        var card = new Card { Dock = DockStyle.Fill, FillColor = AppStyle.AttnBg, EdgeColor = AppStyle.AttnBorder, Padding = new Padding(18, 10, 12, 10), Margin = new Padding(0) };
+        var text = new Label
+        {
+            Text = "아직 등록된 코스가 없어요. 최근 8주 판매박사 전표를 보고 기사·요일별 코스(매장과 순서)를 자동으로 만들 수 있어요.\n" +
+                   "만든 뒤에 기사마다 순서가 맞는지 확인해 주세요. 거꾸로면 [순서 거꾸로]를 누르면 돼요.",
+            Dock = DockStyle.Fill, Font = AppStyle.Font(10f), ForeColor = AppStyle.Attn, TextAlign = ContentAlignment.MiddleLeft,
+        };
+        var make = AppStyle.PineButton("전표로 코스 만들기");
+        make.Dock = DockStyle.Right; AppStyle.FitWidth(make, 40);
+        make.Click += (_, _) => Ui.RunSafe(this, _host.Log, "코스 만들기", () => MakeFromSlips(confirmReplace: false));
+        card.Controls.Add(text);
+        card.Controls.Add(make);
+        _notice.Height = 74;
+        _notice.Padding = new Padding(0, 4, 0, 4);
+        _notice.Controls.Add(card);
+    }
+
+    private void Saved(string what)
+    {
+        _saved.Text = $"✓ {what} 저장됨 ({DateTime.Now:HH:mm:ss})";
+    }
+
+    // ---------------- 동작 ----------------
+
+    private void SaveCurrent(string what, int select)
+    {
+        _repo.SaveCourse(_driver!, _day, _current);
+        _host.Log.Info($"코스 저장 ({what}): {_driver} {DayText.Short(_day)} {_current.Count}곳");
+        ReloadCourses();
+        ShowCourseKeepSelection(select);
+        Saved(what);
+    }
+
+    private void ShowCourseKeepSelection(int select)
+    {
+        ShowCourse();
+        if (select >= 0) FillGrid(select);
+    }
+
+    private int SelectedIndex => _grid.CurrentRow?.Index ?? -1;
+
+    private void AddSelected()
+    {
+        if (_driver is null) return;
+        var ids = _pool.SelectedRows.Cast<DataGridViewRow>().OrderBy(r => r.Index).Select(r => (long)r.Tag!).ToList();
+        if (ids.Count == 0) { Ui.Info(this, "오른쪽 목록에서 넣을 매장을 먼저 골라 주세요."); return; }
+        // 고른 매장 바로 아래에 넣는다 (고른 매장이 없으면 맨 끝)
+        int at = SelectedIndex < 0 ? _current.Count : SelectedIndex + 1;
+        _current.InsertRange(at, ids.Where(id => !_current.Contains(id)));
+        SaveCurrent("매장 넣기", at);
+    }
+
+    private void MoveSelected(int delta)
+    {
+        int i = SelectedIndex, j = i + delta;
+        if (i < 0 || j < 0 || j >= _current.Count) return;
+        (_current[i], _current[j]) = (_current[j], _current[i]);
+        SaveCurrent("순서", j);
+    }
+
+    private void ReverseOrder()
+    {
+        if (_current.Count < 2) return;
+        _current.Reverse();
+        SaveCurrent("순서 거꾸로", 0);
+    }
+
+    private void RemoveSelected()
+    {
+        int i = SelectedIndex;
+        if (i < 0) return;
+        var name = _catalog.DisplayName(_current[i]);
+        if (!Ui.Confirm(this, $"‘{name}’을(를) {_driver} {DayText.Short(_day)}요일 코스에서 뺄까요?")) return;
+        _current.RemoveAt(i);
+        SaveCurrent("매장 빼기", i);
+    }
+
+    private void MoveToOtherCourse()
+    {
+        int i = SelectedIndex;
+        if (i < 0 || _driver is null) return;
+        var id = _current[i];
+        using var f = new MoveCourseForm(_catalog.DisplayName(id), _catalog.Drivers(_courses), _driver, _day);
+        if (f.ShowDialog(this) != DialogResult.OK) return;
+        if (f.Driver == _driver && f.Day == _day) return;
+
+        var target = _repo.GetCourse(f.Driver, f.Day).ToList();
+        if (!target.Contains(id)) target.Add(id);
+        _repo.SaveCourse(f.Driver, f.Day, target);
+        _current.RemoveAt(i);
+        _host.Log.Info($"코스 옮기기: 매장 {id} {_driver} {DayText.Short(_day)} → {f.Driver} {DayText.Short(f.Day)}");
+        SaveCurrent($"{f.Driver} {DayText.Short(f.Day)}요일 코스로 옮기기", i);
+    }
+
+    private void OnNameEdited(object? sender, DataGridViewCellEventArgs e)
+    {
+        if (e.ColumnIndex != ColName || e.RowIndex < 0) return;
+        var row = _grid.Rows[e.RowIndex];
+        var id = (long)row.Tag!;
+        var text = (row.Cells[ColName].Value as string)?.Trim();
+        Ui.RunSafe(this, _host.Log, "발주서 이름 고치기", () =>
+        {
+            _repo.SetDisplayName(id, string.IsNullOrWhiteSpace(text) || text == _catalog.Store(id)?.Name ? null : text);
+            _catalog.SetDisplayName(id, text);
+            // 비우면 기본 이름으로 돌아간 것을 보여 준다 (편집이 끝난 뒤 바꿔야 해서 미룸)
+            BeginInvoke(() => { if (e.RowIndex < _grid.Rows.Count) _grid.Rows[e.RowIndex].Cells[ColName].Value = _catalog.DisplayName(id); });
+            Saved("발주서 이름");
+        });
+    }
+
+    /// <summary>최근 8주 전표로 모든 코스를 만든다 (이미 있으면 바꿀지 먼저 묻는다).</summary>
+    private void MakeFromSlips(bool confirmReplace)
+    {
+        var suggested = CourseSuggester.Suggest(_catalog.Source.Stores, _catalog.Source.Slips);
+        if (suggested.Count == 0)
+        {
+            Ui.Warn(this, "최근 8주 판매박사 전표에서 세븐 매장 배송을 찾지 못해 코스를 만들 수 없어요.\n메인 PC에서 최신 자료를 가져온 뒤 다시 해 주세요.");
+            return;
+        }
+        var summary = string.Join("\n", suggested.GroupBy(c => c.Driver)
+            .Select(g => $"  {g.Key} : " + string.Join(", ", g.Select(c => $"{DayText.Short(c.Day)} {c.StoreIds.Count}곳"))));
+        var src = _catalog.Source;
+        var msg = $"{src.From:M월 d일} ~ {src.To:M월 d일} 판매박사 전표로 코스 {suggested.Count}개를 만들었어요.\n\n{summary}\n\n";
+        msg += confirmReplace && _courses.Count > 0
+            ? "지금 저장된 코스는 모두 지워지고 이것으로 바뀌어요. 고친 발주서 이름과 품목은 그대로예요.\n바꿀까요?"
+            : "이대로 저장할까요? 저장한 뒤에도 얼마든지 고칠 수 있어요.";
+        if (!Ui.Confirm(this, msg)) return;
+
+        _repo.ReplaceAllCourses(suggested);
+        _host.Log.Info($"코스 자동 만들기 저장: {suggested.Count}개 ({src.From:yyyy-MM-dd}~{src.To:yyyy-MM-dd} 전표)");
+        ReloadCourses();
+        if (_driver is null || !_courses.Any(c => c.Driver == _driver)) _driver = _courses.FirstOrDefault()?.Driver;
+        var firstDay = _courses.Where(c => c.Driver == _driver).Select(c => c.Day).FirstOrDefault(DayOfWeek.Monday);
+        _day = firstDay;
+        BuildDriverButtons();
+        ShowCourse();
+        Saved("코스");
+        Ui.Info(this, "코스를 저장했어요.\n\n기사마다 순서(위 → 아래 = 배송 순서)가 맞는지 확인해 주세요.\n" +
+                      "어떤 기사는 전표를 마지막 매장부터 입력해서 순서가 거꾸로 나올 수 있어요. 그럴 땐 [순서 거꾸로]를 누르면 돼요.");
+    }
+}

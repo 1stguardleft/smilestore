@@ -25,6 +25,7 @@ public sealed class MainForm : Form
         new(NavKey.Home, 0xE80F, "홈", false),
         new(NavKey.DailyClose, 0xE9D5, "일정산 수행", false),
         new(NavKey.DailyCloseLookup, 0xE721, "일정산 조회", false),   // 날짜별 결과 엑셀을 결과 화면 모양으로 보기
+        new(NavKey.StoreCourse, 0xE719, "매장·코스 / 발주서", false), // 2차 (requirement 8장)
     ];
 
     // 설정은 메뉴 맨 아래(추후 기능 다음)에 둔다
@@ -35,8 +36,6 @@ public sealed class MainForm : Form
 
     private static readonly MenuDef[] Future =
     [
-        new(NavKey.StoreCourse, 0xE719, "매장·코스 / 발주서", true,
-            "요일·배송기사별 코스와 매장·품목을 관리하고 발주서를 엑셀로 출력합니다."),
         new(NavKey.OrderQty, 0xE710, "발주량 입력 / 추천", true,
             "매장×품목 발주량을 입력하고, 지난 배송을 바탕으로 추천값을 제안합니다."),
         new(NavKey.MonthClose, 0xE787, "월정산", true,
@@ -194,6 +193,7 @@ public sealed class MainForm : Form
         NavKey.DailyCloseLookup => new DailyCloseLookupView(_host, this),
         NavKey.Settings => new SettingsView(_host),
         NavKey.Log => new LogView(_host),
+        NavKey.StoreCourse => new StoreCourseView(_host),
         _ => ComingSoon(key),
     };
 

@@ -188,4 +188,37 @@ public sealed class CourseTests : IDisposable
         repo.SetDisplayName(6, "  ");
         Assert.Equal(new Dictionary<long, string> { [5] = "N/W소공점" }, repo.GetDisplayNames());
     }
+
+    [Fact]
+    public void 카탈로그_표시이름_기사목록_발주서()
+    {
+        var stores = new[]
+        {
+            CourseSourceReader.ToStore(1, "New Wave 소공점 10250", "B", "세븐일레븐", "02-1", "010-1"),
+            CourseSourceReader.ToStore(2, "계산시장점 18335", "A", "세븐일레븐", "", ""),
+            CourseSourceReader.ToStore(3, "옛매장 11111", "C", "거래중지점포", "", ""),
+        };
+        var src = new CourseSource(stores, ["A", "D"], [], [], new DateOnly(2026, 10, 6), new DateOnly(2026, 11, 30));
+        var cat = new CourseCatalog(src, new Dictionary<long, string> { [1] = "N/W소공점" });
+
+        Assert.Equal("N/W소공점", cat.DisplayName(1));
+        Assert.Equal("계산시장점", cat.DisplayName(2));
+        Assert.Contains("판매박사에 없는 매장", cat.DisplayName(9));
+        Assert.Equal([1L, 2L], cat.SevenStores.Select(s => s.Id));   // 세븐만, 이름 순(영문 이름이 한글보다 앞)
+
+        cat.SetDisplayName(1, "  ");                                  // 비우면 기본 이름
+        Assert.Equal("New Wave 소공점", cat.DisplayName(1));
+        cat.SetDisplayName(2, "계산시장점");                          // 기본 이름과 같으면 고친 이름 아님
+        Assert.False(cat.HasCustomName(2));
+
+        // 기사 = 직원 + 세븐 매장 담당 + 코스 기사 (거래중지 매장 담당 C는 빠짐)
+        Assert.Equal(["A", "B", "D", "E"], cat.Drivers([new CourseEntry("E", DayOfWeek.Monday, [1])]));
+
+        var sheet = cat.BuildSheet(new CourseEntry("B", DayOfWeek.Friday, [1, 2]), new DateOnly(2026, 12, 11),
+            [new OrderItem("바나나", true, null), new OrderItem("참외", false, null), new OrderItem("감귤", true, null)]);
+        Assert.Equal(["New Wave 소공점", "계산시장점"], sheet.Stores.Select(s => s.Name));
+        Assert.Equal("02-1 / 010-1", sheet.Stores[0].Contact);
+        Assert.Equal(["바나나", "감귤"], sheet.Items);                // 쓰지 않는 품목은 빠짐
+        Assert.Equal("B 금요일 코스", sheet.Title);
+    }
 }

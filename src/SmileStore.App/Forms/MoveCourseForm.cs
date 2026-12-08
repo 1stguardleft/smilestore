@@ -1,0 +1,55 @@
+using SmileStore.Core.Course;
+
+namespace SmileStore.App.Forms;
+
+/// <summary>매장을 다른 코스(기사 × 요일)로 옮길 때 옮길 곳을 고르는 작은 창.</summary>
+internal sealed class MoveCourseForm : Form
+{
+    private readonly ComboBox _driver = new() { DropDownStyle = ComboBoxStyle.DropDownList, Font = AppStyle.Font(11f), Width = 220 };
+    private readonly ComboBox _day = new() { DropDownStyle = ComboBoxStyle.DropDownList, Font = AppStyle.Font(11f), Width = 220 };
+
+    public string Driver => (string)_driver.SelectedItem!;
+    public DayOfWeek Day => DayText.Week[_day.SelectedIndex];
+
+    public MoveCourseForm(string storeName, IReadOnlyList<string> drivers, string currentDriver, DayOfWeek currentDay)
+    {
+        Text = Ui.Title + " - 다른 코스로 옮기기";
+        if (AppStyle.AppIcon is { } icon) Icon = icon;
+        StartPosition = FormStartPosition.CenterParent;
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MaximizeBox = false; MinimizeBox = false;
+        BackColor = Color.White;
+        Font = AppStyle.Body();
+        ClientSize = new Size(500, 250);
+        Padding = new Padding(24, 18, 24, 16);
+
+        foreach (var d in drivers) _driver.Items.Add(d);
+        _driver.SelectedItem = currentDriver;
+        if (_driver.SelectedIndex < 0 && _driver.Items.Count > 0) _driver.SelectedIndex = 0;
+        foreach (var d in DayText.Week) _day.Items.Add(DayText.Short(d) + "요일");
+        _day.SelectedIndex = Array.IndexOf(DayText.Week, currentDay);
+
+        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3 };
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 80));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        for (int i = 0; i < 3; i++) grid.RowStyles.Add(new RowStyle(SizeType.Absolute, i == 0 ? 50 : 46));
+        var title = new Label { Text = $"‘{storeName}’을(를) 어느 코스로 옮길까요?", Dock = DockStyle.Fill, Font = AppStyle.Font(11f, true), ForeColor = AppStyle.TextPrimary };
+        grid.Controls.Add(title, 0, 0);
+        grid.SetColumnSpan(title, 2);
+        grid.Controls.Add(new Label { Text = "기사", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft }, 0, 1);
+        grid.Controls.Add(_driver, 1, 1);
+        grid.Controls.Add(new Label { Text = "요일", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft }, 0, 2);
+        grid.Controls.Add(_day, 1, 2);
+
+        var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 48, FlowDirection = FlowDirection.RightToLeft };
+        var ok = AppStyle.PineButton("옮기기"); ok.Width = 110; ok.Height = 42; ok.DialogResult = DialogResult.OK;
+        var cancel = AppStyle.SecondaryButton("취소"); cancel.Width = 90; cancel.Height = 42; cancel.DialogResult = DialogResult.Cancel;
+        bar.Controls.Add(ok);
+        bar.Controls.Add(cancel);
+        AcceptButton = ok;
+        CancelButton = cancel;
+
+        Controls.Add(grid);
+        Controls.Add(bar);
+    }
+}

@@ -593,20 +593,7 @@ public sealed class DailyCloseView : UserControl
 
         if (!_useExcel)
         {
-            var dbPath = _host.ResolvePanmaeDbPath();
-            if (string.IsNullOrWhiteSpace(dbPath) || !File.Exists(dbPath))
-                throw new PanmaeReadException("판매박사 DB 경로가 설정되어 있지 않거나 파일이 없습니다.\n설정 화면에서 판매박사 DB 경로를 확인해 주세요.");
-            var fbembed = Path.Combine(_host.BaseDir, "fbembed.dll");
-            if (!File.Exists(fbembed))
-                throw new PanmaeReadException(
-                    "판매박사 DB를 여는 데 필요한 파일(fbembed.dll)이 프로그램 폴더에 없습니다.\n" +
-                    "프로그램을 다시 설치하거나 개발자에게 알려 주세요.\n" +
-                    "(logs 폴더의 기록도 함께 전달해 주세요.)");
-            var reader = new PanmaeDbReader(new PanmaeDbOptions
-            {
-                SourceDbPath = dbPath,
-                ClientLibrary = fbembed,
-            }, _host.Log);
+            var reader = new PanmaeDbReader(_host.CreatePanmaeOptions(), _host.Log);
             // DB를 열면 Firebird가 내부 정보를 기록해 파일 수정 시각이 바뀌므로, 읽기 전에 기준 시각을 잡는다
             modified = reader.GetSourceModified();
             (period, rows) = reader.ReadForClose(settle);

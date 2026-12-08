@@ -1,5 +1,6 @@
 using SmileStore.Core;
 using SmileStore.Core.Configuration;
+using SmileStore.Core.Firebird;
 using SmileStore.Core.Logging;
 using SmileStore.Core.Storage;
 
@@ -99,5 +100,22 @@ public sealed class AppHost
             return resolved;
         }
         return Settings.Get(SettingsRepository.KeyPanmaeDbPath);
+    }
+
+    /// <summary>
+    /// 판매박사 DB 읽기 설정 (DB 경로 + 프로그램 폴더의 fbembed.dll). 경로·파일이 없으면 쉬운 안내 예외.
+    /// </summary>
+    public PanmaeDbOptions CreatePanmaeOptions()
+    {
+        var dbPath = ResolvePanmaeDbPath();
+        if (string.IsNullOrWhiteSpace(dbPath) || !File.Exists(dbPath))
+            throw new PanmaeReadException("판매박사 DB 경로가 설정되어 있지 않거나 파일이 없습니다.\n설정 화면에서 판매박사 DB 경로를 확인해 주세요.");
+        var fbembed = Path.Combine(BaseDir, "fbembed.dll");
+        if (!File.Exists(fbembed))
+            throw new PanmaeReadException(
+                "판매박사 DB를 여는 데 필요한 파일(fbembed.dll)이 프로그램 폴더에 없습니다.\n" +
+                "프로그램을 다시 설치하거나 개발자에게 알려 주세요.\n" +
+                "(logs 폴더의 기록도 함께 전달해 주세요.)");
+        return new PanmaeDbOptions { SourceDbPath = dbPath, ClientLibrary = fbembed };
     }
 }

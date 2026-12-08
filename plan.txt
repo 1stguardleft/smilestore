@@ -221,6 +221,9 @@
                 → 2026-12-08 완료 (OrderSheet·OrderSheetLayout, OrderSheetExcelWriter, App Printing\OrderSheetRenderer·OrderSheetPrinter)
                   엑셀 PDF 내보내기·인쇄 그림으로 A4 1쪽 확인. 실제 프린터 인쇄·미리보기 창은 9-5 화면에서 확인
         > 9-4 : 코스 관리·품목 관리 화면
+                → 2026-12-08 완료 (StoreCourseView [코스][발주서 품목] 탭, CoursePanel, ItemPanel, MoveCourseForm, CourseCatalog)
+                  매장 정보는 이 PC 판매박사 DB를 화면을 열 때 읽음, [메인 PC에서 최신 자료 가져오기]로 갱신. 고칠 때마다 바로 저장
+                  개발 PC에서 실제 화면으로 확인 (코스 만들기·순서 거꾸로·옮기기 창·품목 만들기·쓰기·이름 고치기)
         > 9-5 : 발주서 출력 화면(날짜 → 코스 → 엑셀·인쇄), 변경 알림(홈 또는 코스 화면)
         > 9-6 : 배포, 사무 PC에서 실제 코스로 확인
 
