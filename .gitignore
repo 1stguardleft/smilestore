@@ -12,8 +12,6 @@ document/일정산/*
 [Bb]in/
 [Oo]bj/
 publish/
-# 사무 PC 배포 zip (build/dist.ps1 결과)
-dist/
 *.user
 
 # 프로그램 실행 중 생성되는 런타임 데이터 (로그·자체 DB·임시·업무 폴더)
