@@ -6,7 +6,7 @@ namespace SmileStore.App.Forms;
 /// <summary>
 /// 판매박사 DB 가져오기 진행 화면(진행률·취소).
 /// 별도 메뉴 없이 일정산 실행 때마다 이 창이 떠서 메인 PC DB를 무조건 가져온다(요구사항 4·5.3).
-/// 가져오지 못하면 일정산은 실패로 끝난다 — 실패 사유는 <see cref="ErrorMessage"/>로 넘기고 화면 안내는 호출 측이 한다.
+/// 가져오지 못하면 일정산은 실패로 끝난다(설정 옵션이 켜져 있으면 물어본 뒤 이 PC DB로 계속) — 실패 사유는 <see cref="ErrorMessage"/>로 넘기고 화면 안내는 호출 측이 한다.
 /// </summary>
 public sealed class DbPullForm : Form
 {

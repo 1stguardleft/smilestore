@@ -435,9 +435,12 @@ public sealed class DailyCloseView : UserControl
     /// <summary>
     /// 판매박사 DB를 읽기 전에 메인 PC DB를 무조건 가져온다(요구사항 5.3).
     /// 가져오지 못하면(설정 없음·연결 안 됨·판매박사 실행 중·복사 실패·취소) 일정산은 실패 — 안내 후 false.
+    /// 단, 설정 옵션 "못 가져오면 이 PC DB로 계속"이 켜져 있으면 물어본 뒤 이 PC DB로 계속할 수 있다
+    /// (<paramref name="usedLocal"/> = true).
     /// </summary>
-    private bool PullFromMainPc(out string? error)
+    private bool PullFromMainPc(out string? error, out bool usedLocal)
     {
+        usedLocal = false;
         bool ok;
         using (var f = new DbPullForm(_host))
         {
@@ -448,12 +451,48 @@ public sealed class DailyCloseView : UserControl
         RefreshState();
         if (ok) return true;
 
+        if (AskUseLocalDb(error))
+        {
+            usedLocal = true;
+            return true;
+        }
+
         _host.Log.Warn($"일정산 실패 - 메인 PC DB 가져오기 실패: {error}");
         Ui.Warn(this,
             "메인 PC에서 판매박사 DB를 가져오지 못해 일정산을 할 수 없습니다.\n\n" +
             $"{error}\n\n" +
             "문제를 해결한 뒤 다시 실행해 주세요.");
         return false;
+    }
+
+    /// <summary>
+    /// 설정 옵션이 켜져 있고 이 PC에 판매박사 DB 파일이 있으면, 가져오기 실패 사유와 이 PC DB 수정 시각을 보여 주고
+    /// 이 PC DB로 정산할지 묻는다. 옵션이 꺼져 있거나 파일이 없거나 사용자가 [아니요]면 false.
+    /// </summary>
+    private bool AskUseLocalDb(string? error)
+    {
+        if (_host.Settings.Get(SettingsRepository.KeyUseLocalDbOnPullFail) != "1") return false;
+
+        var local = _host.ResolvePanmaeDbPath();
+        if (string.IsNullOrWhiteSpace(local) || !File.Exists(local))
+        {
+            _host.Log.Warn($"메인 PC DB 가져오기 실패 - 이 PC DB 파일도 없어 계속할 수 없음: {local}");
+            return false;
+        }
+
+        var modified = File.GetLastWriteTime(local);
+        _host.Log.Info($"메인 PC DB 가져오기 실패 - 이 PC DB로 계속할지 물음 (이 PC DB 수정 시각 {modified:yyyy-MM-dd HH:mm}): {error}");
+        bool yes = Ui.Confirm(this,
+            "메인 PC에서 판매박사 DB를 가져오지 못했어요.\n\n" +
+            $"{error}\n\n" +
+            $"이 PC에 있는 판매박사 DB로 정산할까요?\n" +
+            $"이 PC DB 수정 시각 : {modified:M월 d일 HH:mm}\n\n" +
+            "(메인 PC보다 오래된 자료라 최근 전표가 빠졌을 수 있어요.\n" +
+            " [아니요]를 누르면 정산을 멈춰요.)");
+        _host.Log.Warn(yes
+            ? $"메인 PC DB를 가져오지 못해 이 PC DB로 일정산 계속: {local}"
+            : "메인 PC DB 가져오기 실패 - 사용자가 이 PC DB로 계속하지 않음");
+        return yes;
     }
 
     /// <summary>
@@ -505,19 +544,22 @@ public sealed class DailyCloseView : UserControl
 
         try
         {
-            // 1) 판매박사 DB를 읽기 전에 메인 PC DB를 무조건 가져온다. 못 가져오면 일정산 실패.
+            // 1) 판매박사 DB를 읽기 전에 메인 PC DB를 무조건 가져온다. 못 가져오면 일정산 실패
+            //    (설정 옵션이 켜져 있으면 물어본 뒤 이 PC DB로 계속).
             //    (개발 모드는 메인 PC가 없으므로 db 폴더 파일 사용, 엑셀 직접 넣기는 DB를 읽지 않음)
             if (_useExcel) _progress.Skip(StepPull, "엑셀 직접 넣기라 건너뜀");
             else if (_host.IsDevelopment) _progress.Skip(StepPull, "개발 모드라 건너뜀 (db 폴더 파일 사용)");
             else
             {
                 Begin(StepPull, "메인 PC에서 판매박사 DB를 가져오는 중...");
-                if (!PullFromMainPc(out var pullError))
+                if (!PullFromMainPc(out var pullError, out var usedLocal))
                 {
                     Stop("메인 PC DB를 가져오지 못했어요", FirstLine(pullError));
                     return;
                 }
-                _progress.Done(StepPull, "메인 PC DB 가져옴");
+                _progress.Done(StepPull, usedLocal
+                    ? $"메인 PC DB를 못 가져와 이 PC DB로 진행 — {FirstLine(pullError)}"
+                    : "메인 PC DB 가져옴");
             }
 
             // 2) 판매박사 전표 : 그달 1일 ~ 정산 대상일 전표를 읽는다. 대상일에 세븐 전표가 없으면 마지막 전표 날로 바꿀지 묻는다

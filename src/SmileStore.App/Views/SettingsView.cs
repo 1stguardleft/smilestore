@@ -11,6 +11,11 @@ public sealed class SettingsView : UserControl
     private readonly TextBox _process = Tb();
     private readonly TextBox _backupDir = Tb();
     private readonly TextBox _keepBackups = Tb();
+    private readonly CheckBox _useLocalOnFail = new()
+    {
+        Text = "메인 PC DB를 못 가져오면 물어본 뒤 이 PC DB로 정산하기",
+        AutoSize = true, Font = AppStyle.Font(10.5f), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0, 8, 0, 0),
+    };
     private readonly TextBox _dataRoot = Tb();
     private readonly TextBox _portalId = Tb();
     private readonly TextBox _portalPw = Tb();
@@ -42,6 +47,8 @@ public sealed class SettingsView : UserControl
             ("판매박사 실행 파일 이름", _process, ".exe는 빼고 적어요"),
             ("DB 백업 폴더", _backupDir, "비워 두면 기본 폴더를 써요"),
             ("백업 보관 개수", _keepBackups, null)));
+        AddOption((Card)root.Controls[^1], _useLocalOnFail,
+            "보통은 꺼 두세요. 켜면 메인 PC가 꺼져 있을 때도 이 PC의 (오래됐을 수 있는) DB로 정산할 수 있어요.");
         root.Controls.Add(Section("자료 폴더", "넣는곳 · 완료 폴더가 만들어지는 위치입니다. 바꾸면 다음 실행부터 적용돼요.",
             ("자료 폴더", _dataRoot, null)));
         root.Controls.Add(Section("파트너포탈", "세븐일레븐 입고 · 반품 자료를 자동으로 내려받을 때 쓰는 계정입니다.",
@@ -108,6 +115,20 @@ public sealed class SettingsView : UserControl
         return card;
     }
 
+    /// <summary>카드 맨 아래에 체크 옵션 한 줄(설명 포함)을 붙이고 카드 높이를 늘린다.</summary>
+    private static void AddOption(Card card, CheckBox box, string hint)
+    {
+        const int optH = 62;
+        var layout = (TableLayoutPanel)card.Controls[0];
+        var panel = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(0) };
+        panel.Controls.Add(box);
+        panel.Controls.Add(new Label { Text = hint, AutoSize = true, Font = AppStyle.Font(8.5f), ForeColor = AppStyle.Faint, Margin = new Padding(20, 1, 0, 0) });
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, optH));
+        layout.Controls.Add(panel, 0, layout.RowStyles.Count - 1);
+        layout.SetColumnSpan(panel, 2);
+        card.Height += optH;
+    }
+
     private void LoadValues()
     {
         var s = _host.Settings;
@@ -116,6 +137,7 @@ public sealed class SettingsView : UserControl
         _process.Text = s.Get(SettingsRepository.KeyPanmaeProcess) ?? "";
         _backupDir.Text = s.Get(SettingsRepository.KeyBackupDir) ?? "";
         _keepBackups.Text = s.Get(SettingsRepository.KeyKeepBackups) ?? "30";
+        _useLocalOnFail.Checked = s.Get(SettingsRepository.KeyUseLocalDbOnPullFail) == "1";
         _dataRoot.Text = s.Get(SettingsRepository.KeyDataRootDir) ?? _host.DataRootDir;
         _portalId.Text = s.Get(SettingsRepository.KeyPortalId) ?? "";
         _pwState.Text = s.HasPortalPassword()
@@ -128,6 +150,7 @@ public sealed class SettingsView : UserControl
             _panmaeDb.ReadOnly = true;
             _mainShare.Enabled = false;
             _process.Enabled = false;
+            _useLocalOnFail.Enabled = false; // 개발 모드는 가져오기를 하지 않음
         }
     }
 
@@ -143,6 +166,7 @@ public sealed class SettingsView : UserControl
                 new(SettingsRepository.KeyBackupDir, _backupDir.Text.Trim()),
                 new(SettingsRepository.KeyKeepBackups,
                     int.TryParse(_keepBackups.Text, out var n) && n > 0 ? n.ToString() : "30"),
+                new(SettingsRepository.KeyUseLocalDbOnPullFail, _useLocalOnFail.Checked ? "1" : "0"),
                 new(SettingsRepository.KeyDataRootDir, _dataRoot.Text.Trim()),
                 new(SettingsRepository.KeyPortalId, _portalId.Text.Trim()),
             };
