@@ -1,3 +1,4 @@
+using SmileStore.App.Controls;
 using SmileStore.App.Forms;
 using SmileStore.Core.Course;
 using SmileStore.Core.Storage;
@@ -21,16 +22,16 @@ internal sealed class CoursePanel : UserControl
 
     private readonly FlowLayoutPanel _driverBar = NewBar();
     private readonly FlowLayoutPanel _dayBar = NewBar();
-    private readonly Dictionary<DayOfWeek, Button> _dayButtons = new();
+    private readonly Dictionary<DayOfWeek, AntdUI.Button> _dayButtons = new();
     private readonly Panel _notice = new() { Dock = DockStyle.Fill, Margin = new Padding(0) };
     private readonly Label _courseTitle = new() { Dock = DockStyle.Top, Height = 34, Font = AppStyle.Section(), ForeColor = AppStyle.TextPrimary, TextAlign = ContentAlignment.MiddleLeft };
     private readonly Label _courseHint = new() { Dock = DockStyle.Top, Height = 24, Font = AppStyle.Small(), ForeColor = AppStyle.TextSecondary, TextAlign = ContentAlignment.TopLeft,
                                                  Text = "위에서 아래가 배송 순서예요. 발주서 이름 칸을 두 번 누르면 고칠 수 있어요." };
     private readonly DataGridView _grid = new();
     private readonly DataGridView _pool = new();
-    private readonly TextBox _search = new() { Font = AppStyle.Body(), PlaceholderText = "매장 이름·점포코드로 찾기" };
-    private readonly CheckBox _allDrivers = new() { Text = "다른 기사 매장도 보기", AutoSize = true, Font = AppStyle.Font(9.5f), ForeColor = AppStyle.TextSecondary };
-    private readonly Button _remake = AppStyle.SecondaryButton("전표로 코스 다시 만들기");
+    private readonly AntdUI.Input _search = AntdKit.Input("매장 이름·점포코드로 찾기");
+    private readonly AntdUI.Checkbox _allDrivers = AntdKit.Check("다른 기사 매장도 보기", 9.5f);
+    private readonly AntdUI.Button _remake = AppStyle.SecondaryButton("전표로 코스 다시 만들기");
     private readonly Label _saved = new() { AutoSize = true, Font = AppStyle.Small(), ForeColor = AppStyle.OkGreenText, Margin = new Padding(0, 10, 0, 0) };
 
     private const int ColName = 1;
@@ -58,33 +59,35 @@ internal sealed class CoursePanel : UserControl
 
     private void Build()
     {
-        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, BackColor = AppStyle.PageBg };
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));   // 기사
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));   // 요일
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // 안내(코스가 없을 때)
+        // 기사·요일 고르기 카드 → 안내 → [코스 매장 | 넣을 매장] (UI 정리안 2026-12-11)
+        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, BackColor = AppStyle.PageBg };
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 120));  // 기사 · 요일
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // 안내(코스가 없을 때 / 확인할 매장)
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));   // 코스 / 넣을 매장
 
-        root.Controls.Add(Labeled("기사", _driverBar), 0, 0);
-        root.Controls.Add(Labeled("요일", _dayBar), 0, 1);
-        root.Controls.Add(_notice, 0, 2);
-        root.Controls.Add(BuildMain(), 0, 3);
-        foreach (Control c in root.Controls) c.Margin = new Padding(0);
+        var pick = new Card { Dock = DockStyle.Fill, Padding = new Padding(20, 12, 20, 12), Margin = new Padding(0, 0, 0, 12) };
+        var pickRows = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = new Padding(0) };
+        pickRows.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+        pickRows.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+        pickRows.Controls.Add(Labeled("기사", _driverBar), 0, 0);
+        pickRows.Controls.Add(Labeled("요일", _dayBar), 0, 1);
+        pick.Controls.Add(pickRows);
+
+        root.Controls.Add(pick, 0, 0);
+        root.Controls.Add(_notice, 0, 1);
+        root.Controls.Add(BuildMain(), 0, 2);
+        foreach (Control c in root.Controls) if (c != pick) c.Margin = new Padding(0);
         Controls.Add(root);
 
         foreach (var d in DayText.Week)
         {
             var b = AppStyle.SecondaryButton(DayText.Short(d));
-            b.Width = 52; b.Height = 36; b.Margin = new Padding(0, 0, 6, 0);
+            b.Width = 52; b.Height = 38; b.Margin = new Padding(0, 0, 6, 0);
             var day = d;
             b.Click += (_, _) => { _day = day; ShowCourse(); };
             _dayButtons[d] = b;
             _dayBar.Controls.Add(b);
         }
-        var remake = _remake;
-        remake.Height = 36; AppStyle.FitWidth(remake, 36); remake.Margin = new Padding(24, 0, 0, 0);
-        remake.Click += (_, _) => Ui.RunSafe(this, _host.Log, "코스 다시 만들기", () => MakeFromSlips(confirmReplace: true));
-        _dayBar.Controls.Add(remake);
-        _dayBar.Controls.Add(_saved);
     }
 
     private static Control Labeled(string caption, Control bar)
@@ -98,15 +101,16 @@ internal sealed class CoursePanel : UserControl
         return t;
     }
 
+    private const int PoolColAdd = 3;
+
     private Control BuildMain()
     {
-        var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = new Padding(0), Padding = new Padding(0, 8, 0, 0) };
+        var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0), Padding = new Padding(0, 4, 0, 0) };
         t.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58));
-        t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 212));
-        t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42));
+        t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 62));
+        t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 38));
 
-        // 왼쪽 : 코스 매장
+        // 왼쪽 : 코스 매장 (제목·저장 표시 → 안내 → 고른 매장 도구줄 → 표)
         SetupGrid(_grid);
         _grid.Columns.Add(Col("순서", 70, readOnly: true, center: true));
         _grid.Columns.Add(Col("발주서 이름", 180, readOnly: false));
@@ -114,59 +118,96 @@ internal sealed class CoursePanel : UserControl
         _grid.Columns.Add(Col("연락처", 190, readOnly: true));
         _grid.Columns.Add(Col("확인할 점", 130, readOnly: true));
         _grid.CellEndEdit += OnNameEdited;
-        var left = new Card { Dock = DockStyle.Fill, Padding = new Padding(16, 10, 8, 8), Margin = new Padding(0) };
-        left.Controls.Add(_grid);
-        left.Controls.Add(_courseHint);
-        left.Controls.Add(_courseTitle);
-        _grid.Dock = DockStyle.Fill;
 
-        // 가운데 : 버튼
-        var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(10, 60, 10, 0), Margin = new Padding(0) };
-        Button Btn(string text, Action act, bool pine = false)
+        var titleRow = new TableLayoutPanel { Dock = DockStyle.Top, Height = 34, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
+        titleRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        titleRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        titleRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        _courseTitle.Dock = DockStyle.Fill;
+        titleRow.Controls.Add(_courseTitle, 0, 0);
+        _saved.Anchor = AnchorStyles.Right; _saved.Margin = new Padding(8, 0, 0, 0); _saved.Font = AppStyle.Font(9.5f, true);
+        titleRow.Controls.Add(_saved, 1, 0);
+
+        var toolbar = new FlowLayoutPanel
         {
-            var b = pine ? AppStyle.PineButton(text) : AppStyle.SecondaryButton(text);
-            b.Width = 190; b.Height = 40; b.Margin = new Padding(0, 0, 0, 8);
+            Dock = DockStyle.Top, Height = 52, FlowDirection = FlowDirection.LeftToRight, WrapContents = false,
+            Padding = new Padding(10, 8, 0, 0), Margin = new Padding(0), BackColor = Color.FromArgb(0xF7, 0xF8, 0xF9),
+        };
+        toolbar.Controls.Add(new Label { Text = "고른 매장 :", AutoSize = true, Font = AppStyle.Font(9.5f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 9, 6, 0) });
+        AntdUI.Button Tool(string text, Action act, bool danger = false)
+        {
+            var b = AppStyle.SecondaryButton(text);
+            b.Height = 36; AppStyle.FitWidth(b, 28, 64); b.Margin = new Padding(0, 0, 6, 0);
+            if (danger) b.ForeColor = AppStyle.CheckRedText;
             b.Click += (_, _) => Ui.RunSafe(this, _host.Log, $"코스 {text.Trim()}", act);
-            buttons.Controls.Add(b);
+            toolbar.Controls.Add(b);
             return b;
         }
-        Btn("◀  코스에 넣기", AddSelected, pine: true);
-        buttons.Controls.Add(new Label { Height = 12, Width = 10 });
-        Btn("▲  위로", () => MoveSelected(-1));
-        Btn("▼  아래로", () => MoveSelected(+1));
-        Btn("⇅  순서 거꾸로", ReverseOrder);
-        buttons.Controls.Add(new Label { Height = 12, Width = 10 });
-        Btn("다른 코스로 옮기기", MoveToOtherCourse);
-        Btn("코스에서 빼기", RemoveSelected);
+        Tool("▲ 위로", () => MoveSelected(-1));
+        Tool("▼ 아래로", () => MoveSelected(+1));
+        Tool("⇅ 순서 거꾸로", ReverseOrder);
+        Tool("다른 코스로 옮기기", MoveToOtherCourse);
+        Tool("코스에서 빼기", RemoveSelected, danger: true);
 
-        // 오른쪽 : 넣을 매장
+        var left = new Card { Dock = DockStyle.Fill, Padding = new Padding(16, 10, 8, 8), Margin = new Padding(0, 0, 14, 0) };
+        _grid.Dock = DockStyle.Fill;
+        left.Controls.Add(_grid);
+        left.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 6 });
+        left.Controls.Add(toolbar);
+        left.Controls.Add(_courseHint);
+        left.Controls.Add(titleRow);
+
+        // 오른쪽 : 넣을 매장 (줄마다 [＋ 넣기], 여러 곳은 골라서 아래 버튼)
         SetupGrid(_pool);
         _pool.MultiSelect = true;
         _pool.Columns.Add(Col("매장", 200, readOnly: true, fill: true));
-        _pool.Columns.Add(Col("담당 기사", 110, readOnly: true));
-        _pool.Columns.Add(Col("들어간 코스", 130, readOnly: true));
-        _pool.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0) Ui.RunSafe(this, _host.Log, "코스에 넣기", AddSelected); };
+        _pool.Columns.Add(Col("담당 기사", 96, readOnly: true));
+        _pool.Columns.Add(Col("들어간 코스", 110, readOnly: true));
+        _pool.Columns.Add(new DataGridViewButtonColumn
+        {
+            HeaderText = "", Text = "＋ 넣기", UseColumnTextForButtonValue = true, Width = 84,
+            FlatStyle = FlatStyle.Flat, SortMode = DataGridViewColumnSortMode.NotSortable,
+            DefaultCellStyle = { ForeColor = AppStyle.Pine, Font = AppStyle.Font(9.5f, true) },
+        });
+        _pool.CellContentClick += (_, e) =>
+        {
+            if (e.RowIndex < 0 || e.ColumnIndex != PoolColAdd) return;
+            _pool.ClearSelection();
+            _pool.Rows[e.RowIndex].Selected = true;
+            Ui.RunSafe(this, _host.Log, "코스에 넣기", AddSelected);
+        };
+        _pool.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0 && e.ColumnIndex != PoolColAdd) Ui.RunSafe(this, _host.Log, "코스에 넣기", AddSelected); };
         var poolTitle = new Label { Text = "코스에 넣을 매장", Dock = DockStyle.Top, Height = 34, Font = AppStyle.Section(), ForeColor = AppStyle.TextPrimary, TextAlign = ContentAlignment.MiddleLeft };
-        var poolHint = new Label { Text = "세븐 매장 중 이 코스에 없는 곳이에요. 코스가 하나도 없는 매장이 위에 나와요.", Dock = DockStyle.Top, Height = 24, Font = AppStyle.Small(), ForeColor = AppStyle.TextSecondary };
-        var searchRow = new TableLayoutPanel { Dock = DockStyle.Top, Height = 44, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
-        searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        var searchBox = new InputBox(_search) { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 10, 6) };
-        _allDrivers.Anchor = AnchorStyles.Left; _allDrivers.Margin = new Padding(0, 0, 0, 6);
-        searchRow.Controls.Add(searchBox, 0, 0);
-        searchRow.Controls.Add(_allDrivers, 1, 0);
+        var poolHint = new Label { Text = "세븐 매장 중 이 코스에 없는 곳이에요. 코스가 하나도 없는 매장이 위에 나와요.", Dock = DockStyle.Top, Height = 24, Font = AppStyle.Small(), ForeColor = AppStyle.TextSecondary, AutoEllipsis = true };
+        var searchBox = _search; searchBox.Dock = DockStyle.Top; searchBox.Margin = new Padding(0);
+        _allDrivers.Dock = DockStyle.Top; _allDrivers.Height = 34; _allDrivers.Padding = new Padding(2, 6, 0, 0);
         _search.TextChanged += (_, _) => FillPool();
         _allDrivers.CheckedChanged += (_, _) => FillPool();
+
+        var poolButtons = new TableLayoutPanel { Dock = DockStyle.Bottom, Height = 54, ColumnCount = 2, RowCount = 1, Margin = new Padding(0), Padding = new Padding(0, 10, 8, 0) };
+        poolButtons.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        poolButtons.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        poolButtons.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        var addPicked = AppStyle.PineButton("고른 매장 코스에 넣기");
+        addPicked.Dock = DockStyle.Fill; addPicked.Height = 42; addPicked.Font = AppStyle.Font(10.5f, true); addPicked.Margin = new Padding(0, 0, 6, 0);
+        addPicked.Click += (_, _) => Ui.RunSafe(this, _host.Log, "코스 코스에 넣기", AddSelected);
+        _remake.Dock = DockStyle.Fill; _remake.Height = 42; _remake.Margin = new Padding(6, 0, 0, 0);
+        _remake.Click += (_, _) => Ui.RunSafe(this, _host.Log, "코스 다시 만들기", () => MakeFromSlips(confirmReplace: true));
+        poolButtons.Controls.Add(addPicked, 0, 0);
+        poolButtons.Controls.Add(_remake, 1, 0);
+
         var right = new Card { Dock = DockStyle.Fill, Padding = new Padding(16, 10, 8, 8), Margin = new Padding(0) };
         _pool.Dock = DockStyle.Fill;
         right.Controls.Add(_pool);
-        right.Controls.Add(searchRow);
+        right.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 4 });
+        right.Controls.Add(_allDrivers);
+        right.Controls.Add(searchBox);
         right.Controls.Add(poolHint);
         right.Controls.Add(poolTitle);
+        right.Controls.Add(poolButtons);
 
         t.Controls.Add(left, 0, 0);
-        t.Controls.Add(buttons, 1, 0);
-        t.Controls.Add(right, 2, 0);
+        t.Controls.Add(right, 1, 0);
         return t;
     }
 
@@ -222,7 +263,7 @@ internal sealed class CoursePanel : UserControl
 
     private void ShowCourse()
     {
-        foreach (Button b in _driverBar.Controls) AppStyle.SetToggle(b, (string)b.Tag! == _driver);
+        foreach (AntdUI.Button b in _driverBar.Controls) AppStyle.SetToggle(b, (string)b.Tag! == _driver);
         foreach (var (d, b) in _dayButtons)
         {
             int n = _courses.FirstOrDefault(c => c.Driver == _driver && c.Day == d)?.StoreIds.Count ?? 0;

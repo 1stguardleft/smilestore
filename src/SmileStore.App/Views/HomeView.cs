@@ -24,16 +24,18 @@ public sealed class HomeView : UserControl
     private DateOnly _selected;
 
     private readonly DayCell[] _cells = new DayCell[42];
+    private readonly TableLayoutPanel _calGrid = new() { Dock = DockStyle.Fill, ColumnCount = 7, RowCount = 7, Margin = new Padding(0) };
     private readonly Label _monthLabel = new() { AutoSize = false, Width = 150, Height = 36, TextAlign = ContentAlignment.MiddleCenter, Font = AppStyle.Font(13.5f, true), ForeColor = AppStyle.TextPrimary };
 
     // 오른쪽 패널
     private readonly Label _dayHeader = new() { AutoSize = true, Font = AppStyle.Font(14f, true), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0, 0, 0, 12) };
     private readonly Pill _closePill = new() { Margin = new Padding(0, 0, 0, 6) };
-    private readonly Label _closeInfo = new() { AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 0, 0, 18) };
-    private readonly Label _eventsLabel = new() { AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 0, 0, 18) };
-    private readonly TextBox _input = new() { Font = AppStyle.Body(), PlaceholderText = "예: 부가세 신고 서류 세무사에 보내기" };
-    private readonly CheckBox _repeat = new() { Text = "매달 같은 날 반복 (예: 원천세)", AutoSize = true, Font = AppStyle.Font(9.5f), ForeColor = AppStyle.TextSecondary };
-    private readonly Dictionary<string, Button> _kindTabs = new();
+    private readonly Label _closeInfo = new() { AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 0, 0, 12) };
+    private readonly AntdUI.Button _dayAction = AppStyle.SecondaryButton("결과 보기");   // 고른 날 일정산 조회로 이동
+    private readonly Label _eventsLabel =new() { AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 0, 0, 18) };
+    private readonly AntdUI.Input _input = AntdKit.Input("예: 부가세 신고 서류 세무사에 보내기");
+    private readonly AntdUI.Checkbox _repeat = AntdKit.Check("매달 같은 날 반복 (예: 원천세)", 9.5f);
+    private readonly Dictionary<string, AntdUI.Button> _kindTabs = new();
     private string _kind = "세무";
 
     public HomeView(AppHost host, MainForm shell)
@@ -48,25 +50,33 @@ public sealed class HomeView : UserControl
         _year = today.Year; _month = today.Month; _selected = today;
 
         Build();
-        Load += (_, _) => { ReloadMonth(); UpdateRight(); };
+        Load += (_, _) => { ReloadMonth(); UpdateRight(); UpdateTodo(); UpdateDbStatus(); };
     }
 
     private void Build()
     {
-        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, BackColor = AppStyle.PageBg };
+        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3, BackColor = AppStyle.PageBg };
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, RightWidth + 16));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 76));
-        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 72));    // 제목
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 142));   // 오늘 할 일
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));    // 달력 + 오른쪽
 
         var top = BuildTopBar();
         root.Controls.Add(top, 0, 0);
         root.SetColumnSpan(top, 2);
 
-        root.Controls.Add(BuildCalendar(), 0, 1);
-        root.Controls.Add(BuildRight(), 1, 1);
+        var todo = BuildTodo();
+        root.Controls.Add(todo, 0, 1);
+        root.SetColumnSpan(todo, 2);
+
+        root.Controls.Add(BuildCalendar(), 0, 2);
+        root.Controls.Add(BuildRight(), 1, 2);
         Controls.Add(root);
     }
+
+    // 오른쪽 위 판매박사 DB 상태(마지막으로 메인 PC에서 가져온 시각)
+    private readonly Label _dbStatus = new() { AutoSize = true, Font = AppStyle.Font(9.5f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0), Padding = new Padding(26, 8, 14, 8) };
 
     private Control BuildTopBar()
     {
@@ -77,10 +87,179 @@ public sealed class HomeView : UserControl
         var titleBox = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(0, 2, 0, 0), Anchor = AnchorStyles.Left };
         var today = DateOnly.FromDateTime(DateTime.Today);
         titleBox.Controls.Add(new Label { Text = $"오늘은 {DateText(today)}", AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 0, 0, 2) });
-        titleBox.Controls.Add(new Label { Text = "달력", AutoSize = true, Font = AppStyle.PageTitle(), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0) });
+        titleBox.Controls.Add(new Label { Text = "홈", AutoSize = true, Font = AppStyle.PageTitle(), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0) });
         bar.Controls.Add(titleBox, 0, 0);
+
+        // 둥근 흰 알약 + 초록 점 (직접 그림)
+        _dbStatus.Anchor = AnchorStyles.Right;
+        _dbStatus.Paint += (_, e) =>
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using (var b = new SolidBrush(AppStyle.OkGreenText)) g.FillEllipse(b, 12, _dbStatus.Height / 2 - 4, 8, 8);
+            using var path = AppStyle.RoundedPath(new RectangleF(0.5f, 0.5f, _dbStatus.Width - 1.5f, _dbStatus.Height - 1.5f), (_dbStatus.Height - 1) / 2f);
+            // 둥근 모서리 바깥은 페이지 바탕색으로 지운다(글자는 안쪽에만 있음)
+            using (var outside = new Region(_dbStatus.ClientRectangle))
+            using (var page = new SolidBrush(AppStyle.PageBg))
+            {
+                outside.Exclude(path);
+                g.FillRegion(page, outside);
+            }
+            using var pen = new Pen(AppStyle.CardBorder);
+            g.DrawPath(pen, path);
+        };
+        _dbStatus.BackColor = AppStyle.CardBg;
+        bar.Controls.Add(_dbStatus, 1, 0);
         return bar;
     }
+
+    // ---- 오늘 할 일 (정산 · 확인 남음 · 다가오는 일정) ----
+    // 홈의 '일정산 하기' 버튼은 2026-12-06 요청으로 없앴으므로 정산 칸은 안내만 한다(일정산은 왼쪽 메뉴에서).
+
+    private sealed class TodoCard
+    {
+        public required Card Card { get; init; }
+        public required Label Tag { get; init; }
+        public required Label Title { get; init; }
+        public required Label Info { get; init; }
+        public required AntdUI.Button Action { get; init; }
+    }
+
+    private TodoCard? _todoClose, _todoCheck, _todoEvent;
+    private DateOnly? _todoCheckDate;   // '확인하러 가기'로 열 날짜
+
+    private Control BuildTodo()
+    {
+        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = new Padding(0), Padding = new Padding(0, 0, 0, 16) };
+        for (int i = 0; i < 3; i++) grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / 3));
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        _todoClose = MakeTodo(gapRight: true);
+        _todoCheck = MakeTodo(gapRight: true);
+        _todoEvent = MakeTodo(gapRight: false);
+        _todoCheck.Action.Text = "확인하러 가기";
+        AppStyle.FitWidth(_todoCheck.Action, 40);
+        _todoCheck.Action.Click += (_, _) => { if (_todoCheckDate is { } d) OpenResult(d); };
+        grid.Controls.Add(_todoClose.Card, 0, 0);
+        grid.Controls.Add(_todoCheck.Card, 1, 0);
+        grid.Controls.Add(_todoEvent.Card, 2, 0);
+        return grid;
+    }
+
+    private static TodoCard MakeTodo(bool gapRight)
+    {
+        var card = new Card { Dock = DockStyle.Fill, Margin = new Padding(0, 0, gapRight ? 14 : 0, 0), Padding = new Padding(18, 14, 18, 12) };
+        var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(0) };
+        var tag = new Label { AutoSize = true, Font = AppStyle.Font(9.5f, true), Margin = new Padding(0, 0, 0, 4) };
+        var title = new Label { AutoSize = true, Font = AppStyle.Font(12f, true), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0, 0, 0, 4) };
+        var info = new Label { AutoSize = true, Font = AppStyle.Font(9.5f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 0, 0, 6) };
+        var action = AppStyle.SecondaryButton("");
+        action.Height = 36; action.Margin = new Padding(0); action.Visible = false;
+        flow.Controls.Add(tag); flow.Controls.Add(title); flow.Controls.Add(info); flow.Controls.Add(action);
+        // 카드 폭에 맞춰 글자를 줄바꿈
+        flow.Resize += (_, _) =>
+        {
+            var w = Math.Max(100, flow.ClientSize.Width - 4);
+            title.MaximumSize = new Size(w, 0);
+            info.MaximumSize = new Size(w, 0);
+        };
+        card.Controls.Add(flow);
+        return new TodoCard { Card = card, Tag = tag, Title = title, Info = info, Action = action };
+    }
+
+    private static void SetTodo(TodoCard t, string tag, Color tagColor, string title, string info, Color fill, Color edge)
+    {
+        t.Tag.Text = tag; t.Tag.ForeColor = tagColor;
+        t.Title.Text = title;
+        t.Info.Text = info;
+        t.Info.Visible = info.Length > 0;
+        t.Card.FillColor = fill; t.Card.EdgeColor = edge;
+        t.Card.Invalidate(true);
+    }
+
+    private void UpdateTodo()
+    {
+        if (_todoClose is null || _todoCheck is null || _todoEvent is null) return;
+        var today = DateOnly.FromDateTime(DateTime.Today);
+
+        // 1) 어제 정산
+        var yesterday = today.AddDays(-1);
+        bool closed = _closeRepo.GetMonthStatuses(yesterday.Year, yesterday.Month).ContainsKey(yesterday);
+        if (closed)
+            SetTodo(_todoClose, "일정산", AppStyle.OkGreenText, $"어제({ShortDate(yesterday)}) 일정산을 마쳤어요", "",
+                AppStyle.CardBg, AppStyle.CardBorder);
+        else
+            SetTodo(_todoClose, "오늘 할 일", AppStyle.Attn, $"어제({ShortDate(yesterday)}) 일정산을 아직 안 했어요",
+                "왼쪽 메뉴 '일정산 수행'에서 할 수 있어요. 전표가 없는 날(휴일)이면 괜찮아요.", AppStyle.AttnBg, AppStyle.AttnBorder);
+
+        // 2) 이번 달 확인 남은 건 (메모가 있거나 확인 완료로 체크한 건은 빼고 셈 — 달력과 같은 규칙)
+        var month = _closeRepo.GetMonthStatuses(today.Year, today.Month);
+        var checkDays = month.Where(kv => kv.Value.CheckCount > 0).OrderBy(kv => kv.Key).ToList();
+        if (checkDays.Count > 0)
+        {
+            int total = checkDays.Sum(kv => kv.Value.CheckCount);
+            _todoCheckDate = checkDays[^1].Key;
+            SetTodo(_todoCheck, "확인 남음", AppStyle.CheckRedText, $"이번 달 {checkDays.Count}일치, 확인 필요 {total}건",
+                $"가장 최근 : {ShortDate(_todoCheckDate.Value)}", AppStyle.CardBg, AppStyle.CardBorder);
+            _todoCheck.Action.Visible = true;
+        }
+        else
+        {
+            _todoCheckDate = null;
+            SetTodo(_todoCheck, "확인 남음", AppStyle.OkGreenText, "이번 달 확인할 건이 없어요", "", AppStyle.CardBg, AppStyle.CardBorder);
+            _todoCheck.Action.Visible = false;
+        }
+
+        // 3) 다가오는 일정(오늘부터 2주). 세무 일정이 오늘·내일이면 노랗게 알림(요구사항 6.4)
+        var next = UpcomingEvent(today, 14);
+        if (next is null)
+        {
+            SetTodo(_todoEvent, "다가오는 일정", AppStyle.Info, "2주 안에 등록된 일정이 없어요", "", AppStyle.CardBg, AppStyle.CardBorder);
+        }
+        else
+        {
+            bool soonTax = next.Kind == "세무" && next.Date <= today.AddDays(1);
+            var when = next.Date == today ? "오늘" : next.Date == today.AddDays(1) ? "내일" : DateText(next.Date);
+            SetTodo(_todoEvent, soonTax ? $"{(next.Date == today ? "오늘" : "내일")} 세무 일정" : "다가오는 일정",
+                soonTax ? AppStyle.Attn : AppStyle.Info,
+                $"{when} · {next.Kind}", next.Content,
+                soonTax ? AppStyle.AttnBg : AppStyle.CardBg, soonTax ? AppStyle.AttnBorder : AppStyle.CardBorder);
+        }
+    }
+
+    /// <summary>오늘부터 days일 안의 가장 가까운 일정(세무를 먼저).</summary>
+    private HomeEvent? UpcomingEvent(DateOnly from, int days)
+    {
+        var to = from.AddDays(days);
+        var all = new List<HomeEvent>();
+        for (var m = new DateOnly(from.Year, from.Month, 1); m <= to; m = m.AddMonths(1))
+            foreach (var (d, list) in _eventRepo.GetForMonth(m.Year, m.Month))
+                if (d >= from && d <= to) all.AddRange(list);
+        return all.OrderBy(e => e.Date).ThenBy(e => e.Kind == "세무" ? 0 : 1).FirstOrDefault();
+    }
+
+    private void UpdateDbStatus()
+    {
+        string text;
+        if (_host.IsDevelopment) text = "개발 모드 · db 폴더 파일 사용";
+        else
+        {
+            try
+            {
+                var last = new DbPullLogRepository(_host.Db).GetRecent(50)
+                    .FirstOrDefault(e => e.Result == DbPullLogRepository.ResultSuccess);
+                text = last is null ? "판매박사 DB · 메인 PC에서 가져온 기록 없음" : $"판매박사 DB · {last.PulledAt:M월 d일 HH:mm}에 가져옴";
+            }
+            catch (Exception ex)
+            {
+                _host.Log.Warn($"가져오기 이력 읽기 실패: {ex.Message}");
+                text = "판매박사 DB · 가져온 시각 모름";
+            }
+        }
+        _dbStatus.Text = text;
+        _dbStatus.Invalidate();
+    }
+
+    private static string ShortDate(DateOnly d) => $"{d.Month}월 {d.Day}일";
 
     private Control BuildCalendar()
     {
@@ -102,7 +281,7 @@ public sealed class HomeView : UserControl
         header.Controls.Add(BuildLegend(), 1, 0);
 
         // 요일 머리 + 6주
-        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 7, RowCount = 7, Margin = new Padding(0) };
+        var grid = _calGrid;
         for (int c = 0; c < 7; c++) grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / 7));
         grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
         for (int r = 0; r < 6; r++) grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / 6));
@@ -133,7 +312,7 @@ public sealed class HomeView : UserControl
         return card;
     }
 
-    private static Button IconButton(int codePoint)
+    private static AntdUI.Button IconButton(int codePoint)
     {
         var b = AppStyle.SecondaryButton(((char)codePoint).ToString());
         b.Width = 36; b.Height = 34; b.Font = AppStyle.IconFont(10f); b.Margin = new Padding(0, 1, 0, 0);
@@ -144,16 +323,24 @@ public sealed class HomeView : UserControl
     private static Control BuildLegend()
     {
         var flow = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Anchor = AnchorStyles.Right, Margin = new Padding(0) };
-        void Item(string text, Color fore, Color fill)
+        // 작은 색 네모(일정은 동그라미) + 글자
+        void Item(string text, Color color, bool round = false)
         {
-            var p = new Pill { Font = AppStyle.Font(8.5f, true), Margin = new Padding(6, 0, 0, 0) };
-            p.Set(text, fore, fill);
-            flow.Controls.Add(p);
+            var l = new Label { Text = text, AutoSize = true, Font = AppStyle.Font(9.5f), ForeColor = AppStyle.SidebarText, Margin = new Padding(14, 8, 0, 0), Padding = new Padding(16, 0, 0, 0) };
+            l.Paint += (_, e) =>
+            {
+                e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                using var b = new SolidBrush(color);
+                var r = new RectangleF(1, l.Height / 2f - 5, 10, 10);
+                if (round) e.Graphics.FillEllipse(b, r);
+                else using (var p = AppStyle.RoundedPath(r, 3)) e.Graphics.FillPath(b, p);
+            };
+            flow.Controls.Add(l);
         }
-        Item("정산 완료", AppStyle.OkGreenText, AppStyle.OkGreenBg);
-        Item("확인 필요", AppStyle.CheckRedText, AppStyle.CheckRedBg);
-        Item("정산 안 함", AppStyle.Faint, AppStyle.Subtle);
-        flow.Controls.Add(new Label { Text = "●  세무 일정", AutoSize = true, Font = AppStyle.Font(9f), ForeColor = Color.FromArgb(0x2B, 0x6C, 0xB0), Margin = new Padding(12, 5, 0, 0) });
+        Item("정산 완료", AppStyle.OkGreenText);
+        Item("확인 필요", AppStyle.Problem);
+        Item("정산 안 함", Color.FromArgb(0xD4, 0xA0, 0x17));
+        Item("세무 일정", AppStyle.Info, round: true);
         return flow;
     }
 
@@ -170,6 +357,9 @@ public sealed class HomeView : UserControl
         _closePill.Click += (_, _) => { if (_pillOpensExcel) OpenResult(_selected); };
         _closeInfo.MaximumSize = new Size(inner, 0);
         panel.Controls.Add(_closeInfo);
+        _dayAction.Height = 38; _dayAction.Margin = new Padding(0, 0, 0, 18); _dayAction.Visible = false;
+        _dayAction.Click += (_, _) => OpenResult(_selected);
+        panel.Controls.Add(_dayAction);
 
         panel.Controls.Add(SectionTitle("이날 일정"));
         _eventsLabel.MaximumSize = new Size(inner, 0);
@@ -185,7 +375,7 @@ public sealed class HomeView : UserControl
         foreach (var k in new[] { "세무", "메모", "기타" }) tabs.Controls.Add(KindTab(k), col++, 0);
         panel.Controls.Add(tabs);
 
-        var inputBox = new InputBox(_input) { Width = inner, Margin = new Padding(0, 0, 0, 10) };
+        var inputBox = _input; inputBox.Width = inner; inputBox.Margin = new Padding(0, 0, 0, 10);
         panel.Controls.Add(inputBox);
 
         _repeat.Margin = new Padding(0, 0, 0, 14);
@@ -205,7 +395,7 @@ public sealed class HomeView : UserControl
     private static Label SectionTitle(string text) =>
         new() { Text = text, AutoSize = true, Font = AppStyle.Font(10f, true), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 0, 0, 6) };
 
-    private Button KindTab(string kind)
+    private AntdUI.Button KindTab(string kind)
     {
         var b = AppStyle.SecondaryButton(kind);
         b.Dock = DockStyle.Fill; b.Margin = new Padding(0, 0, kind == "기타" ? 0 : 6, 0);
@@ -250,6 +440,13 @@ public sealed class HomeView : UserControl
 
         var first = new DateOnly(_year, _month, 1);
         var start = first.AddDays(-(int)first.DayOfWeek);
+        // 그달에 필요한 주(5주 또는 6주)만 보여 준다
+        int weeks = ((int)first.DayOfWeek + DateTime.DaysInMonth(_year, _month) + 6) / 7;
+        _calGrid.SuspendLayout();
+        for (int r = 0; r < 6; r++)
+            _calGrid.RowStyles[1 + r] = r < weeks ? new RowStyle(SizeType.Percent, 100f / weeks) : new RowStyle(SizeType.Absolute, 0);
+        for (int i = 0; i < 42; i++) _cells[i].Visible = i / 7 < weeks;
+        _calGrid.ResumeLayout();
         for (int i = 0; i < 42; i++)
         {
             var date = start.AddDays(i);
@@ -268,10 +465,10 @@ public sealed class HomeView : UserControl
 
     private bool _pillOpensExcel; // 오른쪽 '확인 필요' 표시를 누르면 그 날짜 일정산 조회 화면으로 이동
 
-    /// <summary>그 날짜의 일정산 조회 화면(결과 엑셀을 결과 화면 모양으로)으로 이동한다.</summary>
+    /// <summary>그 날짜의 일정산 조회 화면으로 이동한다.</summary>
     private void OpenResult(DateOnly date)
     {
-        // 결과 엑셀이 없는 날은 조회 화면이 쉬운 안내를 보여 준다
+        // 결과가 없는 날은 조회 화면이 쉬운 안내를 보여 준다
         _host.Log.Info($"홈 달력에서 확인 필요 클릭 → 일정산 조회 {date:yyyy-MM-dd}");
         Ui.RunSafe(this, _host.Log, "일정산 조회 열기", () => _shell.ShowDailyCloseLookup(date));
     }
@@ -304,11 +501,16 @@ public sealed class HomeView : UserControl
         }
         else
         {
-            _closePill.Set("정산 안 함", AppStyle.Attn, AppStyle.AttnBg);
+            _closePill.Set("정산 안 함", AppStyle.Attn, AppStyle.AttnBadgeBg);
             _closeInfo.Text = "이 날을 기준 출고일로 한 정산 결과가 없어요. 전표가 없는 날(휴일)이면 괜찮아요.";
         }
         _pillOpensExcel = pillOpens;
         _closePill.Cursor = pillOpens ? Cursors.Hand : Cursors.Default;
+
+        // 정산한 날은 조회 화면으로 가는 버튼(확인 필요면 '결과 보고 확인하기')
+        _dayAction.Visible = st is not null;
+        _dayAction.Text = pillOpens ? "결과 보고 확인하기" : "결과 보기";
+        AppStyle.FitWidth(_dayAction, 40);
 
         var evs = _eventRepo.GetForDate(_selected);
         _eventsLabel.Text = evs.Count == 0
@@ -336,6 +538,8 @@ public sealed class HomeView : UserControl
         base.Refresh();
         ReloadMonth();
         UpdateRight();
+        UpdateTodo();
+        UpdateDbStatus();
     }
 
     private static string DateText(DateOnly d)

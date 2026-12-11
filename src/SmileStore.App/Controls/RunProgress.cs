@@ -84,6 +84,18 @@ internal sealed class RunProgress : Card
         Visible = true;
     }
 
+    /// <summary>실행 전: 어떤 순서로 진행되는지 미리 보여 준다(모든 단계 대기, 막대·경과 시간 없음).</summary>
+    public void ShowPlan(string message)
+    {
+        _timer.Stop();
+        for (int i = 0; i < _steps.Count; i++) Set(i, State.Waiting, "");
+        _header.Text = message;
+        _header.ForeColor = AppStyle.TextSecondary;
+        _elapsed.Text = "";
+        _bar.Visible = false;
+        Visible = true;
+    }
+
     public void Begin(int step, string detail = "") => Set(step, State.Running, detail);
     public void Detail(int step, string detail) { if (step >= 0 && step < _steps.Count) _steps[step].Detail.Text = detail; }
     public void Done(int step, string detail = "") => Set(step, State.Done, detail);

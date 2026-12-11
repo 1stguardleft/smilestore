@@ -92,7 +92,7 @@ public sealed class CourseSourceReader
     public static PanStore ToStore(long id, string fullName, string driver, string vendor, string tel, string mobile)
     {
         var full = fullName.Trim();
-        var (code, name) = ReconcileEngine.SplitStore(full);
+        var (code, name) = ReconcileRules.SplitStore(full);
         if (code.StartsWith("코드없음:", StringComparison.Ordinal)) code = "";
         return new PanStore(id, full, code, name, driver.Trim(), vendor.Trim(), tel.Trim(), mobile.Trim());
     }
@@ -174,5 +174,55 @@ public sealed class CourseSourceReader
                   .OrderByDescending(kv => kv.Value.Lines)
                   .Select(kv => new PanItem(kv.Key, kv.Value.Name, kv.Value.Lines))
                   .ToList();
+    }
+
+    /// <summary>
+    /// 전표들의 품목별 수량 합 (발주서 출고 자동 채우기, requirement 8.6). 결과 : 전표 번호 → (판매박사 상품 번호 → 수량).
+    /// 읽기 전용 트랜잭션으로만 연다.
+    /// </summary>
+    public Dictionary<long, Dictionary<long, decimal>> ReadSlipQuantities(IReadOnlyCollection<long> slipNos)
+    {
+        var result = new Dictionary<long, Dictionary<long, decimal>>();
+        if (slipNos.Count == 0) return result;
+        var src = new FileInfo(_opt.SourceDbPath);
+        if (!src.Exists)
+            throw new PanmaeReadException($"판매박사 DB 파일을 찾을 수 없습니다.\n{_opt.SourceDbPath}");
+        try
+        {
+            using var conn = new FbConnection(PanmaeConnection.BuildConnectionString(src.FullName, _opt.ClientLibrary));
+            conn.Open();
+            using var tx = PanmaeConnection.BeginReadOnly(conn);
+            // 전표 번호는 DB에서 읽은 정수라 그대로 넣어도 안전하다. IN 목록이 너무 길지 않게 나눠 읽는다
+            foreach (var chunk in slipNos.Distinct().Chunk(500))
+            {
+                using var cmd = conn.CreateCommand();
+                cmd.Transaction = tx;
+                cmd.CommandText = $"""
+                    SELECT JAEPUMPANMAETOPCOUNT, JAEPUMCOUNT, SUM(SURANG)
+                      FROM PANMAE
+                     WHERE JAEPUMPANMAETOPCOUNT IN ({string.Join(",", chunk)}) AND JAEPUMCOUNT IS NOT NULL
+                     GROUP BY 1, 2
+                    """;
+                using var r = cmd.ExecuteReader();
+                while (r.Read())
+                {
+                    if (r.IsDBNull(0) || r.IsDBNull(1)) continue;
+                    var slip = Convert.ToInt64(r.GetValue(0));
+                    if (!result.TryGetValue(slip, out var map)) result[slip] = map = new();
+                    map[Convert.ToInt64(r.GetValue(1))] = r.IsDBNull(2) ? 0m : Convert.ToDecimal(r.GetValue(2));
+                }
+            }
+            tx.Commit();
+            _log?.Info($"발주서 출고 채우기: 전표 {slipNos.Count}장 품목 수량 읽음");
+            return result;
+        }
+        catch (FbException ex)
+        {
+            _log?.Error($"전표 품목 수량 읽기 실패: {src.FullName}", ex);
+            throw new PanmaeReadException(
+                "판매박사 DB를 읽지 못했습니다.\n" +
+                "이 PC에서 판매박사가 켜져 있으면 닫은 뒤 다시 실행해 주세요.\n" +
+                $"({src.FullName})", ex);
+        }
     }
 }

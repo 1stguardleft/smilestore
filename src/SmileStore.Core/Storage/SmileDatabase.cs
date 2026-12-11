@@ -56,6 +56,9 @@ public sealed class SmileDatabase
         AddColumnIfMissing(conn, "close_result", "memo_key", "TEXT");
         // 확인 완료 체크(2026-12-06) : 확인 필요 건을 사무원이 확인했다고 표시. 같은 건 키로 이어짐
         AddColumnIfMissing(conn, "close_item_memo", "confirmed", "INTEGER NOT NULL DEFAULT 0");
+        // 발주서 재고 채우기(2026-12-11) : 1이면 파트너포탈 재고 현황으로 자동 채운 재고(사람이 안 고침)
+        AddColumnIfMissing(conn, "order_entry", "stock_auto", "INTEGER NOT NULL DEFAULT 0");
+        AddColumnIfMissing(conn, "close_sev_line", "slip_no", "TEXT NOT NULL DEFAULT ''");   // 포탈 입고 전표번호(같은 상품 되풀이 행 세기)
         MigrateItemMemoKeys(conn);
     }
 
@@ -268,6 +271,93 @@ public sealed class SmileDatabase
             name         TEXT    NOT NULL,
             in_use       INTEGER NOT NULL DEFAULT 1,
             pan_item_id  INTEGER                -- 판매박사 JAEPUMCOUNT (없으면 NULL)
+        );
+
+        -- 발주서 작성(requirement 8.6, 2026-12-11) : 배송 날짜 × 코스 기사 × 매장 × 품목의 재고·출고·반품
+        CREATE TABLE IF NOT EXISTS order_entry (
+            ship_date  TEXT    NOT NULL,      -- 배송 날짜 yyyy-MM-dd
+            driver     TEXT    NOT NULL,      -- 코스 기사 (요일은 날짜에서 나옴)
+            store_id   INTEGER NOT NULL,      -- 판매박사 GOGAEKCOUNT
+            item_name  TEXT    NOT NULL,      -- 발주서 품목 이름
+            stock      INTEGER,
+            out_qty    INTEGER,
+            out_auto   INTEGER NOT NULL DEFAULT 0,  -- 1이면 지난 배송 수량으로 자동 채운 값(사람이 안 고침)
+            ret        INTEGER,
+            updated_at TEXT    NOT NULL,
+            PRIMARY KEY (ship_date, driver, store_id, item_name)
+        );
+        CREATE TABLE IF NOT EXISTS order_memo (
+            ship_date  TEXT    NOT NULL,
+            driver     TEXT    NOT NULL,
+            store_id   INTEGER NOT NULL,
+            memo       TEXT    NOT NULL,
+            updated_at TEXT    NOT NULL,
+            PRIMARY KEY (ship_date, driver, store_id)
+        );
+
+        -- 세븐 포탈 입고 입력(requirement 5.8) : 판매박사 상품 → 세븐 상품 바코드 (사용자가 입력)
+        -- 판매박사 상품 여러 개가 같은 바코드일 수 있음(예 : 야채/과일_13(청포도)·(샤인머스캣) → 야채/과일_13)
+        CREATE TABLE IF NOT EXISTS product_barcode (
+            pan_item_id    INTEGER PRIMARY KEY,   -- 판매박사 JAEPUMCOUNT
+            pan_item_name  TEXT    NOT NULL,      -- 입력할 때의 판매박사 상품명(표시용)
+            barcode        TEXT    NOT NULL,      -- 세븐 상품 바코드 13자리
+            updated_at     TEXT    NOT NULL
+        );
+
+        -- 포탈 [입고 및 조정] 상품 목록을 받아 둔 것 (바코드 화면에서 입력한 바코드가 맞는지 보여 주는 용도, 조회만)
+        CREATE TABLE IF NOT EXISTS portal_item (
+            barcode     TEXT PRIMARY KEY,
+            item_code   TEXT,
+            item_name   TEXT,
+            cost_price  INTEGER,
+            fetched_at  TEXT NOT NULL
+        );
+
+        -- 일정산 확인 필요 건의 품목 (2026-12-11, 결과 화면 상세 창). 같은 키는 가장 최근 정산 때 받은 값으로 교체
+        CREATE TABLE IF NOT EXISTS close_pan_detail (
+            store_code  TEXT    NOT NULL,
+            kind        TEXT    NOT NULL,      -- 입고 / 반품
+            ship_date   TEXT    NOT NULL,      -- 출고일
+            store_name  TEXT,
+            slip_count  INTEGER NOT NULL,
+            slip_total  INTEGER NOT NULL,
+            fetched_at  TEXT    NOT NULL,
+            PRIMARY KEY (store_code, kind, ship_date)
+        );
+        CREATE TABLE IF NOT EXISTS close_pan_line (
+            store_code  TEXT    NOT NULL,
+            kind        TEXT    NOT NULL,
+            ship_date   TEXT    NOT NULL,
+            line_no     INTEGER NOT NULL,
+            slip_id     INTEGER NOT NULL,
+            product_id  INTEGER,
+            name        TEXT    NOT NULL,
+            qty         REAL    NOT NULL,
+            unit_price  REAL    NOT NULL,
+            amount      REAL    NOT NULL,
+            PRIMARY KEY (store_code, kind, ship_date, line_no)
+        );
+        CREATE TABLE IF NOT EXISTS close_sev_detail (
+            store_code  TEXT    NOT NULL,
+            warh_date   TEXT    NOT NULL,      -- 입고일 (점포 × 입고일 목록 1번에 입고·반품 품목 모두)
+            ok          INTEGER NOT NULL,      -- 0이면 받지 못함(message에 이유)
+            message     TEXT,
+            fetched_at  TEXT    NOT NULL,
+            PRIMARY KEY (store_code, warh_date)
+        );
+        CREATE TABLE IF NOT EXISTS close_sev_line (
+            store_code  TEXT    NOT NULL,
+            warh_date   TEXT    NOT NULL,
+            line_no     INTEGER NOT NULL,
+            barcode     TEXT,
+            item_code   TEXT,
+            item_name   TEXT,
+            warh_qty    INTEGER NOT NULL,
+            djs_qty     INTEGER NOT NULL,
+            rt_qty      INTEGER NOT NULL,
+            status      TEXT    NOT NULL,
+            cost_price  INTEGER,
+            PRIMARY KEY (store_code, warh_date, line_no)
         );
         """;
 }

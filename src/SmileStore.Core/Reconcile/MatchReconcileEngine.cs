@@ -4,7 +4,7 @@ namespace SmileStore.Core.Reconcile;
 /// 일정산 대사 엔진 - 금액 기준 행 단위 매칭 (요구사항 5.6, 2026-12-06 변경).
 ///
 /// 자료 읽기 규칙(점포코드 분리·세븐 대상 판별·점포코드 앞자리 0 제거·반올림 정수)은
-/// 기존 매크로 이식분(<see cref="ReconcileEngine"/>)을 그대로 쓰고, 비교 방식만 바꾼다.
+/// 기존 매크로 이식분(<see cref="ReconcileRules"/>)을 그대로 쓰고, 비교 방식만 바꾼다.
 ///   1) 판매박사 : 점포 × 출고일 × 구분별 합계 1행 / 세븐 : 점포 × 입고일 × 매입구분별 합계 1행
 ///   2) 같은 점포·구분 안에서 금액이 같은 행끼리 1:1로 짝지음 (출고일과 입고일이 가장 가까운 쌍부터) → 일치
 ///   3) 남은 판매박사·세븐 행이 출고일 = 입고일이면 묶음 → 금액 불일치
@@ -42,9 +42,9 @@ public sealed class MatchReconcileEngine
         foreach (var row in panRows)
         {
             if (string.IsNullOrWhiteSpace(row.StoreName)) continue;
-            if (!ReconcileEngine.IncludeVendor(row.Vendor)) continue;
+            if (!ReconcileRules.IncludeVendor(row.Vendor)) continue;
             if (!period.InPan(row.Date)) continue;
-            var (code, name) = ReconcileEngine.SplitStore(row.StoreName);
+            var (code, name) = ReconcileRules.SplitStore(row.StoreName);
             var kind = row.Amount < 0 ? TradeKind.반품 : TradeKind.입고;
             var key = (code, kind, row.Date);
             if (!panMap.TryGetValue(key, out var item))
@@ -58,10 +58,10 @@ public sealed class MatchReconcileEngine
         var sevNames = new Dictionary<string, string>();
         foreach (var row in sevRows)
         {
-            var code = ReconcileEngine.CodeKey(row.StoreCode);
+            var code = ReconcileRules.CodeKey(row.StoreCode);
             if (string.IsNullOrEmpty(code) || code == "합계") continue;
             if (!period.InSev(row.Date)) continue;
-            var kind = ReconcileEngine.KindOf(row.PurchaseKind);
+            var kind = ReconcileRules.KindOf(row.PurchaseKind);
             var key = (code, kind, row.Date);
             if (!sevMap.TryGetValue(key, out var item))
                 sevMap[key] = item = new SevItem { Code = code, Kind = kind, Date = row.Date };

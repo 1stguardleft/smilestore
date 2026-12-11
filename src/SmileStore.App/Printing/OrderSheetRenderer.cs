@@ -106,13 +106,21 @@ internal static class OrderSheetRenderer
             if (i < items.Count)
                 DrawText(g, items[i], new RectangleF(x + 2, y, ItemPt - 4, (float)L.ItemHeight),
                          (float)L.ItemFont, FontStyle.Regular, center: false);
+            if (store is not null)
+            {
+                DrawText(g, store.StockAt(i), new RectangleF(colX[1], y, colW[1], (float)L.ItemHeight), (float)L.ItemFont, FontStyle.Regular, center: true);
+                DrawText(g, store.OutAt(i), new RectangleF(colX[2], y, colW[2], (float)L.ItemHeight), (float)L.ItemFont, FontStyle.Bold, center: true);
+            }
             y += (float)L.ItemHeight;
             g.DrawLine(thin, x, y, x + w, y);
         }
         g.DrawLine(thin, colX[1], gridTop, colX[1], y);
         g.DrawLine(thin, colX[2], gridTop, colX[2], y);
 
-        // 메모 칸 (빈 칸) + 매장 칸 바깥 굵은 선
+        // 메모 칸 (반품·메모, 없으면 빈 칸) + 매장 칸 바깥 굵은 선
+        var memoRect = new RectangleF(x + 2, y, w - 4, (float)(L.Memo1Height + L.Memo2Height));
+        if (store is not null && store.Memo.Length > 0)
+            DrawText(g, store.Memo, memoRect, (float)L.ContactFont, FontStyle.Regular, center: false);
         y += (float)(L.Memo1Height + L.Memo2Height);
         g.DrawRectangle(medium, x, top, w, y - top);
     }

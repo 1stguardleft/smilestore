@@ -14,9 +14,10 @@ namespace SmileStore.App.Views;
 
 /// <summary>
 /// 일정산 준비·실행 화면(사용자 제공 아티팩트 디자인 기준).
-/// 모드바 → 큰 날짜 + 이동 → 전표 확인 안내 → 두 자료 준비 카드 → 실행 버튼.
+/// 제목 → ① 정산할 날짜(+정산 기간 표) → ② 시작 전 확인 → ③ 자료 확인 → 진행 순서 → 실행 버튼 (UI 정리안 2026-12-11).
 /// 판매박사 전표는 DB, 세븐 입고/반품은 파트너포탈 자동. (엑셀 직접 넣기 링크는 2026-12-06 사용자 요청으로 화면에서 없앰. 읽기 코드는 남겨 둠)
 /// 레이아웃은 FlowLayoutPanel/Dock Top + 카드별 2x2 TableLayoutPanel(Anchor=Right) 등 검증된 패턴만 사용.
+/// 2026-12-11 : 카드·날짜 고르기·버튼·상태 배지·체크를 AntdUI로 바꿈(AntdKit). 진행 단계(RunProgress)와 안내 창(Ui)은 그대로.
 /// </summary>
 public sealed class DailyCloseView : UserControl
 {
@@ -25,62 +26,67 @@ public sealed class DailyCloseView : UserControl
     private readonly AppHost _host;
     private readonly MainForm _shell;
 
-    private readonly DateTimePicker _date = new() { Format = DateTimePickerFormat.Custom, CustomFormat = "yyyy-MM-dd", Width = 132, Font = AppStyle.Font(11f) };
-    private readonly Label _dateBig = new() { AutoSize = true, Font = AppStyle.Font(26f, true), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0) };
-    // 정산 기간 칩 : 기준 출고일 · 판매박사 출고일 · 세븐 입고일
-    private readonly InfoChip _chipBase = new(Color.FromArgb(0x1C, 0x6B, 0x4A));   // 초록(프로그램 기본색)
-    private readonly InfoChip _chipPan = new(Color.FromArgb(0x2B, 0x6C, 0xB0));    // 파랑
-    private readonly InfoChip _chipSev = new(Color.FromArgb(0xE0, 0x7A, 0x1F));    // 주황
-
-    private readonly StatusDot _panCheck = new();
-    private readonly StatusDot _sevCheck = new();
-    private readonly Pill _panState = new();
-    private readonly Pill _sevState = new();
+    // AntdUI 날짜 고르기(2026-12-11). 값이 비면(지우기) 직전 날짜로 되돌린다 → SelectedDate
+    private readonly AntdUI.DatePicker _date = new()
+    {
+        Format = "yyyy-MM-dd", Size = new Size(160, 40), Font = AppStyle.Font(11f), Radius = 8, ShowButtonToDay = false,
+    };
+    private DateTime _lastDate;
+    private readonly Label _dateBig = new() { AutoSize = true, Font = AppStyle.Font(24f, true), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0) };
+    // 정산 기간 표 : 판매박사 출고일 · 세븐 입고일 · 정산하는 날(실행 뒤에는 정산 대상일)
+    private readonly PeriodTable _period = new();
+    private bool _running;
+    private readonly AntdUI.Tag _panState = AntdKit.Tag();
+    private readonly AntdUI.Tag _sevState = AntdKit.Tag();
     private readonly Label _panMeta = new() { AutoSize = true, Font = AppStyle.Font(9.5f), ForeColor = AppStyle.Faint, Margin = new Padding(0) };
     private readonly Label _sevMeta = new() { AutoSize = true, Font = AppStyle.Font(9.5f), ForeColor = AppStyle.Faint, Margin = new Padding(0) };
-    private readonly Button _connTest = AppStyle.SecondaryButton("연결 테스트");
+    private readonly AntdUI.Button _connTest = AntdKit.Secondary("연결 테스트");
 
     private readonly Label _bottomHint = new() { AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary };
-    private readonly Button _run = AppStyle.PineButton("▶   일정산 실행");
+    private readonly AntdUI.Button _run = AntdKit.Primary("일정산 실행");
 
     private bool _useExcel;
 
     // 진행 상태 카드의 단계 번호
-    private const int StepPull = 0, StepPan = 1, StepSev = 2, StepClose = 3;
+    private const int StepPull = 0, StepPan = 1, StepSev = 2, StepClose = 3, StepDetail = 4;
     private readonly RunProgress _progress = new(
-        ["메인 PC DB 가져오기", "판매박사 전표 읽기", "세븐일레븐 자료 내려받기", "대사 · 결과 저장"]) { Margin = new Padding(0, 0, 0, 14) };
+        ["메인 PC DB 가져오기", "판매박사 전표 읽기", "세븐일레븐 자료 내려받기", "대사 · 결과 저장", "확인 필요 건 품목 저장"]) { Margin = new Padding(0, 0, 0, 14) };
 
     public DailyCloseView(AppHost host, MainForm shell)
     {
+        AntdKit.EnsureTheme();
         _host = host;
         _shell = shell;
         BackColor = AppStyle.PageBg;
         // 정산 대상일 = 기준 출고일(사용자가 고름). 오늘 전표는 아직 다 안 들어왔으므로 어제까지만 고를 수 있다
         _date.MaxDate = DateTime.Today.AddDays(-1);
-        _date.Value = DailyCloseService.DefaultTargetDate().ToDateTime(TimeOnly.MinValue);
+        _date.Value = _lastDate = DailyCloseService.DefaultTargetDate().ToDateTime(TimeOnly.MinValue);
         _useExcel = false; // 기본은 자동(DB·포탈). 자동이 안 되면 링크로 엑셀 전환.
 
         Build();
 
-        _date.ValueChanged += (_, _) => { UpdateHero(); RefreshState(); };
+        _date.ValueChanged += (_, _) =>
+        {
+            if (_date.Value is { } v) _lastDate = v.Date;
+            else _date.Value = _lastDate; // 날짜를 지우면 직전 날짜로 되돌림
+            UpdateHero(); RefreshState();
+        };
         _connTest.Click += OnConnTest;
         _run.Click += OnRun;
 
-        Load += (_, _) => { UpdateHero(); RefreshState(); };
+        Load += (_, _) => { _progress.ShowPlan("실행하면 이 순서로 진행돼요"); UpdateHero(); RefreshState(); };
     }
 
     private void Build()
     {
         var root = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, Padding = new Padding(0) };
 
-        root.Controls.Add(BuildHero());
+        // 위에서 아래로 ① 날짜 → ② 시작 전 확인 → ③ 자료 확인 → 진행 순서 → 실행 (UI 정리안 2026-12-11)
+        root.Controls.Add(BuildHeader());
+        root.Controls.Add(BuildDateCard());
         root.Controls.Add(BuildReminder());
-        root.Controls.Add(BuildPrepHeader());
-        root.Controls.Add(BuildSourceCard(_panCheck, "판매박사 전표",
-            "판매박사 DB에서 그달 1일부터 정산 대상일까지 세븐일레븐 판매 전표를 가져옵니다. 실행할 때마다 메인 PC DB를 먼저 가져와요.", _panMeta, _panState, null));
-        root.Controls.Add(BuildSourceCard(_sevCheck, "세븐일레븐 입고 · 반품",
-            "파트너포탈 [직납 입고 내역 조정]에서 그달 1일부터 오늘까지(그달 말일까지) 입고 · 반품을 자동으로 내려받습니다.", _sevMeta, _sevState, _connTest));
-        root.Controls.Add(_progress);   // 실행 중에만 보임(끝난 뒤에는 마지막 상태 유지)
+        root.Controls.Add(BuildSourcesCard());
+        root.Controls.Add(_progress);   // 실행 전에는 진행 순서를, 실행 중·후에는 단계별 상태를 보여 줌
         root.Controls.Add(BuildBottomBar());
 
         // 화면 폭에 맞춰 늘어나되 MaxW를 넘지 않게
@@ -96,139 +102,186 @@ public sealed class DailyCloseView : UserControl
         Controls.Add(root);
     }
 
-    private Control BuildHero()
+    private static Control BuildHeader()
     {
-        var hero = new TableLayoutPanel { Height = 124, ColumnCount = 2, RowCount = 1, Margin = new Padding(0, 0, 0, 10) };
-        hero.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        hero.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var flow = new FlowLayoutPanel { Height = 70, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(0, 0, 0, 8) };
+        flow.Controls.Add(new Label { Text = "세븐일레븐 입고와 판매박사 전표를 맞춰 봐요", AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 0, 0, 2) });
+        flow.Controls.Add(new Label { Text = "일정산 수행", AutoSize = true, Font = AppStyle.PageTitle(), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0) });
+        return flow;
+    }
 
-        var left = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Anchor = AnchorStyles.Left | AnchorStyles.Bottom, Margin = new Padding(0) };
-        left.Controls.Add(new Label { Text = "정산 대상일 (기본은 어제)", AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(2, 0, 0, 0) });
+    /// <summary>① 정산할 날짜 : 큰 날짜 + 이동 버튼, 아래에 정산 기간 표(판매박사 출고일 · 세븐 입고일 · 정산하는 날).</summary>
+    private Control BuildDateCard()
+    {
+        var card = AntdKit.Card(178, new Padding(22, 16, 22, 18));
+        var grid = AntdKit.CardLayout(3, 2);
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 46));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 62));
+
+        grid.Controls.Add(new StepBadge(1) { Anchor = AnchorStyles.Left }, 0, 0);
+
+        var left = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Anchor = AnchorStyles.Left, Margin = new Padding(0) };
+        left.Controls.Add(new Label { Text = "정산할 날짜 (기본은 어제)", AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(2, 0, 0, 0) });
         left.Controls.Add(_dateBig);
-        var chips = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = new Padding(0, 8, 0, 0) };
-        _chipBase.Margin = new Padding(0, 0, 8, 0);
-        _chipPan.Margin = new Padding(0, 0, 8, 0);
-        _chipSev.Margin = new Padding(0);
-        chips.Controls.Add(_chipBase);
-        chips.Controls.Add(_chipPan);
-        chips.Controls.Add(_chipSev);
-        left.Controls.Add(chips);
-        hero.Controls.Add(left, 0, 0);
+        grid.Controls.Add(left, 1, 0);
 
-        var nav = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Anchor = AnchorStyles.Right | AnchorStyles.Bottom, Margin = new Padding(0, 0, 0, 10) };
-        var prev = AppStyle.SecondaryButton(((char)0xE76B).ToString()); prev.Width = 38; prev.Height = 34; prev.Font = AppStyle.IconFont(10f); prev.Margin = new Padding(0, 0, 8, 0);
-        var next = AppStyle.SecondaryButton(((char)0xE76C).ToString()); next.Width = 38; next.Height = 34; next.Font = AppStyle.IconFont(10f); next.Margin = new Padding(8, 0, 0, 0);
-        prev.Click += (_, _) => _date.Value = _date.Value.AddDays(-1);
-        next.Click += (_, _) => { if (_date.Value.Date < _date.MaxDate.Date) _date.Value = _date.Value.AddDays(1); };
-        _date.Margin = new Padding(0, 4, 0, 0);
+        var nav = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Anchor = AnchorStyles.Right, Margin = new Padding(0) };
+        var prev = AntdKit.Secondary(((char)0xE76B).ToString()); prev.Size = new Size(44, 40); prev.Font = AppStyle.IconFont(10f); prev.Margin = new Padding(0, 0, 8, 0);
+        var next = AntdKit.Secondary(((char)0xE76C).ToString()); next.Size = new Size(44, 40); next.Font = AppStyle.IconFont(10f); next.Margin = new Padding(8, 0, 0, 0);
+        prev.Click += (_, _) => _date.Value = SelectedDate.AddDays(-1);
+        next.Click += (_, _) => { if (SelectedDate < MaxTarget) _date.Value = SelectedDate.AddDays(1); };
+        _date.Margin = new Padding(0);
         nav.Controls.Add(prev);
         nav.Controls.Add(_date);
         nav.Controls.Add(next);
-        hero.Controls.Add(nav, 1, 0);
-        return hero;
-    }
+        grid.Controls.Add(nav, 2, 0);
 
-    private Control BuildReminder()
-    {
-        var card = new Card { Height = 70, Margin = new Padding(0, 0, 0, 22), Padding = new Padding(18, 12, 18, 12), Radius = 10 };
-        card.FillColor = AppStyle.AttnBg;
-        card.EdgeColor = AppStyle.AttnBorder;
-        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, Margin = new Padding(0) };
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 30));
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
-        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
-        var icon = new Label { Text = ((char)0xE7BA).ToString(), Font = AppStyle.IconFont(13f), ForeColor = AppStyle.Attn, Dock = DockStyle.Fill, TextAlign = ContentAlignment.TopLeft, Margin = new Padding(0, 2, 0, 0) };
-        grid.Controls.Add(icon, 0, 0);
-        grid.SetRowSpan(icon, 2);
-        grid.Controls.Add(new Label { Text = "시작 전에 확인하세요", Dock = DockStyle.Fill, TextAlign = ContentAlignment.BottomLeft, Font = AppStyle.Font(10.5f, true), ForeColor = AppStyle.Attn, Margin = new Padding(0) }, 1, 0);
-        grid.Controls.Add(new Label { Text = "수정된 거래명세서대로 메인 PC 판매박사 전표를 먼저 고쳐 두셨나요? 고친 다음에 정산해야 결과가 맞습니다.", Dock = DockStyle.Fill, TextAlign = ContentAlignment.TopLeft, AutoEllipsis = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 2, 0, 0) }, 1, 1);
+        _period.Dock = DockStyle.Fill;
+        _period.Margin = new Padding(0, 4, 0, 0);
+        grid.Controls.Add(_period, 1, 1);
+        grid.SetColumnSpan(_period, 2);
+
         card.Controls.Add(grid);
         return card;
     }
 
-    private Control BuildPrepHeader() =>
-        new Label { Text = "자료 준비", AutoSize = true, Font = AppStyle.Section(), ForeColor = AppStyle.TextPrimary, Margin = new Padding(2, 0, 0, 10) };
-
-    private Control BuildSourceCard(StatusDot check, string title, string desc, Label meta, Pill state, Button? action)
+    /// <summary>② 시작 전 확인 : 체크 항목 모양의 안내(실행을 막지는 않음).</summary>
+    private Control BuildReminder()
     {
-        var card = new Card { Height = 104, Margin = new Padding(0, 0, 0, 12), Padding = new Padding(18, 14, 18, 14) };
+        var card = AntdKit.Card(96, new Padding(22, 14, 22, 12));
+        var grid = AntdKit.CardLayout(2, 2);
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 46));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));   // AntdUI 체크는 글자보다 키가 커서 칸을 넉넉히
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        var badge = new StepBadge(2) { Anchor = AnchorStyles.Left };
+        grid.Controls.Add(badge, 0, 0);
+        grid.SetRowSpan(badge, 2);
+        var check = new AntdUI.Checkbox
+        {
+            Text = "메인 PC 판매박사 전표를 먼저 고쳐 두었어요", AutoSize = true, Anchor = AnchorStyles.Left | AnchorStyles.Bottom,
+            Font = AppStyle.Font(11.5f, true), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0), Cursor = Cursors.Hand,
+        };
+        grid.Controls.Add(check, 1, 0);
+        grid.Controls.Add(new Label
+        {
+            Text = "수정된 거래명세서대로 고친 다음에 정산해야 결과가 맞아요.", Dock = DockStyle.Fill, TextAlign = ContentAlignment.TopLeft,
+            AutoEllipsis = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Padding = new Padding(28, 2, 0, 0), Margin = new Padding(0),
+        }, 1, 1);
+        card.Controls.Add(grid);
+        return card;
+    }
 
-        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 3, Margin = new Padding(0) };
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 52));   // 상태 아이콘
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));   // 본문
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));       // 상태/버튼
-        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
-        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+    /// <summary>③ 자료 확인 : 판매박사 전표 · 세븐 입고·반품 두 줄(상태 배지, 연결 테스트).</summary>
+    private Control BuildSourcesCard()
+    {
+        var card = AntdKit.Card(228, new Padding(22, 14, 22, 8));
+        var grid = AntdKit.CardLayout(2, 4);
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 46));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 1));
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+
+        grid.Controls.Add(new StepBadge(3) { Anchor = AnchorStyles.Left }, 0, 0);
+        var head = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Anchor = AnchorStyles.Left, Margin = new Padding(0) };
+        head.Controls.Add(new Label { Text = "자료 확인", AutoSize = true, Font = AppStyle.Section(), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0) });
+        head.Controls.Add(new Label { Text = "실행하면 자동으로 가져와요", AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(10, 3, 0, 0) });
+        grid.Controls.Add(head, 1, 0);
+
+        grid.Controls.Add(SourceRow("판매박사 전표",
+            "판매박사 DB에서 그달 1일부터 정산할 날짜까지 세븐일레븐 전표를 읽어요. 실행할 때마다 메인 PC DB를 먼저 가져와요.",
+            _panMeta, _panState, null), 1, 1);
+        grid.Controls.Add(new Panel { Dock = DockStyle.Fill, BackColor = AppStyle.Divider, Margin = new Padding(0) }, 1, 2);
+        grid.Controls.Add(SourceRow("세븐일레븐 입고 · 반품",
+            "파트너포탈 [직납 입고 내역 조정]에서 그달 1일부터 오늘까지(그달 말일까지) 입고 · 반품을 내려받아요.",
+            _sevMeta, _sevState, _connTest), 1, 3);
+
+        card.Controls.Add(grid);
+        return card;
+    }
+
+    private static Control SourceRow(string title, string desc, Label meta, AntdUI.Tag state, AntdUI.Button? action)
+    {
+        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 3, Margin = new Padding(0), Padding = new Padding(0, 8, 0, 8), BackColor = AppStyle.CardBg };
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));   // 연결 테스트
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));   // 상태 배지
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
         grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        check.Anchor = AnchorStyles.Left;
-        check.Margin = new Padding(0);
-        grid.Controls.Add(check, 0, 0);
-        grid.SetRowSpan(check, 3);
-
-        grid.Controls.Add(new Label { Text = title, AutoSize = true, Font = AppStyle.Font(12f, true), ForeColor = AppStyle.TextPrimary, Anchor = AnchorStyles.Left, Margin = new Padding(0) }, 1, 0);
-        grid.Controls.Add(new Label { Text = desc, Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0) }, 1, 1);
+        grid.Controls.Add(new Label { Text = title, AutoSize = true, Font = AppStyle.Font(12f, true), ForeColor = AppStyle.TextPrimary, Anchor = AnchorStyles.Left, Margin = new Padding(0) }, 0, 0);
+        grid.Controls.Add(new Label { Text = desc, Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0) }, 0, 1);
         meta.Anchor = AnchorStyles.Left | AnchorStyles.Top;
         meta.Margin = new Padding(0, 2, 0, 0);
-        grid.Controls.Add(meta, 1, 2);
+        grid.Controls.Add(meta, 0, 2);
 
+        if (action is not null)
+        {
+            action.AutoSize = false; action.Size = new Size(120, 40); action.Anchor = AnchorStyles.Right; action.Margin = new Padding(12, 0, 0, 0);
+            grid.Controls.Add(action, 1, 0);
+            grid.SetRowSpan(action, 3);
+        }
         state.Anchor = AnchorStyles.Right;
         state.Margin = new Padding(12, 0, 0, 0);
         grid.Controls.Add(state, 2, 0);
-        if (action is not null)
-        {
-            action.AutoSize = false; action.Width = 120; action.Height = 34; action.Anchor = AnchorStyles.Right; action.Margin = new Padding(12, 4, 0, 0);
-            grid.Controls.Add(action, 2, 1);
-            grid.SetRowSpan(action, 2);
-        }
-
-        card.Controls.Add(grid);
-        return card;
+        grid.SetRowSpan(state, 3);
+        return grid;
     }
 
     private Control BuildBottomBar()
     {
-        var grid = new TableLayoutPanel { Height = 76, ColumnCount = 2, RowCount = 1, Margin = new Padding(0, 6, 0, 0) };
+        var grid = new TableLayoutPanel { Height = 76, ColumnCount = 2, RowCount = 1, Margin = new Padding(0, 0, 0, 0) };
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         var left = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Anchor = AnchorStyles.Left, Margin = new Padding(2, 0, 0, 0) };
-        _bottomHint.Text = ""; // 처음에는 비워 두고, 실행 중 진행 상황·결과만 보여 준다
+        _bottomHint.Text = ""; // 날짜 안내, 실행 중 진행 상황·결과를 보여 준다
         _bottomHint.Margin = new Padding(0, 0, 0, 6);
         left.Controls.Add(_bottomHint);
         grid.Controls.Add(left, 0, 0);
 
-        _run.AutoSize = false; _run.Width = 220; _run.Height = 52; _run.Font = AppStyle.Font(12f, true); _run.Anchor = AnchorStyles.Right; _run.Margin = new Padding(0);
+        _run.IconSvg = PlaySvg;
+        _run.AutoSize = false; _run.Size = new Size(230, 56); _run.Font = AppStyle.Font(13f, true); _run.Anchor = AnchorStyles.Right; _run.Margin = new Padding(0);
         grid.Controls.Add(_run, 1, 0);
         return grid;
     }
 
+    /// <summary>고른 정산 대상일(날짜만). 값이 비어 있으면 직전에 고른 날짜.</summary>
+    private DateTime SelectedDate => (_date.Value ?? _lastDate).Date;
+
+    /// <summary>고를 수 있는 마지막 날(어제).</summary>
+    private DateTime MaxTarget => (_date.MaxDate ?? DateTime.Today.AddDays(-1)).Date;
+
+    /// <summary>실행 버튼의 재생 모양 아이콘(AntdUI는 글자색으로 칠함).</summary>
+    private const string PlaySvg = "<svg viewBox=\"0 0 24 24\"><path d=\"M7 4.5v15l12.5-7.5z\"/></svg>";
+
     private void UpdateHero()
     {
-        var d = DateOnly.FromDateTime(_date.Value.Date);
-        var dow = d.DayOfWeek switch
-        {
-            DayOfWeek.Monday => "월", DayOfWeek.Tuesday => "화", DayOfWeek.Wednesday => "수",
-            DayOfWeek.Thursday => "목", DayOfWeek.Friday => "금", DayOfWeek.Saturday => "토", _ => "일",
-        };
-        _dateBig.Text = $"{d.Month}월 {d.Day}일 ({dow})";
+        var d = DateOnly.FromDateTime(SelectedDate);
+        _dateBig.Text = $"{d.Month}월 {d.Day}일 ({DowText(d)})";
 
         // 고른 날짜가 곧 기준 출고일. 그 날 전표가 없으면 실행할 때 마지막 전표 날로 바꿀지 묻는다
         var p = ExpectedPeriod(d);
         var today = DateOnly.FromDateTime(DateTime.Today);
-        _chipBase.Set("정산하는 날", $"{today:M/d} ({DowText(today)}) 오늘");
-        _chipPan.Set("판매박사 출고일", $"{p.PanFrom:M/d} ~ {p.PanTo:M/d}");
-        _chipSev.Set("세븐 입고일", $"{p.SevFrom:M/d} ~ {p.SevTo:M/d}");
+        _period.Set(0, "판매박사 출고일", $"{p.PanFrom:M/d} ~ {p.PanTo:M/d}");
+        _period.Set(1, "세븐 입고일", $"{p.SevFrom:M/d} ~ {p.SevTo:M/d}");
+        _period.Set(2, "정산하는 날", $"{today:M/d} ({DowText(today)}) 오늘");
+        if (!_running) _bottomHint.Text = $"{d.Month}월 {d.Day}일 기준으로 정산해요. 끝나면 결과 화면이 열려요.";
     }
 
-    /// <summary>실행 뒤 실제 정산 기간으로 칩을 채운다.</summary>
+    /// <summary>실행 뒤 실제 정산 기간으로 표를 채운다(마지막 전표 날로 바꿨을 수 있음).</summary>
     private void ShowPeriod(ClosePeriod p)
     {
-        _chipBase.Set("정산 대상일", $"{p.BaseShipDate:M/d} ({DowText(p.BaseShipDate)})");
-        _chipPan.Set("판매박사 출고일", $"{p.PanFrom:M/d} ~ {p.PanTo:M/d}");
-        _chipSev.Set("세븐 입고일", $"{p.SevFrom:M/d} ~ {p.SevTo:M/d}");
+        _period.Set(0, "판매박사 출고일", $"{p.PanFrom:M/d} ~ {p.PanTo:M/d}");
+        _period.Set(1, "세븐 입고일", $"{p.SevFrom:M/d} ~ {p.SevTo:M/d}");
+        _period.Set(2, "정산 대상일", $"{p.BaseShipDate:M/d} ({DowText(p.BaseShipDate)})");
     }
 
     private static string DowText(DateOnly d) => d.DayOfWeek switch
@@ -237,32 +290,49 @@ public sealed class DailyCloseView : UserControl
         DayOfWeek.Thursday => "목", DayOfWeek.Friday => "금", DayOfWeek.Saturday => "토", _ => "일",
     };
 
-    /// <summary>
-    /// 정산 기간 칩 : 둥근 테두리 상자 안에 색 점 + 항목 이름(회색) + 값(굵게).
-    /// pending이면 값을 흐리게 보여 준다(실행 전이라 아직 모르는 값).
-    /// </summary>
-    private sealed class InfoChip : Control
+    /// <summary>단계 번호(초록 원 안 흰 숫자).</summary>
+    private sealed class StepBadge : Control
     {
-        private readonly Color _accent;
-        private string _caption = "", _value = "";
-        private bool _pending;
-        private static readonly Font CaptionFont = AppStyle.Font(9.5f);
-        private static readonly Font ValueFont = AppStyle.Font(10.5f, true);
-
-        public InfoChip(Color accent)
+        private readonly int _n;
+        public StepBadge(int n)
         {
-            _accent = accent;
+            _n = n;
+            Size = new Size(30, 30);
+            Margin = new Padding(0);
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint
                 | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            Height = 32;
         }
 
-        public void Set(string caption, string value, bool pending = false)
+        protected override void OnPaint(PaintEventArgs e)
         {
-            _caption = caption; _value = value; _pending = pending;
-            var cw = TextRenderer.MeasureText(caption, CaptionFont).Width;
-            var vw = TextRenderer.MeasureText(value, pending ? CaptionFont : ValueFont).Width;
-            Width = 14 + 8 + 6 + cw + 4 + vw + 12;
+            var g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.Clear(AppStyle.BackOf(Parent));
+            using (var b = new SolidBrush(AppStyle.Pine)) g.FillEllipse(b, 0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+            TextRenderer.DrawText(g, _n.ToString(), AppStyle.Font(10.5f, true), ClientRectangle, Color.White,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        }
+    }
+
+    /// <summary>
+    /// 정산 기간 표 : 옅은 회색 바탕의 둥근 상자를 세 칸으로 나눠 항목 이름(회색)과 값(굵게)을 보여 준다.
+    /// (전에는 색 점이 붙은 칩 세 개였음 — 무채색 한 줄로 정리)
+    /// </summary>
+    private sealed class PeriodTable : Control
+    {
+        private readonly (string Caption, string Value)[] _cells = [("", ""), ("", ""), ("", "")];
+        private static readonly Font CaptionFont = AppStyle.Font(9.5f);
+        private static readonly Font ValueFont = AppStyle.Font(12f, true);
+
+        public PeriodTable()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint
+                | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        }
+
+        public void Set(int index, string caption, string value)
+        {
+            _cells[index] = (caption, value);
             Invalidate();
         }
 
@@ -271,21 +341,24 @@ public sealed class DailyCloseView : UserControl
             var g = e.Graphics;
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             g.Clear(AppStyle.BackOf(Parent));
-            var box = new Rectangle(0, 0, Width - 1, Height - 1);
-            using (var path = AppStyle.RoundedPath(box, Height / 2))
+            var box = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+            using (var path = AppStyle.RoundedPath(box, 10))
             {
-                using (var b = new SolidBrush(AppStyle.CardBg)) g.FillPath(b, path);
-                using (var p = new Pen(AppStyle.CardBorder)) g.DrawPath(p, path);
+                using (var b = new SolidBrush(Color.FromArgb(0xFA, 0xFB, 0xFA))) g.FillPath(b, path);
+                using (var p = new Pen(AppStyle.Divider)) g.DrawPath(p, path);
             }
-            using (var dot = new SolidBrush(_accent)) g.FillEllipse(dot, 14, Height / 2 - 4, 8, 8);
-            int x = 14 + 8 + 6;
-            var cw = TextRenderer.MeasureText(g, _caption, CaptionFont).Width;
-            TextRenderer.DrawText(g, _caption, CaptionFont, new Rectangle(x, 0, cw + 2, Height), AppStyle.TextSecondary,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
-            x += cw + 4;
-            TextRenderer.DrawText(g, _value, _pending ? CaptionFont : ValueFont, new Rectangle(x, 0, Width - x - 8, Height),
-                _pending ? AppStyle.Faint : AppStyle.TextPrimary,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+            float cw = (Width - 1) / 3f;
+            using var line = new Pen(AppStyle.Divider);
+            for (int i = 0; i < 3; i++)
+            {
+                int x = (int)(i * cw);
+                if (i > 0) g.DrawLine(line, x, 1, x, Height - 2);
+                var (cap, val) = _cells[i];
+                TextRenderer.DrawText(g, cap, CaptionFont, new Rectangle(x + 16, 8, (int)cw - 20, 20), AppStyle.TextSecondary,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+                TextRenderer.DrawText(g, val, ValueFont, new Rectangle(x + 16, 28, (int)cw - 20, 24), AppStyle.TextPrimary,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+            }
         }
     }
 
@@ -300,76 +373,38 @@ public sealed class DailyCloseView : UserControl
     {
         if (_useExcel)
         {
-            SetState(_panCheck, _panState, SourceState.Excel, "엑셀 사용");
+            SetState(_panState, SourceState.Excel, "엑셀 사용");
             _panMeta.Text = "넣는곳 폴더의 판매박사 엑셀을 사용합니다.";
-            SetState(_sevCheck, _sevState, SourceState.Excel, "엑셀 사용");
+            SetState(_sevState, SourceState.Excel, "엑셀 사용");
             _sevMeta.Text = "넣는곳 폴더의 세븐일레븐 엑셀을 사용합니다.";
         }
         else
         {
             var dbPath = _host.ResolvePanmaeDbPath();
             bool dbOk = !string.IsNullOrWhiteSpace(dbPath) && File.Exists(dbPath);
-            SetState(_panCheck, _panState, dbOk ? SourceState.Ready : SourceState.Problem, dbOk ? "준비됨" : "설정 필요");
+            SetState(_panState, dbOk ? SourceState.Ready : SourceState.Problem, dbOk ? "준비됨" : "설정 필요");
             _panMeta.Text = dbOk
                 ? $"DB 수정 {File.GetLastWriteTime(dbPath!):M월 d일 HH:mm} · {Path.GetFileName(dbPath)}"
                 : "판매박사 DB 경로가 없습니다. 설정에서 확인하세요.";
 
             var id = _host.Settings.Get(SettingsRepository.KeyPortalId);
             bool sevOk = !string.IsNullOrWhiteSpace(id) && _host.Settings.HasPortalPassword();
-            SetState(_sevCheck, _sevState, sevOk ? SourceState.Ready : SourceState.Problem, sevOk ? "준비됨" : "설정 필요");
+            SetState(_sevState, sevOk ? SourceState.Ready : SourceState.Problem, sevOk ? "준비됨" : "설정 필요");
             _sevMeta.Text = sevOk ? $"저장된 계정으로 자동 로그인 · 아이디 {id}" : "포탈 아이디/비밀번호가 없습니다. 설정에서 입력하세요.";
         }
     }
 
     private enum SourceState { Ready, Problem, Excel }
 
-    private static void SetState(StatusDot check, Pill state, SourceState s, string text)
+    private static void SetState(AntdUI.Tag state, SourceState s, string text)
     {
-        switch (s)
+        state.Text = text;
+        state.Type = s switch
         {
-            case SourceState.Ready:
-                check.Set(0xE73E, AppStyle.OkGreenText, AppStyle.OkGreenBg);
-                state.Set(text, AppStyle.OkGreenText, AppStyle.OkGreenBg);
-                break;
-            case SourceState.Problem:
-                check.Set(0xE783, AppStyle.CheckRedText, AppStyle.CheckRedBg);
-                state.Set(text, AppStyle.CheckRedText, AppStyle.CheckRedBg);
-                break;
-            default:
-                check.Set(0xE8A5, AppStyle.TextSecondary, AppStyle.Subtle);
-                state.Set(text, AppStyle.TextSecondary, AppStyle.Subtle);
-                break;
-        }
-    }
-
-    /// <summary>자료 카드 왼쪽의 둥근 상태 아이콘(연한 원 + 아이콘 글자).</summary>
-    private sealed class StatusDot : Control
-    {
-        private string _glyph = "";
-        private Color _fill = AppStyle.Subtle;
-
-        public StatusDot()
-        {
-            Size = new Size(38, 38);
-            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint
-                | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-        }
-
-        public void Set(int codePoint, Color fore, Color fill)
-        {
-            _glyph = ((char)codePoint).ToString(); ForeColor = fore; _fill = fill; Invalidate();
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            var g = e.Graphics;
-            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            g.Clear(AppStyle.BackOf(Parent));
-            using (var b = new SolidBrush(_fill)) g.FillEllipse(b, 0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-            using var f = AppStyle.IconFont(12f);
-            TextRenderer.DrawText(g, _glyph, f, ClientRectangle, ForeColor,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-        }
+            SourceState.Ready => AntdUI.TTypeMini.Success,
+            SourceState.Problem => AntdUI.TTypeMini.Error,
+            _ => AntdUI.TTypeMini.Default,
+        };
     }
 
     /// <summary>
@@ -385,7 +420,7 @@ public sealed class DailyCloseView : UserControl
             return;
         }
 
-        var expected = ExpectedPeriod(DateOnly.FromDateTime(_date.Value.Date));
+        var expected = ExpectedPeriod(DateOnly.FromDateTime(SelectedDate));
         var (from, to) = (expected.SevFrom, expected.SevTo);
         var folderDate = expected.BaseShipDate;
         var portalPath = PlaywrightSevenDownloader.PortalExcelPath(_host.DataRootDir, folderDate, from, to);
@@ -394,6 +429,7 @@ public sealed class DailyCloseView : UserControl
         _connTest.Enabled = false;
         _run.Enabled = false;
         _connTest.Text = "확인 중...";
+        _connTest.Loading = true;
         _bottomHint.Text = $"파트너포탈에서 {from:M월 d일} ~ {to:M월 d일} 자료를 받는 중입니다... (30초~1분)";
         try
         {
@@ -427,6 +463,7 @@ public sealed class DailyCloseView : UserControl
         finally
         {
             _connTest.Text = oldText;
+            _connTest.Loading = false;
             _connTest.Enabled = true;
             _run.Enabled = true;
         }
@@ -510,7 +547,7 @@ public sealed class DailyCloseView : UserControl
 
     private async void OnRun(object? sender, EventArgs e)
     {
-        var target = DateOnly.FromDateTime(_date.Value.Date);
+        var target = DateOnly.FromDateTime(SelectedDate);
         var today = DateOnly.FromDateTime(DateTime.Today);   // 정산일 = 실행하는 날
         var mode = _useExcel ? "엑셀 직접 넣기" : _host.IsDevelopment ? "자동(개발 모드)" : "자동";
         _host.Log.Info($"===== 일정산 실행 버튼: 정산 대상일 {target:yyyy-MM-dd}({target.DayOfWeek}), 정산일(오늘) {today:yyyy-MM-dd}, 방식 {mode} =====");
@@ -524,8 +561,10 @@ public sealed class DailyCloseView : UserControl
 
         _run.Enabled = false;
         _connTest.Enabled = false;
+        _running = true;
         var runText = _run.Text;
         _run.Text = "처리 중...";
+        _run.Loading = true;
         _progress.Start();
         int current = StepPull; // 실패 표시용: 지금 진행 중인 단계
         void Begin(int step, string detail)
@@ -587,15 +626,14 @@ public sealed class DailyCloseView : UserControl
             var period = new ClosePeriod(today, baseDate);
             var pan = allPan.Where(r => period.InPan(r.Date)).ToList();
             _host.Log.Info($"정산 기간: {period.Describe()} · 판매박사 전표 {pan.Count}건, 합계 {pan.Sum(r => r.Amount):N0}원");
-            int panSeven = pan.Count(p => ReconcileEngine.IncludeVendor(p.Vendor));
+            int panSeven = pan.Count(p => ReconcileRules.IncludeVendor(p.Vendor));
             _progress.Done(StepPan,
                 $"정산 대상일 {period.BaseShipDate:M/d} · 출고일 {period.PanFrom:M/d}~{period.PanTo:M/d} 전표 {panSeven}건");
             ShowPeriod(period);
 
-            // 덮어쓸 결과·포탈 엑셀이 열려 있으면 오래 기다리기 전에 바로 안내
-            var resultPaths = new DailyCloseService(_host.Db, _host.DataRootDir, _host.Log).ResultExcelPaths(period);
+            // 덮어쓸 포탈 엑셀이 열려 있으면 오래 기다리기 전에 바로 안내
             var portalPath = PlaywrightSevenDownloader.PortalExcelPath(_host.DataRootDir, period.BaseShipDate, period.SevFrom, period.SevTo);
-            if (!CheckFilesClosed(_useExcel ? [.. resultPaths] : [.. resultPaths, portalPath]))
+            if (!_useExcel && !CheckFilesClosed([portalPath]))
             {
                 Stop("열려 있는 엑셀을 닫은 뒤 다시 실행해 주세요");
                 return;
@@ -613,11 +651,27 @@ public sealed class DailyCloseView : UserControl
             _progress.Done(StepSev, $"입고일 {period.SevFrom:M/d}~{period.SevTo:M/d} · 입고 {inCnt}건 · 반품 {rtCnt}건");
 
             // 4) 대사 · 결과 저장
-            Begin(StepClose, "판매박사와 세븐 금액을 행 단위로 맞춰 보고 결과 엑셀을 만드는 중...");
+            Begin(StepClose, "판매박사와 세븐 금액을 행 단위로 맞춰 보고 결과를 저장하는 중...");
             var output = await Task.Run(() =>
-                new DailyCloseService(_host.Db, _host.DataRootDir, _host.Log).Run(period, pan, sev, panmaeTime));
+                new DailyCloseService(_host.Db, _host.Log).Run(period, pan, sev, panmaeTime));
             var sum = output.Result.Summary;
             _progress.Done(StepClose, $"전체 {sum.Total}건 · 확인 필요 {sum.CheckCount}건");
+
+            // 5) 확인 필요 건의 품목(판매박사 전표 품목 + 세븐 포탈 [입고 및 조정] 목록, 조회만)을 저장 → 결과 화면 상세 창.
+            //    못 받아도 일정산은 성공으로 끝낸다(상세 창에 "받지 못함"으로 보임)
+            if (_useExcel) _progress.Skip(StepDetail, "엑셀 직접 넣기라 건너뜀");
+            else if (sum.CheckCount == 0) _progress.Skip(StepDetail, "확인 필요 건이 없어 건너뜀");
+            else
+            {
+                Begin(StepDetail, "확인 필요 건의 품목을 받는 중...");
+                var detailStep = new Progress<string>(s =>
+                {
+                    _progress.Detail(StepDetail, s);
+                    _bottomHint.Text = $"확인 필요 건 품목 · {s}";
+                });
+                var detailText = await Task.Run(() => SaveDetailsAsync(output.Result.Rows, detailStep));
+                _progress.Done(StepDetail, detailText);
+            }
             _progress.Finish(true, "일정산을 마쳤어요");
             _bottomHint.Text = $"완료 — 확인 필요 {sum.CheckCount}건";
             _shell.ShowDailyCloseResult(period.BaseShipDate, output);
@@ -633,9 +687,11 @@ public sealed class DailyCloseView : UserControl
         }
         finally
         {
+            _running = false;
             _run.Enabled = true;
             _connTest.Enabled = true;
             _run.Text = runText;
+            _run.Loading = false;
         }
     }
 
@@ -663,7 +719,7 @@ public sealed class DailyCloseView : UserControl
             throw new ReconcileException("판매박사 자료 엑셀이 여러 개입니다.\n이번 정산 대상 1개만 남겨 주세요.");
         var all = ExcelInputReader.ReadPan(scan.pan[0]);
         _host.Log.Info($"넣는곳 판매박사 엑셀 읽음: {all.Count}행");
-        var seven = all.Where(r => !string.IsNullOrWhiteSpace(r.StoreName) && ReconcileEngine.IncludeVendor(r.Vendor));
+        var seven = all.Where(r => !string.IsNullOrWhiteSpace(r.StoreName) && ReconcileRules.IncludeVendor(r.Vendor));
         if (ClosePeriod.LastShipDateOnOrBefore(seven.Select(r => r.Date), target) is not { } b)
             throw new ReconcileException(
                 $"판매박사 엑셀에 정산 대상일({target:M월 d일})까지의 세븐일레븐 전표가 없습니다.\n" +
@@ -692,6 +748,73 @@ public sealed class DailyCloseView : UserControl
         return rows;
     }
 
+    /// <summary>세븐 품목을 받을 최대 건수(점포 × 입고일). 넘으면 나머지는 상세 창에서 "받지 않음"으로 보임.</summary>
+    private const int MaxDetailFetch = 80;
+
+    /// <summary>
+    /// 확인 필요 건의 품목을 받아 저장한다(결과 화면 상세 창용). 예외를 밖으로 던지지 않고 결과 설명 글을 돌려준다.
+    /// 판매박사 : 이 PC DB에서 전표 품목. 세븐 : 포탈 [입고 및 조정] 목록(조회만, 점포 × 입고일 1번에 입고·반품 품목 모두).
+    /// </summary>
+    private async Task<string> SaveDetailsAsync(IReadOnlyList<ReconcileRow> rows, IProgress<string> progress)
+    {
+        var repo = new CloseDetailRepository(_host.Db);
+        var (panWants, sevWants) = CloseDetailBuilder.Targets(rows);
+        var parts = new List<string>();
+
+        try
+        {
+            progress.Report($"판매박사 품목 읽는 중 ({panWants.Count}건)...");
+            var pan = new PanmaeItemReader(_host.CreatePanmaeOptions(), _host.Log).ReadStoreDays(panWants);
+            repo.SavePan(pan, DateTime.Now);
+            parts.Add($"판매박사 {pan.Count}건");
+        }
+        catch (Exception ex)
+        {
+            _host.Log.Warn($"확인 필요 건 판매박사 품목 저장 실패: {ex.Message.Replace('\n', ' ')}");
+            parts.Add("판매박사 품목 못 읽음");
+        }
+
+        if (sevWants.Count == 0) return string.Join(" · ", parts);
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        var targets = sevWants.Take(MaxDetailFetch).ToList();
+        var got = new List<SevDayItems>();
+        try
+        {
+            progress.Report("파트너포탈 로그인 중...");
+            await using var client = await PortalWarhClient.OpenAsync(_host.Settings, _host.Log, new Progress<string>(s => progress.Report($"파트너포탈 · {s}...")));
+            int n = 0;
+            foreach (var (code, name, date) in targets)
+            {
+                progress.Report($"세븐 품목 받는 중 {++n}/{targets.Count} · {name} {date:M/d}");
+                try
+                {
+                    var list = await client.Api.RetrieveAsync(WarhQuery.ForDate(code, name, date, today));
+                    got.Add(new SevDayItems(code, date, true, "", DateTime.Now, list.Items));
+                }
+                catch (SevenDataException ex)
+                {
+                    got.Add(new SevDayItems(code, date, false, FirstLine(ex.Message), DateTime.Now, []));
+                    _host.Log.Warn($"세븐 품목 받기 실패: {code} {name} {date:yyyy-MM-dd} {ex.Message.Replace('\n', ' ')}");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            // 로그인 실패 등 : 받지 못한 건은 이유를 남긴다
+            _host.Log.Warn($"확인 필요 건 세븐 품목 받기 중단: {ex.Message.Replace('\n', ' ')}");
+            var done = got.Select(g => (SevenWarhApi.NormalizeStore(g.StoreCode), g.WarhDate)).ToHashSet();
+            foreach (var (code, _, date) in targets.Where(t => !done.Contains((SevenWarhApi.NormalizeStore(t.Item1), t.Item3))))
+                got.Add(new SevDayItems(code, date, false, "파트너포탈에 연결하지 못함 — " + FirstLine(ex.Message), DateTime.Now, []));
+        }
+        try { repo.SaveSev(got); }
+        catch (Exception ex) { _host.Log.Error("확인 필요 건 세븐 품목 저장", ex); }
+
+        int ok = got.Count(g => g.Ok);
+        parts.Add($"세븐 {ok}/{sevWants.Count}건" + (sevWants.Count > MaxDetailFetch ? $" (최대 {MaxDetailFetch}건까지)" : ""));
+        _host.Log.Info($"확인 필요 건 품목 저장: {string.Join(", ", parts)}");
+        return string.Join(" · ", parts);
+    }
+
     private (List<string> pan, List<string> sev) ScanInbox()
     {
         var pan = new List<string>();
@@ -707,8 +830,7 @@ public sealed class DailyCloseView : UserControl
                 switch (ExcelInputReader.Detect(f))
                 {
                     case InputKind.Pan: pan.Add(f); break;
-                    case InputKind.Sev:
-                    case InputKind.SevStore: sev.Add(f); break;
+                    case InputKind.Sev: sev.Add(f); break;
                 }
             }
             catch { /* 무시 */ }

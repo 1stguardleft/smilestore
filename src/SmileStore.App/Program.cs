@@ -11,7 +11,30 @@ internal static class Program
     private const string SingleInstanceName = @"Local\SmileStore.App.SingleInstance";
 
     [STAThread]
-    private static void Main()
+    private static int Main(string[] args)
+    {
+        // 개발자 확인용 : 포탈 [입고 및 조정] 목록 조회만 (plan 10-1, 개발 모드에서만, 화면 없이 끝남)
+        if (args.Length > 0 && args[0] == Portal.PortalWarhCheckCommand.Arg)
+        {
+            try { return Portal.PortalWarhCheckCommand.Run(AppHost.Create(), args.Skip(1).ToList()); }
+            catch { return 2; }
+        }
+        if (args.Length > 0 && args[0] == Portal.PortalWarhCheckCommand.StockArg)
+        {
+            try { return Portal.PortalWarhCheckCommand.RunStock(AppHost.Create(), args.Skip(1).ToList()); }
+            catch { return 2; }
+        }
+        if (args.Length > 0 && args[0] == Portal.PortalWarhCheckCommand.PreviewArg)
+        {
+            try { return Portal.PortalWarhCheckCommand.RunPreview(AppHost.Create(), args.Skip(1).ToList()); }
+            catch { return 2; }
+        }
+
+        RunApp();
+        return 0;
+    }
+
+    private static void RunApp()
     {
         using var single = new Mutex(initiallyOwned: true, SingleInstanceName, out bool createdNew);
         if (!createdNew)

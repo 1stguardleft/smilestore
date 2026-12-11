@@ -18,6 +18,15 @@ public sealed class DbPullOptions
     /// <summary>백업 보관 개수(기본 30).</summary>
     public int KeepBackups { get; init; } = 30;
 
+    /// <summary>
+    /// 메인 PC 연결 확인에 기다리는 최대 시간(기본 5초). 메인 PC가 꺼졌거나 네트워크가 끊기면
+    /// Windows 공유 폴더 접근은 수십 초를 기다리므로, 먼저 이 시간 안에 파일 공유 포트(445) 연결을 확인한다.
+    /// </summary>
+    public TimeSpan ConnectTimeout { get; init; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>연결된 뒤 메인 PC DB 파일 확인에 기다리는 최대 시간(기본 15초).</summary>
+    public TimeSpan FileCheckTimeout { get; init; } = TimeSpan.FromSeconds(15);
+
     /// <summary>복사 버퍼 크기(기본 4MB).</summary>
     public int BufferSize { get; init; } = 4 * 1024 * 1024;
 }

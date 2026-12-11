@@ -19,6 +19,7 @@ public sealed class SettingsRepository
     public const string KeyPanmaeProcess = "panmae_process_name";  // 판매박사 실행 파일 이름(.exe 제외)
     public const string KeyBackupDir = "db_backup_dir";            // 판매박사 DB 백업 폴더
     public const string KeyKeepBackups = "db_backup_keep";         // 백업 보관 개수
+    public const string KeyOrderSafetyStock = "order_safety_stock"; // 발주서 출고 계산의 안전재고(품목마다 더할 개수, 기본 0)
     public const string KeyUseLocalDbOnPullFail = "pull_fail_use_local_db"; // "1"이면 메인 PC DB를 못 가져올 때 물어본 뒤 이 PC DB로 일정산(기본 꺼짐)
     public const string KeyDataRootDir = "data_root_dir";          // 넣는곳/완료 상위 폴더
     public const string KeyPortalId = "portal_id";                 // 파트너포탈 아이디

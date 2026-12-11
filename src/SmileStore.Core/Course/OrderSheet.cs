@@ -3,10 +3,23 @@ namespace SmileStore.Core.Course;
 /// <summary>발주서 한 매장 칸 (requirement 8.5).</summary>
 /// <param name="Name">발주서 표시 이름</param>
 /// <param name="Contact">연락처 줄 (판매박사 전화·휴대폰)</param>
-public sealed record OrderSheetStore(string Name, string Contact);
+public sealed record OrderSheetStore(string Name, string Contact)
+{
+    /// <summary>품목 순서(Items)대로 재고 칸에 찍을 값. 비어 있으면 빈 칸(손으로 적음).</summary>
+    public IReadOnlyList<string> Stock { get; init; } = [];
+
+    /// <summary>품목 순서(Items)대로 출고 칸에 찍을 값.</summary>
+    public IReadOnlyList<string> Out { get; init; } = [];
+
+    /// <summary>메모 칸에 찍을 글 (반품 + 매장 메모, 2026-12-11).</summary>
+    public string Memo { get; init; } = "";
+
+    public string StockAt(int i) => i < Stock.Count ? Stock[i] : "";
+    public string OutAt(int i) => i < Out.Count ? Out[i] : "";
+}
 
 /// <summary>
-/// 코스 1개의 발주서 (배송기사 × 요일, 그 날짜). 재고·출고 칸은 비워서 출력한다(2026-12-08 결정).
+/// 코스 1개의 발주서 (배송기사 × 요일, 그 날짜). 재고·출고·메모는 발주서 작성 화면에서 채운 값을 찍는다(2026-12-11, 비어 있으면 빈 칸).
 /// 엑셀(OrderSheetExcelWriter)과 바로 인쇄(App OrderSheetRenderer)가 같은 배치(OrderSheetLayout)를 쓴다.
 /// </summary>
 public sealed record OrderSheet(string Driver, DayOfWeek Day, DateOnly Date,

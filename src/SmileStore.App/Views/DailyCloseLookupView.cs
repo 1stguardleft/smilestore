@@ -1,31 +1,31 @@
+using SmileStore.App.Controls;
 using SmileStore.App.Forms;
 using SmileStore.Core.DailyClose;
-using SmileStore.Core.Excel;
 using SmileStore.Core.Reconcile;
+using SmileStore.Core.Storage;
 using RowCategory = SmileStore.App.Views.ResultsView.RowCategory;
 
 namespace SmileStore.App.Views;
 
 /// <summary>
-/// 일정산 조회 : 기간(시작 ~ 끝 날짜)과 상태를 고르면 그 기간의 날짜별 결과 엑셀(완료\yyyy-MM-dd\일정산결과_yyyy-MM-dd.xlsx)을
-/// 읽어 일정산 결과 화면과 똑같이 보여 준다. 여러 날짜면 합쳐서 한 표로 보여 준다.
-/// 확인메모 입력·삭제, 확인 완료 체크, 메모 엑셀 반영도 결과 화면과 같다(각 행은 원래 날짜 엑셀에 반영).
+/// 일정산 조회 : 기간(시작 ~ 끝 날짜)과 상태를 고르면 그 기간의 날짜별 결과를 프로그램 DB(SQLite)에서 읽어
+/// 일정산 결과 화면과 똑같이 보여 준다. 여러 날짜면 합쳐서 한 표로 보여 준다(2026-12-11 : 결과 엑셀 대신 DB).
+/// 확인메모 입력·삭제, 확인 완료 체크, 엑셀로 저장도 결과 화면과 같다(메모·확인 완료는 각 행의 원래 날짜로 저장).
 /// </summary>
 public sealed class DailyCloseLookupView : UserControl
 {
-    /// <summary>한 번에 볼 수 있는 최대 날짜 수(결과 엑셀을 하나씩 읽으므로 너무 길면 느려짐).</summary>
+    /// <summary>한 번에 볼 수 있는 최대 날짜 수(표가 너무 길어지지 않게).</summary>
     private const int MaxDays = 31;
 
     private readonly AppHost _host;
     private readonly MainForm _shell;
-    private readonly DailyCloseService _service;
     private readonly Panel _body = new() { Dock = DockStyle.Fill, BackColor = AppStyle.PageBg };
     private readonly FlowLayoutPanel _bar;
-    private readonly DateTimePicker _from = NewPicker();
-    private readonly DateTimePicker _to = NewPicker();
-    private readonly Button _status = AppStyle.SecondaryButton("상태");
+    private readonly DateBox _from = NewPicker();
+    private readonly DateBox _to = NewPicker();
+    private readonly AntdUI.Button _status = AppStyle.SecondaryButton("상태");
     private readonly ToolStripDropDown _statusDrop = new() { AutoClose = true, Padding = new Padding(0) };
-    private readonly Dictionary<RowCategory, CheckBox> _checks = new();
+    private readonly Dictionary<RowCategory, AntdUI.Checkbox> _checks = new();
     private bool _syncing;                 // 날짜·상태를 코드로 맞추는 중이면 다시 조회하지 않음
     private int _query;                    // 마지막 조회 번호(늦게 끝난 이전 조회 결과는 버림)
     private HashSet<RowCategory>? _cats;   // 고른 상태들(null = 처음 열 때 기본 : 확인 필요, 없으면 전체)
@@ -34,7 +34,6 @@ public sealed class DailyCloseLookupView : UserControl
     {
         _host = host;
         _shell = shell;
-        _service = new DailyCloseService(host.Db, host.DataRootDir, host.Log);
         BackColor = AppStyle.PageBg;
         _bar = BuildBar();
         Controls.Add(_body);
@@ -46,8 +45,7 @@ public sealed class DailyCloseLookupView : UserControl
         Load += (_, _) => ShowRange();
     }
 
-    private static DateTimePicker NewPicker() =>
-        new() { Format = DateTimePickerFormat.Custom, CustomFormat = "yyyy-MM-dd", Width = 132, Font = AppStyle.Font(11f), Margin = new Padding(0, 4, 0, 0) };
+    private static DateBox NewPicker() => new() { Margin = new Padding(0) };
 
     /// <summary>다른 화면에서 들어올 때 고른 기간을 다시 읽는다(그사이 일정산을 했을 수 있음).</summary>
     public void Reload()
@@ -136,7 +134,7 @@ public sealed class DailyCloseLookupView : UserControl
                 SetRange(v, v);
                 ShowRange();
             }
-            else Ui.Info(this, "아직 만들어진 일정산 결과 엑셀이 없어요.");
+            else Ui.Info(this, "아직 일정산 결과가 없어요.");
         };
         bar.Controls.Add(latestBtn);
 
@@ -165,7 +163,7 @@ public sealed class DailyCloseLookupView : UserControl
         };
         foreach (var c in ResultsView.AllCategories)
         {
-            var cb = new CheckBox { Text = ResultsView.CategoryText(c), AutoSize = true, Font = AppStyle.Font(11f), Margin = new Padding(0, 4, 0, 4) };
+            var cb = AntdKit.Check(ResultsView.CategoryText(c), 11f); cb.ForeColor = AppStyle.TextPrimary; cb.Margin = new Padding(0, 4, 0, 4);
             cb.CheckedChanged += (_, _) => OnStatusChecked();
             _checks[c] = cb;
             panel.Controls.Add(cb);
@@ -237,7 +235,7 @@ public sealed class DailyCloseLookupView : UserControl
         Text = text, AutoSize = true, Font = AppStyle.Font(10.5f, true), ForeColor = AppStyle.TextSecondary, Margin = margin,
     };
 
-    private static Button SmallButton(string text)
+    private static AntdUI.Button SmallButton(string text)
     {
         var b = AppStyle.SecondaryButton(text);
         b.AutoSize = false; b.Height = 34; AppStyle.FitWidth(b, 32);
@@ -257,20 +255,14 @@ public sealed class DailyCloseLookupView : UserControl
     /// <summary>상태 고르기를 결과 화면의 필터와 맞춘다(결과 화면 탭을 눌렀을 때).</summary>
     private void SyncStatus(IReadOnlySet<RowCategory> cats) => SetChecks(cats, notify: false);
 
-    /// <summary>완료 폴더에서 결과 엑셀이 있는 가장 최근 날짜(upTo 이후·오늘 이후는 제외).</summary>
+    /// <summary>결과가 있는 가장 최근 날짜(upTo 이후·오늘 이후는 제외). SQLite에서 찾는다.</summary>
     private DateOnly? LatestResultDay(DateOnly? upTo = null)
     {
         try
         {
-            var root = Path.Combine(_host.DataRootDir, "완료");
-            if (!Directory.Exists(root)) return null;
             var today = DateOnly.FromDateTime(DateTime.Today);
             var limit = upTo is { } u && u < today ? u : today;
-            return Directory.GetDirectories(root)
-                .Select(Path.GetFileName)
-                .Select(n => DateOnly.TryParseExact(n, "yyyy-MM-dd", out var d) ? d : (DateOnly?)null)
-                .Where(d => d is { } x && x <= limit && File.Exists(_service.ResultExcelPath(x)))
-                .Max();
+            return new CloseRepository(_host.Db).LatestDay(limit);
         }
         catch (Exception ex)
         {
@@ -279,74 +271,37 @@ public sealed class DailyCloseLookupView : UserControl
         }
     }
 
-    /// <summary>날짜 하나를 읽은 결과(읽기 실패면 Error에 쉬운 안내).</summary>
-    private sealed record DayRead(DateOnly Date, string Path, ResultExcelContent? Content, string? Error);
-
-    /// <summary>기간 안의 결과 엑셀을 모두 읽는다(화면 밖 스레드에서). 엑셀이 없는 날은 건너뜀.</summary>
-    private List<DayRead> ReadRange(DateOnly from, DateOnly to)
-    {
-        var list = new List<DayRead>();
-        for (var d = from; d <= to; d = d.AddDays(1))
-        {
-            var path = _service.ResultExcelPath(d);
-            if (!File.Exists(path)) continue;
-            try
-            {
-                list.Add(new DayRead(d, path, ResultExcelReader.Read(path, d), null));
-            }
-            catch (Exception ex)
-            {
-                _host.Log.Error($"일정산 조회: 결과 엑셀 읽기 실패 {path}", ex);
-                var msg = SmileStore.Core.IO.FileGuard.IsLocked(path)
-                    ? "결과 엑셀이 열려 있어 읽지 못했어요. 엑셀을 닫고 다시 골라 주세요."
-                    : "결과 엑셀을 읽지 못했어요. 그날 일정산을 다시 하면 새로 만들어져요.";
-                list.Add(new DayRead(d, path, null, msg));
-            }
-        }
-        return list;
-    }
-
     private async void ShowRange()
     {
         DateOnly from = From, to = To;
         int query = ++_query;
         _host.Log.Info(from == to ? $"일정산 조회: {from:yyyy-MM-dd}" : $"일정산 조회: {from:yyyy-MM-dd} ~ {to:yyyy-MM-dd}");
-        if (from != to) Show(Message(from, to, "결과 엑셀을 읽는 중이에요...", "날짜가 많으면 조금 걸려요."));
 
-        List<DayRead> reads;
+        List<CloseRepository.StoredDay>? days;
         try
         {
-            reads = from == to ? ReadRange(from, to) : await Task.Run(() => ReadRange(from, to));
+            var repo = new CloseRepository(_host.Db);
+            days = await Task.Run(() => repo.LoadDays(from, to));
         }
         catch (Exception ex)
         {
-            _host.Log.Error("일정산 조회: 결과 엑셀 읽기", ex);
-            reads = [];
+            _host.Log.Error("일정산 조회: 결과 읽기", ex);
+            days = null;
         }
         if (query != _query || IsDisposed) return;   // 그사이 다른 기간을 골랐음
 
         Control view;
-        var ok = reads.Where(r => r.Content is not null).ToList();
-        var failed = reads.Where(r => r.Content is null).ToList();
         try
         {
-            if (from == to)
-            {
-                view = reads.Count == 0
-                    ? Message(from, to, $"{from.Month}월 {from.Day}일 일정산 결과 엑셀이 없어요.",
+            if (days is null)
+                view = Message(from, to, "일정산 결과를 읽지 못했어요.", "자세한 내용은 로그 메뉴에 남겨 두었어요.");
+            else if (days.Count == 0)
+                view = from == to
+                    ? Message(from, to, $"{from.Month}월 {from.Day}일 일정산 결과가 없어요.",
                         "그날 건이 없었거나 아직 일정산을 하지 않은 날이에요. 다른 날짜를 고르거나 ‘최근 결과’를 눌러 보세요.")
-                    : failed.Count > 0
-                        ? Message(from, to, failed[0].Error!, "자세한 내용은 로그 메뉴에 남겨 두었어요.")
-                        : SingleDay(ok[0]);
-            }
-            else if (ok.Count == 0)
-            {
-                view = failed.Count > 0
-                    ? Message(from, to, failed[0].Error!, "자세한 내용은 로그 메뉴에 남겨 두었어요.")
-                    : Message(from, to, $"{from:M월 d일} ~ {to:M월 d일} 사이에 일정산 결과 엑셀이 없어요.",
+                    : Message(from, to, $"{from:M월 d일} ~ {to:M월 d일} 사이에 일정산 결과가 없어요.",
                         "아직 일정산을 하지 않은 기간이에요. 다른 기간을 고르거나 ‘최근 결과’를 눌러 보세요.");
-            }
-            else view = Range(from, to, ok);
+            else view = from == to ? SingleDay(days[0]) : Range(from, to, days);
         }
         catch (Exception ex)
         {
@@ -354,34 +309,28 @@ public sealed class DailyCloseLookupView : UserControl
             view = Message(from, to, "결과를 보여 주지 못했어요.", "자세한 내용은 로그 메뉴에 남겨 두었어요.");
         }
         Show(view);
-
-        if (from != to && ok.Count > 0 && failed.Count > 0)
-            Ui.Warn(this, $"다음 날짜의 결과 엑셀은 읽지 못해 빼고 보여 줘요.\n\n{string.Join(", ", failed.Select(f => f.Date.ToString("M/d")))}\n\n" +
-                          "엑셀이 열려 있으면 닫고 다시 조회해 주세요.");
     }
 
-    private ResultsView SingleDay(DayRead d)
+    private ResultsView SingleDay(CloseRepository.StoredDay d)
     {
-        var content = d.Content!;
         var output = new DailyCloseOutput
         {
-            Result = content.Result,
-            ExcelPath = d.Path,
-            DayExcels = [new DayExcel(d.Date, d.Path, content.Result)],
+            Result = d.Result,
+            Days = [new DayResult(d.Date, d.Result)],
             RunId = 0,
-            PanmaeDbTime = content.PanmaeDbTime,
-            RanAt = content.SavedAt,
+            PanmaeDbTime = d.PanmaeDbTime,
+            RanAt = d.RanAt,
         };
-        _host.Log.Info($"일정산 조회: {d.Date:yyyy-MM-dd} 결과 {content.Result.Rows.Count}건 읽음");
+        _host.Log.Info($"일정산 조회: {d.Date:yyyy-MM-dd} 결과 {d.Result.Rows.Count}건 읽음");
         return NewResults(d.Date, null, output);
     }
 
-    /// <summary>여러 날짜 결과를 합친다. 행 객체는 날짜별 결과와 같이 쓰므로 메모 엑셀 반영도 날짜별로 된다.</summary>
-    private ResultsView Range(DateOnly from, DateOnly to, List<DayRead> days)
+    /// <summary>여러 날짜 결과를 합친다. 행 객체는 날짜별 결과와 같이 쓰므로 메모·확인 완료는 원래 날짜로 저장된다.</summary>
+    private ResultsView Range(DateOnly from, DateOnly to, List<CloseRepository.StoredDay> days)
     {
-        var dayExcels = days.Select(d => new DayExcel(d.Date, d.Path, d.Content!.Result)).ToList();
+        var dayResults = days.Select(d => new DayResult(d.Date, d.Result)).ToList();
         // 확인 필요 건이 위로(상태 순), 같은 상태 안에서는 날짜 순
-        var rows = dayExcels.SelectMany(d => d.Result.Rows).OrderBy(r => r.Rank).ToList();
+        var rows = dayResults.SelectMany(d => d.Result.Rows).OrderBy(r => r.Rank).ToList();
         var result = new ReconcileResult
         {
             CloseDate = from,
@@ -400,13 +349,12 @@ public sealed class DailyCloseLookupView : UserControl
         var output = new DailyCloseOutput
         {
             Result = result,
-            ExcelPath = dayExcels[0].Path,
-            DayExcels = dayExcels,
+            Days = dayResults,
             RunId = 0,
-            PanmaeDbTime = days.Max(d => d.Content!.PanmaeDbTime),
-            RanAt = days.Max(d => d.Content!.SavedAt),
+            PanmaeDbTime = days.Max(d => d.PanmaeDbTime),
+            RanAt = days.Max(d => d.RanAt),
         };
-        _host.Log.Info($"일정산 조회: {from:yyyy-MM-dd} ~ {to:yyyy-MM-dd} 결과 엑셀 {days.Count}개, {rows.Count}건 읽음");
+        _host.Log.Info($"일정산 조회: {from:yyyy-MM-dd} ~ {to:yyyy-MM-dd} {days.Count}일, {rows.Count}건 읽음");
         return NewResults(from, to, output);
     }
 

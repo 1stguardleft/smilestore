@@ -1,0 +1,172 @@
+using ClosedXML.Excel;
+using SmileStore.Core.Course;
+using SmileStore.Core.Excel;
+using SmileStore.Core.Storage;
+using Xunit;
+
+namespace SmileStore.Tests;
+
+/// <summary>발주서 작성 (requirement 8.6) : 출고 자동 채우기 기준, 저장, 발주서에 찍히는 값.</summary>
+public sealed class OrderFillTests : IDisposable
+{
+    private readonly string _root;
+
+    public OrderFillTests()
+    {
+        _root = Path.Combine(Path.GetTempPath(), "smilefill_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(_root);
+    }
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_root, recursive: true); } catch { }
+    }
+
+    [Fact]
+    public void 출고량산정_1단계_지난주_전전주_판매량_평균()
+    {
+        // 전전주 판매 = 10 + 20 - 8 - 2 = 20, 지난주 판매 = 8 + 15 - 5 - 1 = 17, 평균 18.5
+        // 출고 = 18.5 + 안전재고 2 - 오늘 재고 5 = 15.5 → 16
+        var h = new OutHistory(Out1: 15, Stock1: 8, Return1: 2, Out2: 20, Stock2: 10);
+        var e = OrderFill.EstimateOut(stockNow: 5, returnNow: 1, h, safetyStock: 2);
+        Assert.Equal(16, e.Qty);
+        Assert.Equal(OutBasis.TwoWeeks, e.Basis);
+
+        // 전전주를 모르면 지난주 판매량만 : 17 + 0 - 5 = 12
+        e = OrderFill.EstimateOut(5, 1, h with { Stock2 = null }, 0);
+        Assert.Equal(12, e.Qty);
+        Assert.Equal(OutBasis.OneWeek, e.Basis);
+
+        // 오늘 재고나 지난주 재고를 모르면 지난주 배송 수량 그대로
+        Assert.Equal(new OutEstimate(15, OutBasis.LastDelivery), OrderFill.EstimateOut(null, null, h, 2));
+        Assert.Equal(new OutEstimate(15, OutBasis.LastDelivery), OrderFill.EstimateOut(5, null, h with { Stock1 = null }, 2));
+
+        // 지난 배송이 없으면 못 구함, 계산이 0 이하면 비움
+        Assert.Equal(new OutEstimate(null, OutBasis.None), OrderFill.EstimateOut(5, null, new OutHistory(null, null, null, null, null), 0));
+        Assert.Null(OrderFill.EstimateOut(30, 0, h, 0).Qty);
+    }
+
+    [Fact]
+    public void 지난배송_재고는_코스와_상관없이_매장으로_찾는다()
+    {
+        var db = new SmileDatabase(Path.Combine(_root, "h.db"));
+        db.EnsureCreated();
+        var repo = new OrderEntryRepository(db);
+        var d = new DateOnly(2026, 12, 7);
+        repo.SaveCell(d, "김기사", 1, "바나나", new OrderEntryCell(8, 15, true, 2));
+        repo.SaveCell(d, "김기사", 2, "바나나", new OrderEntryCell(3, null, false, null));
+        var got = repo.GetCells([(d, 1L), (d.AddDays(-7), 1L)]);
+        Assert.Single(got);
+        Assert.Equal(8, got[(d, 1L, "바나나")].Stock);
+        Assert.Equal(2, got[(d, 1L, "바나나")].Return);
+    }
+
+    [Fact]
+    public void 출고채우기_기준은_매장마다_지난_같은요일_가장최근날()
+    {
+        var date = new DateOnly(2026, 12, 14);   // 월요일
+        var slips = new[]
+        {
+            new DeliverySlip(1, 10, new DateOnly(2026, 11, 30), "기사"),   // 월 (2주 전)
+            new DeliverySlip(2, 10, new DateOnly(2026, 12, 7), "기사"),    // 월 (지난주) ← 기준
+            new DeliverySlip(3, 10, new DateOnly(2026, 12, 7), "기사"),    // 같은 날 두 번째 전표도 포함
+            new DeliverySlip(4, 10, new DateOnly(2026, 12, 10), "기사"),   // 목 : 요일 다름
+            new DeliverySlip(5, 20, new DateOnly(2026, 12, 14), "기사"),   // 당일 : 앞이 아님
+            new DeliverySlip(6, 30, new DateOnly(2026, 11, 23), "기사"),   // 다른 매장 월
+            new DeliverySlip(7, 99, new DateOnly(2026, 12, 7), "기사"),    // 코스에 없는 매장
+        };
+        var r = OrderFill.LastSameWeekdaySlips(slips, [10, 20, 30], date);
+        Assert.Equal([2L, 3L], r[10]);
+        Assert.False(r.ContainsKey(20));
+        Assert.Equal([6L], r[30]);
+        Assert.False(r.ContainsKey(99));
+    }
+
+    [Fact]
+    public void 메모칸_반품을_앞에_매장메모를_뒤에()
+    {
+        Assert.Equal("반품 : 바나나 2, 방울 1 / 문 앞에 두기",
+            OrderFill.PrintMemo([("바나나", 2), ("사과", 0), ("방울", 1)], " 문 앞에 두기 "));
+        Assert.Equal("반품 : 사과 3", OrderFill.PrintMemo([("사과", 3)], ""));
+        Assert.Equal("전달", OrderFill.PrintMemo([], "전달"));
+        Assert.Equal("", OrderFill.PrintMemo([("사과", 0)], " "));
+    }
+
+    [Fact]
+    public void 수량_입력_검사()
+    {
+        Assert.True(OrderFill.TryParseQty("", out var a)); Assert.Null(a);
+        Assert.True(OrderFill.TryParseQty(" 12 ", out var b)); Assert.Equal(12, b);
+        Assert.False(OrderFill.TryParseQty("-1", out _));
+        Assert.False(OrderFill.TryParseQty("1.5", out _));
+        Assert.False(OrderFill.TryParseQty("가", out _));
+        Assert.False(OrderFill.TryParseQty("10000", out _));
+    }
+
+    [Fact]
+    public void 저장하고_다시읽기_빈칸은_지움()
+    {
+        var db = new SmileDatabase(Path.Combine(_root, "app.db"));
+        db.EnsureCreated();
+        var repo = new OrderEntryRepository(db);
+        var date = new DateOnly(2026, 12, 14);
+
+        repo.SaveCell(date, "기사A", 10, "바나나", new OrderEntryCell(3, 5, true, null));
+        repo.SaveCells(date, "기사A", [(11L, "사과", new OrderEntryCell(null, 2, false, 1))]);
+        repo.SaveMemo(date, "기사A", 10, " 전달 ");
+        repo.SaveCell(date, "기사B", 10, "바나나", new OrderEntryCell(9, null, false, null));   // 다른 코스
+
+        var e = repo.Get(date, "기사A");
+        Assert.Equal(new OrderEntryCell(3, 5, true, null), e.Get(10, "바나나"));
+        Assert.Equal(new OrderEntryCell(null, 2, false, 1), e.Get(11, "사과"));
+        Assert.Equal("전달", e.Memo(10));
+        Assert.True(e.HasStock(10)); Assert.False(e.HasStock(11));
+        Assert.True(e.HasReturn(11));
+        Assert.Equal(2, e.Cells.Count);
+
+        repo.SaveCell(date, "기사A", 10, "바나나", OrderEntryCell.Empty);
+        repo.SaveMemo(date, "기사A", 10, "");
+        e = repo.Get(date, "기사A");
+        Assert.Equal(OrderEntryCell.Empty, e.Get(10, "바나나"));
+        Assert.Equal("", e.Memo(10));
+        Assert.Empty(repo.Get(date.AddDays(7), "기사A").Cells);
+    }
+
+    [Fact]
+    public void 발주서에_재고_출고_메모가_찍힘()
+    {
+        var source = new CourseSource(
+            [new PanStore(10, "가게 100", "100", "가게", "기사A", "세븐일레븐", "02-1", ""),
+             new PanStore(11, "나게 101", "101", "나게", "기사A", "세븐일레븐", "", "")],
+            ["기사A"], [], [], new DateOnly(2026, 10, 1), new DateOnly(2026, 12, 13));
+        var catalog = new CourseCatalog(source, new Dictionary<long, string>());
+        var course = new CourseEntry("기사A", DayOfWeek.Monday, [10, 11]);
+        var items = new List<OrderItem> { new("바나나", true, 1), new("감", false, 2), new("사과", true, 3) };
+        var entry = new OrderEntrySheet();
+        entry.Set(10, "바나나", new OrderEntryCell(2, 6, true, null));
+        entry.Set(10, "사과", new OrderEntryCell(null, 3, false, 1));
+        entry.Memos[11] = "전달";
+
+        var sheet = catalog.BuildSheet(course, new DateOnly(2026, 12, 14), items, entry);
+        Assert.Equal(["바나나", "사과"], sheet.Items);
+        Assert.Equal(["2", ""], sheet.Stores[0].Stock);
+        Assert.Equal(["6", "3"], sheet.Stores[0].Out);
+        Assert.Equal("반품 : 사과 1", sheet.Stores[0].Memo);
+        Assert.Equal(["", ""], sheet.Stores[1].Out);
+        Assert.Equal("전달", sheet.Stores[1].Memo);
+
+        var path = OrderSheetExcelWriter.PathFor(_root, sheet);
+        OrderSheetExcelWriter.Save(sheet, path);
+        using var wb = new XLWorkbook(path);
+        var ws = wb.Worksheet(1);
+        // 블록 1 : 5행부터 품목, A~C = 매장1(품목·재고·출고), 21행 메모
+        Assert.Equal("바나나", ws.Cell("A5").GetString());
+        Assert.Equal(2, ws.Cell("B5").GetValue<int>());
+        Assert.Equal(6, ws.Cell("C5").GetValue<int>());
+        Assert.True(ws.Cell("B6").IsEmpty());
+        Assert.Equal(3, ws.Cell("C6").GetValue<int>());
+        Assert.Equal("반품 : 사과 1", ws.Cell("A21").GetString());
+        Assert.Equal("전달", ws.Cell("D21").GetString());
+        Assert.True(ws.Cell("E5").IsEmpty());
+    }
+}

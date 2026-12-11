@@ -13,7 +13,7 @@ public sealed class DbPullForm : Form
     private readonly AppHost _host;
     private readonly ProgressBar _bar = new() { Dock = DockStyle.Top, Height = 10, Minimum = 0, Maximum = 100 };
     private readonly Label _status = new() { Dock = DockStyle.Top, Height = 64, Font = AppStyle.Font(10.5f), ForeColor = AppStyle.TextPrimary };
-    private readonly Button _cancel = AppStyle.SecondaryButton("취소");
+    private readonly AntdUI.Button _cancel = AppStyle.SecondaryButton("취소");
     private CancellationTokenSource? _cts;
     private bool _running;
     private DbCompareInfo? _cmp; // 점검에서 얻은 메인 PC·사무 PC DB 정보(이력 기록용)
@@ -84,11 +84,16 @@ public sealed class DbPullForm : Form
         var svc = new DbPullService(opt, _host.Log);
 
         // 1) 사전 점검 (판매박사 실행 중, DB 사용 중, 메인 PC 연결)
+        // 메인 PC가 꺼졌거나 네트워크가 끊겨도 화면이 멈추지 않게 따로 확인한다(연결 확인은 몇 초만 기다림)
+        _status.Text = "메인 PC 연결을 확인하는 중입니다...\n잠시 기다려 주세요.";
         DbCompareInfo cmp;
         try
         {
-            svc.CheckPreconditions();
-            cmp = svc.GetComparison();
+            cmp = await Task.Run(() =>
+            {
+                svc.CheckPreconditions();
+                return svc.GetComparison();
+            });
         }
         catch (DbPullException ex) { Fail(ex.Message); return; }
         catch (Exception ex) { _host.Log.Error("DB 가져오기 점검", ex); Fail(ex.Message); return; }

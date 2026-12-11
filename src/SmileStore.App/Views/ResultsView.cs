@@ -20,13 +20,13 @@ public sealed class ResultsView : UserControl
     private readonly CloseRepository _repo;
 
     private readonly DataGridView _grid = new();
-    private readonly Dictionary<string, (Button Button, RowCategory[] Set)> _filterButtons = new();
+    private readonly Dictionary<string, (AntdUI.Button Button, RowCategory[] Set)> _filterButtons = new();
     private const int MemoCol = 9;
     private const int ConfirmCol = 10;     // 확인 완료 체크(확인 필요 건만)
 
     // 요약 카드 숫자(확인 완료 체크 때 바로 다시 셈)
     private Card? _checkCard;
-    private Label? _checkNum, _okNum;
+    private Label? _checkTag, _checkNum, _checkHint;
 
     /// <summary>아직 확인이 남은 건 : 확인 필요 상태이면서 확인 완료 체크가 없는 건.</summary>
     private static bool Pending(ReconcileRow r) => r.Status.NeedsCheck() && !r.Confirmed;
@@ -41,17 +41,17 @@ public sealed class ResultsView : UserControl
     private int ForcedCount => _result.Rows.Count(ForcedOk);
 
     // 일치 목록 안에서 "확인 완료 건만 보기" 토글(일치 필터일 때만 보임)
-    private Button? _forcedToggle;
+    private AntdUI.Button? _forcedToggle;
     private int OkCount => _result.Rows.Count(AsOk);
 
-    /// <summary>일정산 조회 화면 안에서 쓰는 모드(저장된 결과 엑셀을 보여 줌, '돌아가기' 없음).</summary>
+    /// <summary>일정산 조회 화면 안에서 쓰는 모드(DB에 저장된 결과를 보여 줌, '돌아가기' 없음).</summary>
     private readonly bool _lookup;
     private readonly Control? _lookupBar;
 
     /// <summary>조회 모드에서 여러 날짜를 합쳐 볼 때 끝 날짜(_date ~ _rangeEnd). 하루만 보면 null.</summary>
     private readonly DateOnly? _rangeEnd;
 
-    /// <summary>여러 날짜를 합쳐 볼 때 각 행이 어느 날짜 결과 엑셀에서 왔는지(메모·확인 완료 저장용).</summary>
+    /// <summary>여러 날짜를 합쳐 볼 때 각 행이 어느 날짜 결과에서 왔는지(메모·확인 완료 저장용).</summary>
     private readonly Dictionary<ReconcileRow, DateOnly> _rowDay = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>필터 탭·토글을 사용자가 바꿨을 때(조회 화면의 상태 고르기와 맞추기용).</summary>
@@ -99,7 +99,7 @@ public sealed class ResultsView : UserControl
     public int CountOf(RowCategory c) => _result.Rows.Count(r => CategoryOf(r) == c);
 
     /// <param name="lookupBar">조회 모드에서 상단 왼쪽에 넣을 조회 조건 막대(null이면 일정산 수행 결과 모드).</param>
-    /// <param name="rangeEnd">조회 모드에서 여러 날짜를 합쳐 볼 때 끝 날짜(date ~ rangeEnd). output.DayExcels에 날짜별 결과가 있어야 한다.</param>
+    /// <param name="rangeEnd">조회 모드에서 여러 날짜를 합쳐 볼 때 끝 날짜(date ~ rangeEnd). output.Days에 날짜별 결과가 있어야 한다.</param>
     /// <param name="filter">처음 보여 줄 상태들. null이면 확인 필요(남은 건이 없으면 전체).</param>
     public ResultsView(AppHost host, MainForm shell, DateOnly date, DailyCloseOutput output, Control? lookupBar = null,
                        DateOnly? rangeEnd = null, IEnumerable<RowCategory>? filter = null)
@@ -118,7 +118,7 @@ public sealed class ResultsView : UserControl
         // 메모·확인 완료를 먼저 불러와야 건수(확인 필요/일치)가 맞다
         if (_rangeEnd is not null)
         {
-            foreach (var de in output.DayExcels)
+            foreach (var de in output.Days)
             {
                 foreach (var r in de.Result.Rows) _rowDay[r] = de.Date;
                 _repo.ApplyMemos(de.Date, de.Result.Rows);
@@ -157,11 +157,10 @@ public sealed class ResultsView : UserControl
 
     private void Build()
     {
-        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 7, BackColor = AppStyle.PageBg };
+        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, BackColor = AppStyle.PageBg };
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, _lookup ? 48 : 40));   // 상단바(조회 모드는 날짜 고르기)
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 84));   // 제목
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 104));  // 요약 카드
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 104));  // 금액 카드
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 124));  // 요약(확인할 건 + 금액 3개, 한 카드)
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));   // 필터
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));   // 표
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));   // 하단 안내
@@ -169,10 +168,9 @@ public sealed class ResultsView : UserControl
         root.Controls.Add(BuildTopBar(), 0, 0);
         root.Controls.Add(BuildHeader(), 0, 1);
         root.Controls.Add(BuildSummary(), 0, 2);
-        root.Controls.Add(BuildAmounts(), 0, 3);
-        root.Controls.Add(BuildFilter(), 0, 4);
-        root.Controls.Add(AppStyle.InCard(BuildGrid(), new Padding(1, 1, 1, 8)), 0, 5);
-        root.Controls.Add(BuildBottom(), 0, 6);
+        root.Controls.Add(BuildFilter(), 0, 3);
+        root.Controls.Add(AppStyle.InCard(BuildGrid(), new Padding(1, 1, 1, 8)), 0, 4);
+        root.Controls.Add(BuildBottom(), 0, 5);
         foreach (Control c in root.Controls) c.Margin = new Padding(0);
 
         Controls.Add(root);
@@ -202,39 +200,50 @@ public sealed class ResultsView : UserControl
         else bar.Controls.Add(back, 0, 0);
 
         var buttons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Anchor = AnchorStyles.Right, Margin = new Padding(0) };
-        var memo = AppStyle.SecondaryButton("메모를 엑셀에 반영");
-        memo.AutoSize = false; memo.Height = 36; AppStyle.FitWidth(memo, 40); memo.Margin = new Padding(0, 0, 8, 0);
-        memo.Click += (_, _) => Ui.RunSafe(this, _host.Log, "메모 엑셀 반영", () =>
-        {
-            // 날짜별 결과 엑셀 모두에 반영(열려 있는 엑셀이 있으면 먼저 안내)
-            var targets = _output.DayExcels.Count > 0
-                ? _output.DayExcels
-                : [new DayExcel(_date, _output.ExcelPath, _result)];
-            var locked = targets.FirstOrDefault(t => SmileStore.Core.IO.FileGuard.IsLocked(t.Path));
-            if (locked is not null)
-            {
-                Ui.Warn(this, SmileStore.Core.IO.FileGuard.OpenFileMessage(locked.Path));
-                return;
-            }
-            foreach (var t in targets)
-            {
-                ResultExcelWriter.UpdateMemos(t.Path, t.Result);
-                _host.Log.Info($"확인메모 엑셀 반영: {t.Path} (메모 {t.Result.Rows.Count(r => r.Memo.Length > 0)}건)");
-            }
-            Ui.Info(this, $"확인메모를 날짜별 결과 엑셀 {targets.Count}개에 반영했습니다.");
-        });
-        buttons.Controls.Add(memo);
-
-        var open = AppStyle.PineButton(_rangeEnd is null ? "결과 엑셀 열기" : "결과 엑셀 폴더 열기");
-        open.AutoSize = false; open.Height = 36; open.Font = AppStyle.Font(10f, true); AppStyle.FitWidth(open, 44); open.Margin = new Padding(0);
-        open.Click += (_, _) =>
-        {
-            if (_rangeEnd is null) Ui.OpenFile(_output.ExcelPath);
-            else Ui.OpenFolder(Path.GetDirectoryName(Path.GetDirectoryName(_output.ExcelPath)) ?? _output.ExcelPath);   // 완료 폴더
-        };
-        buttons.Controls.Add(open);
+        var excel = AppStyle.PineButton("엑셀로 저장");
+        excel.AutoSize = false; excel.Height = 36; excel.Font = AppStyle.Font(10f, true); AppStyle.FitWidth(excel, 44); excel.Margin = new Padding(0);
+        excel.Click += (_, _) => Ui.RunSafe(this, _host.Log, "결과 엑셀 저장", SaveExcel);
+        buttons.Controls.Add(excel);
         bar.Controls.Add(buttons, 1, 0);
         return bar;
+    }
+
+    /// <summary>
+    /// 지금 보고 있는 결과(프로그램 DB의 결과·확인메모)를 엑셀 1개로 저장하고 연다(2026-12-11 : 엑셀은 DB 결과를 보여 주는 양식).
+    /// 저장 위치 : 완료\일정산결과_날짜.xlsx (같은 이름이 있으면 새로 덮어씀)
+    /// </summary>
+    private void SaveExcel()
+    {
+        _grid.EndEdit();
+        string name, scope;
+        if (!_lookup)
+        {
+            name = $"일정산결과_{_date:yyyy-MM-dd}_누적";
+            scope = $"기준 출고일 {DateText(_date)} 정산 전체 (그달 1일부터 누적)";
+        }
+        else if (_rangeEnd is { } end)
+        {
+            name = $"일정산결과_{_date:yyyy-MM-dd}~{end:yyyy-MM-dd}";
+            scope = $"{DateText(_date)} ~ {DateText(end)} 건";
+        }
+        else
+        {
+            name = $"일정산결과_{_date:yyyy-MM-dd}";
+            scope = $"{DateText(_date)} 건";
+        }
+        var path = Path.Combine(_host.DoneDir, name + ".xlsx");
+        try
+        {
+            ResultExcelWriter.Write(path, _result, _output.PanmaeDbTime, scope);
+        }
+        catch (IOException ex) when (SmileStore.Core.IO.FileGuard.IsLocked(path))
+        {
+            _host.Log.Warn($"결과 엑셀 저장 실패(파일 열림): {ex.Message}");
+            Ui.Warn(this, SmileStore.Core.IO.FileGuard.OpenFileMessage(path));
+            return;
+        }
+        _host.Log.Info($"결과 엑셀 저장: {path} ({_result.Rows.Count}건, 메모 {_result.Rows.Count(r => r.Memo.Length > 0)}건)");
+        Ui.OpenFile(path);
     }
 
     private Control BuildHeader()
@@ -248,96 +257,62 @@ public sealed class ResultsView : UserControl
         if (_result.Period is { } per)
             parts.Add($"정산일 {per.SettleDate:M월 d일}  ·  판매박사 출고일 {per.PanFrom:M/d} ~ {per.PanTo:M/d}  ·  세븐 입고일 {per.SevFrom:M/d} ~ {per.SevTo:M/d}");
         if (_rangeEnd is not null)
-            parts.Add($"날짜별 결과 엑셀 {_output.DayExcels.Count}개를 합쳐서 보여 줘요 (날짜 = 출고일, 판매박사 쪽이 없으면 입고일)");
+            parts.Add($"날짜별 결과 {_output.Days.Count}일을 합쳐서 보여 줘요 (날짜 = 출고일, 판매박사 쪽이 없으면 입고일)");
         if (_output.PanmaeDbTime is { } dbt) parts.Add($"판매박사 DB {dbt:M월 d일 HH:mm} 기준");
-        parts.Add(_lookup ? $"결과 엑셀 {(_rangeEnd is null ? "" : "마지막 ")}저장 {_output.RanAt:M월 d일 HH:mm}" : $"정산한 시각 {_output.RanAt:M월 d일 HH:mm}");
+        parts.Add($"{(_rangeEnd is null ? "" : "마지막으로 ")}정산한 시각 {_output.RanAt:M월 d일 HH:mm}");
         var sub = string.Join("  ·  ", parts);
         flow.Controls.Add(new Label { Text = sub, AutoSize = true, Font = AppStyle.Font(9.5f), ForeColor = AppStyle.Faint, Margin = new Padding(1, 0, 0, 0) });
         return flow;
     }
 
+    /// <summary>
+    /// 요약 한 카드 (UI 정리안 2026-12-11) : 왼쪽 "확인할 건이 N건 있어요"(남으면 빨강, 없으면 초록) +
+    /// 오른쪽 금액 3칸(판매박사 합계 · 세븐 합계 · 차이). 일치·0원·전체 건수는 아래 필터 탭에 숫자로 보인다.
+    /// </summary>
     private Control BuildSummary()
     {
         var s = _result.Summary;
-        var grid = Row(4);
-        grid.Padding = new Padding(0, 4, 0, 8);
-        for (int i = 0; i < 4; i++) grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25));
-        _checkCard = SummaryCard("확인 필요", PendingCount, AppStyle.TextPrimary, AppStyle.CardBg, AppStyle.CardBorder, true, out var checkNum);
-        _checkNum = checkNum;
-        grid.Controls.Add(_checkCard, 0, 0);
-        grid.Controls.Add(SummaryCard("일치 (확인 완료 포함)", OkCount, AppStyle.OkGreenText, AppStyle.CardBg, AppStyle.CardBorder, true, out var okNum), 1, 0);
-        _okNum = okNum;
-        grid.Controls.Add(SummaryCard("확인 불필요 (0원)", s.ZeroCount, AppStyle.Faint, AppStyle.CardBg, AppStyle.CardBorder, true, out _), 2, 0);
-        grid.Controls.Add(SummaryCard("전체", s.Total, AppStyle.TextPrimary, AppStyle.CardBg, AppStyle.CardBorder, false, out _), 3, 0);
-        RefreshCounts();
-        return grid;
-    }
-
-    private static Card SummaryCard(string label, int count, Color numColor, Color fill, Color edge, bool gap, out Label number)
-    {
-        var card = new Card { Dock = DockStyle.Fill, Margin = new Padding(0, 0, gap ? 12 : 0, 0), Padding = new Padding(18, 12, 18, 10) };
-        card.FillColor = fill; card.EdgeColor = edge;
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = new Padding(0) };
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        layout.Controls.Add(new Label { Text = label, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Font = AppStyle.Font(9.5f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0) }, 0, 0);
-        var num = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = new Padding(0) };
-        number = new Label { Text = count.ToString("N0"), AutoSize = true, Font = AppStyle.Font(20f, true), ForeColor = numColor, Margin = new Padding(0) };
-        num.Controls.Add(number);
-        num.Controls.Add(new Label { Text = "건", AutoSize = true, Font = AppStyle.Font(11f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 15, 0, 0) });
-        layout.Controls.Add(num, 0, 1);
-        card.Controls.Add(layout);
-        return card;
-    }
-
-    /// <summary>금액 카드 3장: 판매박사 합계 · 세븐 합계 · 차이(세븐-판매박사). 차이가 있으면 빨강, 없으면 초록.</summary>
-    private Control BuildAmounts()
-    {
-        var s = _result.Summary;
+        var per = _result.Period;
         bool hasDiff = Math.Round(s.Diff) != 0;
 
-        var grid = Row(3);
-        grid.Padding = new Padding(0, 0, 0, 8);
-        for (int i = 0; i < 3; i++) grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / 3));
-        var per = _result.Period;
-        grid.Controls.Add(AmountCard("판매박사 합계", per is null ? "판매박사 판매 전표" : $"출고일 {per.PanFrom:M/d}~{per.PanTo:M/d}", s.PanSum, AppStyle.TextPrimary, AppStyle.CardBg, AppStyle.CardBorder, true), 0, 0);
-        grid.Controls.Add(AmountCard("세븐 합계", per is null ? "세븐 입고 · 반품" : $"입고일 {per.SevFrom:M/d}~{per.SevTo:M/d}", s.SevSum, AppStyle.TextPrimary, AppStyle.CardBg, AppStyle.CardBorder, true), 1, 0);
-        grid.Controls.Add(hasDiff
-            ? AmountCard("차이 (세븐 − 판매박사)", "금액이 맞지 않아요", s.Diff, AppStyle.CheckRedText, AppStyle.CheckRedBg, AppStyle.CheckRedBorder, false)
-            : AmountCard("차이 (세븐 − 판매박사)", "금액이 모두 맞아요", s.Diff, AppStyle.OkGreenText, AppStyle.OkGreenBg, AppStyle.OkGreenBorder, false), 2, 0);
-        return grid;
+        var outer = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 4, 0, 10), Margin = new Padding(0) };
+        var card = new Card { Dock = DockStyle.Fill, Padding = new Padding(1), Margin = new Padding(0) };
+        var grid = Row(4);
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 34));
+        for (int i = 0; i < 3; i++) grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 22));
+
+        // 왼쪽 : 확인할 건(색이 바뀌는 칸)
+        _checkCard = new Card { Dock = DockStyle.Fill, Radius = 11, Padding = new Padding(20, 12, 16, 10), Margin = new Padding(0) };
+        var left = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(0) };
+        _checkTag = new Label { Text = "확인 필요", AutoSize = true, Font = AppStyle.Font(9.5f, true), Margin = new Padding(0, 0, 0, 2) };
+        _checkNum = new Label { AutoSize = true, Font = AppStyle.Font(16f, true), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0, 0, 0, 2) };
+        _checkHint = new Label { AutoSize = true, Font = AppStyle.Font(9.5f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0) };
+        left.Controls.Add(_checkTag); left.Controls.Add(_checkNum); left.Controls.Add(_checkHint);
+        _checkCard.Controls.Add(left);
+        grid.Controls.Add(_checkCard, 0, 0);
+
+        grid.Controls.Add(AmountCell("판매박사 합계", per is null ? "판매박사 판매 전표" : $"출고 {per.PanFrom:M/d}~{per.PanTo:M/d}", s.PanSum, AppStyle.TextPrimary, ""), 1, 0);
+        grid.Controls.Add(AmountCell("세븐 합계", per is null ? "세븐 입고 · 반품" : $"입고 {per.SevFrom:M/d}~{per.SevTo:M/d}", s.SevSum, AppStyle.TextPrimary, ""), 2, 0);
+        grid.Controls.Add(AmountCell("차이 (세븐 − 판매박사)", "", s.Diff, hasDiff ? AppStyle.CheckRedText : AppStyle.OkGreenText,
+            hasDiff ? "금액이 맞지 않아요" : "금액이 모두 맞아요"), 3, 0);
+
+        card.Controls.Add(grid);
+        outer.Controls.Add(card);
+        RefreshCounts();
+        return outer;
     }
 
-    private static Card AmountCard(string label, string hint, decimal amount, Color numColor, Color fill, Color edge, bool gap)
+    /// <summary>금액 한 칸 : 왼쪽 세로 구분선 + 항목 이름(기간) + 큰 금액 + (차이 칸만) 짧은 설명.</summary>
+    private static Control AmountCell(string label, string range, decimal amount, Color numColor, string hint)
     {
-        var card = new Card { Dock = DockStyle.Fill, Margin = new Padding(0, 0, gap ? 12 : 0, 0), Padding = new Padding(18, 12, 18, 10) };
-        card.FillColor = fill; card.EdgeColor = edge;
-
-        // 위: 항목 이름(왼쪽) + 짧은 설명(오른쪽), 아래: 금액(오른쪽 정렬, 크게)
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, Margin = new Padding(0) };
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 55));
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45));
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
-        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        layout.Controls.Add(new Label
-        {
-            Text = label, Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft,
-            Font = AppStyle.Font(9.5f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0),
-        }, 0, 0);
-        layout.Controls.Add(new Label
-        {
-            Text = hint, Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleRight,
-            Font = AppStyle.Font(9f), ForeColor = numColor == AppStyle.TextPrimary ? AppStyle.Faint : numColor, Margin = new Padding(0),
-        }, 1, 0);
-        var num = new Label
-        {
-            Text = $"{amount:N0}원", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight,
-            Font = AppStyle.Font(18f, true), ForeColor = numColor, Margin = new Padding(0),
-        };
-        layout.Controls.Add(num, 0, 1);
-        layout.SetColumnSpan(num, 2);
-        card.Controls.Add(layout);
-        return card;
+        var cell = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0), Padding = new Padding(18, 12, 14, 8), BackColor = AppStyle.CardBg };
+        cell.Paint += (_, e) => { using var p = new Pen(AppStyle.Divider); e.Graphics.DrawLine(p, 0, 10, 0, cell.Height - 10); };
+        var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(0) };
+        flow.Controls.Add(new Label { Text = range.Length > 0 ? $"{label} · {range}" : label, AutoSize = true, Font = AppStyle.Font(9.5f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 0, 0, 4) });
+        flow.Controls.Add(new Label { Text = $"{amount:N0}원", AutoSize = true, Font = AppStyle.Font(15f, true), ForeColor = numColor, Margin = new Padding(0, 0, 0, 2) });
+        if (hint.Length > 0) flow.Controls.Add(new Label { Text = hint, AutoSize = true, Font = AppStyle.Font(9f), ForeColor = numColor, Margin = new Padding(0) });
+        cell.Controls.Add(flow);
+        return cell;
     }
 
     private Control BuildFilter()
@@ -350,14 +325,14 @@ public sealed class ResultsView : UserControl
         var s = _result.Summary;
         var tabs = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Anchor = AnchorStyles.Left, Margin = new Padding(0) };
         tabs.Controls.Add(FilterButton("check", $"확인 필요  {PendingCount}", CheckSet));
-        tabs.Controls.Add(FilterButton("all", $"전체  {s.Total}", AllCategories));
         tabs.Controls.Add(FilterButton("ok", $"일치  {OkCount}", OkSet));
         tabs.Controls.Add(FilterButton("zero", $"0원  {s.ZeroCount}", ZeroSet));
+        tabs.Controls.Add(FilterButton("all", $"전체  {s.Total}", AllCategories));
         grid.Controls.Add(tabs, 0, 0);
 
         grid.Controls.Add(new Label
         {
-            Text = "빨간 줄은 확인이 필요해요. 확인했으면 '확인 완료'에 체크하세요 → 일치로 넘어가요.",
+            Text = "확인 완료에 체크하면 '일치'로 넘어가요.",
             Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight, AutoEllipsis = true,
             Font = AppStyle.Font(9.5f), ForeColor = AppStyle.Faint, Margin = new Padding(0, 0, 12, 0),
         }, 1, 0);
@@ -375,7 +350,7 @@ public sealed class ResultsView : UserControl
         return grid;
     }
 
-    private Button FilterButton(string key, string text, RowCategory[] set)
+    private AntdUI.Button FilterButton(string key, string text, RowCategory[] set)
     {
         var b = AppStyle.SecondaryButton(text);
         b.AutoSize = false; b.Height = 34; AppStyle.FitWidth(b, 32, 80); b.Margin = new Padding(0, 0, 8, 0);
@@ -435,15 +410,25 @@ public sealed class ResultsView : UserControl
             if (_grid.CurrentCell?.ColumnIndex == ConfirmCol && _grid.IsCurrentCellDirty)
                 _grid.CommitEdit(DataGridViewDataErrorContexts.Commit);
         };
+        _grid.CellPainting += PaintStatusBadge;
         _grid.CellValueChanged += OnConfirmChanged;
         _grid.CellEndEdit += OnMemoEdited;
         _grid.ColumnHeaderMouseClick += OnHeaderClick;
 
         // 메모 삭제 : 줄에서 마우스 오른쪽 버튼 → "메모 삭제", 또는 줄을 고르고 Delete 키
         var menu = new ContextMenuStrip { Font = AppStyle.Font(10f) };
+        var detail = new ToolStripMenuItem("자세히 보기 (품목별)") { Font = AppStyle.Font(10f, true) };
+        detail.Click += (_, _) => { if (_grid.CurrentRow?.Tag is ReconcileRow r) OpenDetail(_grid.CurrentRow.Index, r); };
+        menu.Items.Add(detail);
         var del = new ToolStripMenuItem("메모 삭제");
         del.Click += (_, _) => DeleteMemos(SelectedRows());
         menu.Items.Add(del);
+        // 상세 창 (2026-12-11) : 메모·확인 완료 칸을 뺀 칸을 두 번 누르면 품목별 상세
+        _grid.CellDoubleClick += (_, e) =>
+        {
+            if (e.RowIndex < 0 || e.ColumnIndex is MemoCol or ConfirmCol) return;
+            if (_grid.Rows[e.RowIndex].Tag is ReconcileRow r) OpenDetail(e.RowIndex, r);
+        };
         _grid.CellMouseDown += (_, e) =>
         {
             if (e.Button != MouseButtons.Right || e.RowIndex < 0 || e.ColumnIndex < 0) return;
@@ -460,6 +445,40 @@ public sealed class ResultsView : UserControl
             DeleteMemos(SelectedRows());
         };
         return _grid;
+    }
+
+    private static readonly Color BadgeRedBg = Color.FromArgb(0xFE, 0xE4, 0xE2);
+    private static readonly Color BadgeGreenBg = Color.FromArgb(0xD5, 0xEE, 0xDD);
+
+    /// <summary>상태 칸을 둥근 색 배지로 그린다(글자와 색을 함께 : 확인 필요 빨강 · 일치 초록 · 0원 회색).</summary>
+    private void PaintStatusBadge(object? sender, DataGridViewCellPaintingEventArgs e)
+    {
+        if (e.ColumnIndex != 0 || e.RowIndex < 0 || e.Graphics is null) return;
+        if (_grid.Rows[e.RowIndex].Tag is not ReconcileRow d) return;
+        e.PaintBackground(e.CellBounds, true);
+
+        var cat = CategoryOf(d);
+        var (fore, fill) = cat switch
+        {
+            RowCategory.금액불일치 or RowCategory.세븐없음 or RowCategory.판매박사없음 => (AppStyle.CheckRedText, BadgeRedBg),
+            RowCategory.확인완료 or RowCategory.일치 => (AppStyle.OkGreenText, BadgeGreenBg),
+            _ => (AppStyle.TextSecondary, AppStyle.Subtle),
+        };
+        var text = Convert.ToString(e.Value) ?? "";
+        var font = AppStyle.Font(9.5f, true);
+        var g = e.Graphics;
+        var size = TextRenderer.MeasureText(g, text, font);
+        int h = 24, w = Math.Min(e.CellBounds.Width - 14, size.Width + 16);
+        var r = new Rectangle(e.CellBounds.X + 8, e.CellBounds.Y + (e.CellBounds.Height - h) / 2, w, h);
+        var old = g.SmoothingMode;
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        using (var path = AppStyle.RoundedPath(r, h / 2))
+        using (var b = new SolidBrush(fill))
+            g.FillPath(b, path);
+        g.SmoothingMode = old;
+        TextRenderer.DrawText(g, text, font, r, fore,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+        e.Handled = true;
     }
 
     /// <summary>선택한 칸들이 속한 결과 행(중복 없이).</summary>
@@ -633,14 +652,16 @@ public sealed class ResultsView : UserControl
     private void RefreshCounts()
     {
         int pending = PendingCount, ok = OkCount;
-        if (_checkNum is not null) _checkNum.Text = pending.ToString("N0");
-        if (_okNum is not null) _okNum.Text = ok.ToString("N0");
-        if (_checkCard is not null && _checkNum is not null)
+        if (_checkCard is not null && _checkNum is not null && _checkTag is not null && _checkHint is not null)
         {
             bool any = pending > 0;
-            _checkCard.FillColor = any ? AppStyle.CheckRedBg : AppStyle.CardBg;
-            _checkCard.EdgeColor = any ? AppStyle.CheckRedBorder : AppStyle.CardBorder;
-            _checkNum.ForeColor = any ? AppStyle.CheckRedText : AppStyle.TextPrimary;
+            _checkCard.FillColor = any ? AppStyle.CheckRedBg : AppStyle.OkGreenBg;
+            _checkCard.EdgeColor = _checkCard.FillColor;
+            _checkTag.Text = "확인 필요";
+            _checkTag.ForeColor = any ? AppStyle.CheckRedText : AppStyle.OkGreenText;
+            _checkNum.Text = any ? $"확인할 건이 {pending:N0}건 있어요" : "확인할 건이 없어요";
+            _checkNum.ForeColor = any ? AppStyle.CheckRedText : AppStyle.OkGreenText;
+            _checkHint.Text = any ? "빨간 줄을 확인하고 메모를 남기거나 '확인 완료'에 체크하세요. 줄을 두 번 누르면 품목별로 자세히 볼 수 있어요." : "모든 건이 일치하거나 확인을 마쳤어요.";
             _checkCard.Invalidate(true);
         }
         if (_filterButtons.TryGetValue("check", out var cb)) { cb.Button.Text = $"확인 필요  {pending}"; AppStyle.FitWidth(cb.Button, 32, 80); }
@@ -648,12 +669,31 @@ public sealed class ResultsView : UserControl
         if (_forcedToggle is not null) { _forcedToggle.Text = $"확인 완료 건만 보기  {ForcedCount}"; AppStyle.FitWidth(_forcedToggle, 40); }
     }
 
+    /// <summary>품목별 상세 창을 연다. 창에서 메모를 고치면 표에도 넣고 저장한다.</summary>
+    private void OpenDetail(int rowIndex, ReconcileRow d)
+    {
+        _grid.EndEdit();
+        _host.Log.Info($"일정산 상세 열기: {d.StoreName}({d.StoreCode}) {d.Kind} 출고 {d.PanDate?.ToString("M/d") ?? "-"} 입고 {d.SevDate?.ToString("M/d") ?? "-"}");
+        Ui.RunSafe(this, _host.Log, "일정산 상세 열기", () =>
+        {
+            using var f = new Forms.CloseDetailForm(_host, d);
+            f.ShowDialog(FindForm());
+            if (f.Memo == d.Memo.Trim()) return;
+            _grid.Rows[rowIndex].Cells[MemoCol].Value = f.Memo;
+            SaveMemoOf(d, f.Memo);
+        });
+    }
+
     private void OnMemoEdited(object? sender, DataGridViewCellEventArgs e)
     {
         if (e.ColumnIndex != MemoCol || e.RowIndex < 0) return;
         var row = _grid.Rows[e.RowIndex];
         if (row.Tag is not ReconcileRow d) return;
-        var memo = Convert.ToString(row.Cells[MemoCol].Value) ?? "";
+        SaveMemoOf(d, Convert.ToString(row.Cells[MemoCol].Value) ?? "");
+    }
+
+    private void SaveMemoOf(ReconcileRow d, string memo)
+    {
         d.Memo = memo;
         Ui.RunSafe(this, _host.Log, "확인메모 저장", () =>
         {
@@ -669,18 +709,7 @@ public sealed class ResultsView : UserControl
         {
             Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,
             Font = AppStyle.Font(9f), ForeColor = AppStyle.Faint, Padding = new Padding(4, 0, 0, 0),
-            Text = $"메모는 자동으로 저장돼요. 지우려면 줄에서 오른쪽 버튼 → 메모 삭제(또는 Delete 키).   결과 엑셀은 날짜별로 완료 폴더에 있어요{DayRange()}",
-        };
-    }
-
-    private string DayRange()
-    {
-        var days = _output.DayExcels.Select(x => x.Date).OrderBy(d => d).ToList();
-        return days.Count switch
-        {
-            0 => $" ({_date:yyyy-MM-dd})",
-            1 => $" ({days[0]:yyyy-MM-dd})",
-            _ => $" ({days[0]:yyyy-MM-dd} ~ {days[^1]:yyyy-MM-dd}, {days.Count}개)",
+            Text = $"줄을 두 번 누르면(또는 오른쪽 버튼 → 자세히 보기) 품목별 상세가 열려요. 메모는 자동으로 저장돼요. 지우려면 오른쪽 버튼 → 메모 삭제(또는 Delete 키).   엑셀이 필요하면 [엑셀로 저장]을 누르세요 (완료 폴더에 저장되고 바로 열려요)",
         };
     }
 

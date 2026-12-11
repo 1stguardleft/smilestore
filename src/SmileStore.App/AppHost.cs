@@ -19,9 +19,8 @@ public sealed class AppHost
 
     public string BaseDir { get; }
     public string DataRootDir { get; }
-    public string InboxDir { get; }   // 넣는곳
-    public string DoneDir { get; }    // 완료
-    public string TempDir { get; }    // 판매박사 DB 복사본 등
+    public string InboxDir { get; }   // 넣는곳(엑셀 직접 넣기 비상용, 미리 만들지 않음)
+    public string DoneDir { get; }    // 완료(결과·포탈 엑셀 저장 때 만들어짐)
     public string DbBackupDir { get; }
 
     public bool IsDevelopment => Config.IsDevelopment;
@@ -36,7 +35,6 @@ public sealed class AppHost
         DataRootDir = dataRoot;
         InboxDir = Path.Combine(dataRoot, "넣는곳");
         DoneDir = Path.Combine(dataRoot, "완료");
-        TempDir = Path.Combine(baseDir, "temp");
         DbBackupDir = Path.Combine(baseDir, "data", "backup");
     }
 
@@ -57,10 +55,6 @@ public sealed class AppHost
         var dataRoot = settings.Get(SettingsRepository.KeyDataRootDir) ?? baseDir;
 
         var host = new AppHost(config, log, db, baseDir, dataRoot);
-        Directory.CreateDirectory(host.InboxDir);
-        Directory.CreateDirectory(host.DoneDir);
-        Directory.CreateDirectory(host.TempDir);
-
         // SQLite 자동 백업(날짜별, 30일 보관)
         try { db.BackupDaily(host.DbBackupDir, keepDays: 30); }
         catch (Exception ex) { log.Error("SQLite 백업 실패", ex); }

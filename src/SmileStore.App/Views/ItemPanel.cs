@@ -32,20 +32,11 @@ internal sealed class ItemPanel : UserControl
 
     private void Build()
     {
-        var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, Margin = new Padding(0), Padding = new Padding(0, 8, 0, 0) };
-        t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        // [왼쪽 : 품목 표(제목·저장 표시 → 도구줄 → 표) | 오른쪽 : 추가·제안 버튼 + 한 매장 칸 미리 보기] (UI 정리안 2026-12-11)
+        var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
         t.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 760));
-        t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 260));
-
-        var hint = new Label
-        {
-            Text = "모든 코스의 발주서에 같은 품목이 이 순서대로 찍혀요. '쓰기'를 끄면 발주서에서 빠져요.\n" +
-                   "품목이 16개보다 적으면 남는 줄은 빈 칸으로 찍혀 손으로 적을 수 있어요. 이름 칸을 두 번 누르면 고칠 수 있어요.",
-            AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 0, 0, 10),
-        };
-        t.Controls.Add(hint, 0, 0);
-        t.SetColumnSpan(hint, 2);
+        t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 320));
 
         AppStyle.StyleGrid(_grid);
         _grid.AllowUserToAddRows = false;
@@ -55,39 +46,103 @@ internal sealed class ItemPanel : UserControl
         _grid.MultiSelect = false;
         _grid.EditMode = DataGridViewEditMode.EditOnF2;
         _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "순서", Width = 70, ReadOnly = true, SortMode = DataGridViewColumnSortMode.NotSortable, DefaultCellStyle = { Alignment = DataGridViewContentAlignment.MiddleCenter } });
-        _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "발주서 품목 이름", Width = 240, SortMode = DataGridViewColumnSortMode.NotSortable, MaxInputLength = 20, DefaultCellStyle = { BackColor = AppStyle.MemoYellow } });
-        _grid.Columns.Add(new DataGridViewCheckBoxColumn { HeaderText = "쓰기", Width = 70, SortMode = DataGridViewColumnSortMode.NotSortable });
+        _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "발주서에 찍히는 이름", Width = 240, SortMode = DataGridViewColumnSortMode.NotSortable, MaxInputLength = 20, DefaultCellStyle = { BackColor = AppStyle.MemoYellow, Font = AppStyle.Font(10.5f, true) } });
+        _grid.Columns.Add(new DataGridViewCheckBoxColumn { HeaderText = "쓰기", Width = 80, SortMode = DataGridViewColumnSortMode.NotSortable });
         _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "판매박사 품목", ReadOnly = true, AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, SortMode = DataGridViewColumnSortMode.NotSortable });
+        _grid.Columns[ColUse].HeaderCell.Style.Alignment = DataGridViewContentAlignment.MiddleCenter;
         _grid.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0 && e.ColumnIndex == ColName) _grid.BeginEdit(true); };
         _grid.CurrentCellDirtyStateChanged += (_, _) =>
         {
             if (_grid.IsCurrentCellDirty && _grid.CurrentCell is DataGridViewCheckBoxCell) _grid.CommitEdit(DataGridViewDataErrorContexts.Commit);
         };
         _grid.CellValueChanged += OnCellChanged;
-        var card = new Card { Dock = DockStyle.Fill, Padding = new Padding(16, 10, 8, 8), Margin = new Padding(0) };
+        _grid.CellPainting += PaintSwitch;
+
+        var titleRow = new TableLayoutPanel { Dock = DockStyle.Top, Height = 34, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
+        titleRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        titleRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        titleRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        _count.Dock = DockStyle.Fill;
+        titleRow.Controls.Add(_count, 0, 0);
+        _saved.Anchor = AnchorStyles.Right; _saved.Margin = new Padding(8, 0, 0, 0); _saved.Font = AppStyle.Font(9.5f, true);
+        titleRow.Controls.Add(_saved, 1, 0);
+        var hint = new Label
+        {
+            Text = "모든 코스의 발주서에 같은 품목이 이 순서대로 찍혀요 · '쓰기'를 끄면 빠져요 · 이름 칸을 두 번 누르면 고칠 수 있어요",
+            Dock = DockStyle.Top, Height = 24, AutoEllipsis = true, Font = AppStyle.Small(), ForeColor = AppStyle.TextSecondary,
+        };
+
+        var toolbar = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top, Height = 52, FlowDirection = FlowDirection.LeftToRight, WrapContents = false,
+            Padding = new Padding(10, 8, 0, 0), Margin = new Padding(0), BackColor = Color.FromArgb(0xF7, 0xF8, 0xF9),
+        };
+        toolbar.Controls.Add(new Label { Text = "고른 품목 :", AutoSize = true, Font = AppStyle.Font(9.5f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 9, 6, 0) });
+        void Tool(string text, Action act, bool danger = false)
+        {
+            var b = AppStyle.SecondaryButton(text);
+            b.Height = 36; AppStyle.FitWidth(b, 28, 64); b.Margin = new Padding(0, 0, 6, 0);
+            if (danger) b.ForeColor = AppStyle.CheckRedText;
+            b.Click += (_, _) => Ui.RunSafe(this, _host.Log, $"품목 {text.Trim()}", act);
+            toolbar.Controls.Add(b);
+        }
+        Tool("▲ 위로", () => MoveItem(-1));
+        Tool("▼ 아래로", () => MoveItem(+1));
+        Tool("품목 지우기", RemoveItem, danger: true);
+
+        var card = new Card { Dock = DockStyle.Fill, Padding = new Padding(16, 10, 8, 8), Margin = new Padding(0, 0, 16, 0) };
         _grid.Dock = DockStyle.Fill;
         card.Controls.Add(_grid);
-        card.Controls.Add(_count);
-        t.Controls.Add(card, 0, 1);
+        card.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 6 });
+        card.Controls.Add(toolbar);
+        card.Controls.Add(hint);
+        card.Controls.Add(titleRow);
+        t.Controls.Add(card, 0, 0);
 
-        var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(16, 44, 0, 0), Margin = new Padding(0) };
-        void Btn(string text, Action act, bool pine = false)
+        // 오른쪽
+        var side = new Card { Dock = DockStyle.Top, Height = 248, Padding = new Padding(22, 18, 22, 14), Margin = new Padding(0) };
+        var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(0) };
+        int inner = 320 - 44;
+        var add = AppStyle.PineButton("＋  품목 추가");
+        add.Width = inner; add.Height = 46; add.Margin = new Padding(0, 0, 0, 10);
+        add.Click += (_, _) => Ui.RunSafe(this, _host.Log, "품목 추가", AddItem);
+        var suggest = AppStyle.SecondaryButton("최근 판매 품목으로 만들기");
+        suggest.Width = inner; suggest.Height = 42; suggest.Margin = new Padding(0, 0, 0, 12);
+        suggest.Click += (_, _) => Ui.RunSafe(this, _host.Log, "품목 최근 판매 품목으로 만들기", Suggest);
+        flow.Controls.Add(add);
+        flow.Controls.Add(suggest);
+        flow.Controls.Add(new Label
         {
-            var b = pine ? AppStyle.PineButton(text) : AppStyle.SecondaryButton(text);
-            b.Width = 230; b.Height = 40; b.Margin = new Padding(0, 0, 0, 8);
-            b.Click += (_, _) => Ui.RunSafe(this, _host.Log, $"품목 {text.Trim()}", act);
-            buttons.Controls.Add(b);
-        }
-        Btn("＋  품목 추가", AddItem, pine: true);
-        Btn("▲  위로", () => MoveItem(-1));
-        Btn("▼  아래로", () => MoveItem(+1));
-        Btn("품목 지우기", RemoveItem);
-        buttons.Controls.Add(new Label { Height = 16, Width = 10 });
-        Btn("최근 판매 품목으로 만들기", Suggest);
-        buttons.Controls.Add(_saved);
-        t.Controls.Add(buttons, 1, 1);
+            Text = "계절이 바뀌면 판매박사 최근 판매 품목을 보고 다시 제안해요.\n예 : 야채/과일_10(방울토마토) → 방울토마토\n\n" +
+                   "품목이 16개보다 적으면 남는 줄은 빈 칸으로 찍혀 손으로 적을 수 있어요.",
+            AutoSize = true, MaximumSize = new Size(inner, 0), Font = AppStyle.Font(9.5f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0),
+        });
+        side.Controls.Add(flow);
+        var sideHost = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0) };
+        sideHost.Controls.Add(side);
+        t.Controls.Add(sideHost, 1, 0);
 
         Controls.Add(t);
+    }
+
+    /// <summary>'쓰기' 칸을 켜기/끄기 스위치 모양으로 그린다(누르면 체크 상자처럼 바뀜).</summary>
+    private void PaintSwitch(object? sender, DataGridViewCellPaintingEventArgs e)
+    {
+        if (e.ColumnIndex != ColUse || e.RowIndex < 0 || e.Graphics is null) return;
+        e.PaintBackground(e.CellBounds, true);
+        bool on = e.Value is true;
+        var g = e.Graphics;
+        var old = g.SmoothingMode;
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        int w = 44, h = 24;
+        var r = new Rectangle(e.CellBounds.X + (e.CellBounds.Width - w) / 2, e.CellBounds.Y + (e.CellBounds.Height - h) / 2, w, h);
+        using (var path = AppStyle.RoundedPath(r, h / 2))
+        using (var b = new SolidBrush(on ? AppStyle.Pine : Color.FromArgb(0xC9, 0xCE, 0xD6)))
+            g.FillPath(b, path);
+        var knob = new Rectangle(on ? r.Right - h + 3 : r.X + 3, r.Y + 3, h - 6, h - 6);
+        g.FillEllipse(Brushes.White, knob);
+        g.SmoothingMode = old;
+        e.Handled = true;
     }
 
     private void Fill(int select)

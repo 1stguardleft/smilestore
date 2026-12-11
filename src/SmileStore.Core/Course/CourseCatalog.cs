@@ -59,4 +59,24 @@ public sealed class CourseCatalog
         new(course.Driver, course.Day, date,
             course.StoreIds.Select(id => new OrderSheetStore(DisplayName(id), Store(id)?.Contact ?? "")).ToList(),
             items.Where(i => i.InUse).Select(i => i.Name).ToList());
+
+    /// <summary>발주서 작성 화면에서 채운 값(entry)까지 넣은 발주서 (2026-12-11).</summary>
+    public OrderSheet BuildSheet(CourseEntry course, DateOnly date, IReadOnlyList<OrderItem> items, OrderEntrySheet? entry)
+    {
+        var sheet = BuildSheet(course, date, items);
+        if (entry is null) return sheet;
+        var names = sheet.Items;
+        static string Q(int? v) => v?.ToString() ?? "";
+        var stores = course.StoreIds.Select((id, i) =>
+        {
+            var cells = names.Select(n => entry.Get(id, n)).ToList();
+            return sheet.Stores[i] with
+            {
+                Stock = cells.Select(c => Q(c.Stock)).ToList(),
+                Out = cells.Select(c => Q(c.Out)).ToList(),
+                Memo = OrderFill.PrintMemo(names.Zip(cells, (n, c) => (n, c.Return ?? 0)), entry.Memo(id)),
+            };
+        }).ToList();
+        return sheet with { Stores = stores };
+    }
 }

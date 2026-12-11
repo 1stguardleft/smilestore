@@ -38,6 +38,7 @@
 
   <ItemGroup>
     <!-- 파트너포탈 자동 다운로드 (헤드리스 Edge) -->
+    <PackageReference Include="AntdUI" Version="2.4.22" />
     <PackageReference Include="Microsoft.Playwright" Version="1.65.2" />
   </ItemGroup>
 

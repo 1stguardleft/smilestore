@@ -1,3 +1,4 @@
+using SmileStore.App.Controls;
 using SmileStore.Core.Course;
 
 namespace SmileStore.App.Forms;
@@ -5,10 +6,10 @@ namespace SmileStore.App.Forms;
 /// <summary>매장을 다른 코스(기사 × 요일)로 옮길 때 옮길 곳을 고르는 작은 창.</summary>
 internal sealed class MoveCourseForm : Form
 {
-    private readonly ComboBox _driver = new() { DropDownStyle = ComboBoxStyle.DropDownList, Font = AppStyle.Font(11f), Width = 220 };
-    private readonly ComboBox _day = new() { DropDownStyle = ComboBoxStyle.DropDownList, Font = AppStyle.Font(11f), Width = 220 };
+    private readonly AntdUI.Select _driver = AntdKit.Select(220, 11f);
+    private readonly AntdUI.Select _day = AntdKit.Select(220, 11f);
 
-    public string Driver => (string)_driver.SelectedItem!;
+    public string Driver => (string)_driver.SelectedValue!;
     public DayOfWeek Day => DayText.Week[_day.SelectedIndex];
 
     public MoveCourseForm(string storeName, IReadOnlyList<string> drivers, string currentDriver, DayOfWeek currentDay)
@@ -24,7 +25,7 @@ internal sealed class MoveCourseForm : Form
         Padding = new Padding(24, 18, 24, 16);
 
         foreach (var d in drivers) _driver.Items.Add(d);
-        _driver.SelectedItem = currentDriver;
+        _driver.SelectedValue = currentDriver;
         if (_driver.SelectedIndex < 0 && _driver.Items.Count > 0) _driver.SelectedIndex = 0;
         foreach (var d in DayText.Week) _day.Items.Add(DayText.Short(d) + "요일");
         _day.SelectedIndex = Array.IndexOf(DayText.Week, currentDay);

@@ -116,6 +116,16 @@ public static class OrderSheetExcelWriter
                     item.Style.Font.SetFontSize(L.ItemFont);
                     item.Style.Alignment.SetVertical(XLAlignmentVerticalValues.Center);
                     item.Style.Alignment.ShrinkToFit = true;
+                    // 발주서 작성 화면에서 채운 재고·출고 (2026-12-11, 없으면 빈 칸)
+                    for (int k = 1; k <= 2; k++)
+                    {
+                        var q = ws.Cell(rItem + i, c0 + k);
+                        var text = store is null ? "" : k == 1 ? store.StockAt(i) : store.OutAt(i);
+                        if (int.TryParse(text, out var n)) q.Value = n;
+                        q.Style.Font.SetFontSize(L.ItemFont);
+                        if (k == 2) q.Style.Font.SetBold();
+                        Center(q.AsRange());
+                    }
                 }
 
                 // 안쪽 가는 선, 매장 칸 바깥 굵은 선
@@ -125,7 +135,10 @@ public static class OrderSheetExcelWriter
 
                 // 메모 (3열 × 2행 병합)
                 var memo = ws.Range(rMemo, c0, rMemo + 1, c0 + 2).Merge();
-                memo.Style.Font.SetFontSize(L.ItemFont);
+                memo.Style.Font.SetFontSize(L.ContactFont);
+                memo.Style.Alignment.WrapText = true;
+                memo.Style.Alignment.SetVertical(XLAlignmentVerticalValues.Center);
+                if (store is not null && store.Memo.Length > 0) memo.Value = store.Memo;
 
                 var box = ws.Range(rName, c0, rMemo + 1, c0 + 2);
                 box.Style.Border.OutsideBorder = XLBorderStyleValues.Medium;

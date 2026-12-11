@@ -6,10 +6,9 @@ namespace SmileStore.Core.Excel;
 
 /// <summary>
 /// 엑셀 종류.
-/// Sev = 세븐 입고/반품 행 단위(매입구분 열이 있는 예전 형식),
-/// SevStore = 파트너포탈 "직납 매입 매출 조회 › 점포별" 엑셀(점포 1행에 입고·반품 금액이 열로 나란히).
+/// Pan = 판매박사 전표 목록, Sev = 세븐 입고/반품 행 단위(파트너포탈 직납 입고 내역 조정 › 조회 탭과 같은 모양).
 /// </summary>
-public enum InputKind { Unknown, Pan, Sev, SevStore }
+public enum InputKind { Unknown, Pan, Sev }
 
 /// <summary>
 /// [넣는곳] 엑셀(판매박사 전표 목록 / 세븐일레븐 입고·반품)을 대사 입력 행으로 읽는다.
@@ -31,100 +30,7 @@ public static class ExcelInputReader
             return InputKind.Pan;
         if (FindCol(ws, 1, "점포코드") > 0 && FindCol(ws, 1, "매입구분") > 0)
             return InputKind.Sev;
-        if (FindSevStoreHeaderRow(ws) > 0)
-            return InputKind.SevStore;
         return InputKind.Unknown;
-    }
-
-    /// <summary>세븐 자료 엑셀(두 형식 모두)을 읽는다. 점포별 형식은 날짜 열이 없어 대상일을 넣는다.</summary>
-    public static IReadOnlyList<SevRow> ReadSevAny(string path, DateOnly targetDate)
-    {
-        return Detect(path) switch
-        {
-            InputKind.Sev => ReadSev(path),
-            InputKind.SevStore => ReadSevStore(path, targetDate),
-            _ => throw new ReconcileException($"세븐일레븐 자료 형식이 아닙니다.\n{Path.GetFileName(path)}"),
-        };
-    }
-
-    // 점포별 엑셀의 금액 묶음(2줄 머리글의 윗줄)과 아랫줄 세부 열
-    private static readonly string[] SevStoreSubLabels = ["과세", "부가세", "면세", "영세"];
-
-    /// <summary>앞쪽 10행에서 "점포코드"와 "입고금액"·"반품금액"이 함께 있는 머리글 행을 찾는다(없으면 0).</summary>
-    private static int FindSevStoreHeaderRow(IXLWorksheet ws)
-    {
-        int last = Math.Min(LastRow(ws), 10);
-        for (int r = 1; r <= last; r++)
-        {
-            if (FindCol(ws, r, "점포코드") > 0 && FindCol(ws, r, "입고금액") > 0 && FindCol(ws, r, "반품금액") > 0)
-                return r;
-        }
-        return 0;
-    }
-
-    /// <summary>
-    /// 파트너포탈 "직납 매입 매출 조회 › 점포별" 엑셀을 읽는다.
-    /// 점포 1행에 입고금액·반품금액·실입고금액(각각 과세/부가세/면세/영세)이 나란히 있으므로
-    /// 점포마다 입고 행(+)과 반품 행(−)으로 나눠 대사 엔진 입력(SevRow)으로 만든다.
-    /// 이 화면에는 입고일자·수량·조정일자가 없으므로 날짜는 조회한 대상일, 수량 0, 조정일자 없음.
-    /// </summary>
-    /// <remarks>
-    /// 포탈 그리드의 "입고금액-영세" 칸은 반품 영세 값을 잘못 보여 준다(화면 정의 오류).
-    /// 그래서 입고 금액은 가능하면 실입고금액(= 입고 − 반품) + 반품금액으로 다시 계산한다.
-    /// 반품금액은 양수로 나오므로(실입고 = 입고 − 반품) 반품 행 금액은 음수로 바꾼다.
-    /// </remarks>
-    public static IReadOnlyList<SevRow> ReadSevStore(string path, DateOnly targetDate)
-    {
-        using var wb = new XLWorkbook(path);
-        var ws = wb.Worksheet(1);
-        int head = FindSevStoreHeaderRow(ws);
-        if (head == 0)
-            throw new ReconcileException("세븐일레븐 점포별 파일에서 머리글(점포코드/입고금액/반품금액)을 찾지 못했습니다.");
-
-        int sub = head + 1;
-        int cCode = FindCol(ws, head, "점포코드");
-        int cName = FindCol(ws, head, "점포명");
-        var inCols = GroupCols(ws, head, sub, "입고금액");
-        var rtCols = GroupCols(ws, head, sub, "반품금액");
-        var netCols = GroupCols(ws, head, sub, "실입고금액");
-        if (inCols.Count == 0 || rtCols.Count == 0)
-            throw new ReconcileException("세븐일레븐 점포별 파일에서 입고금액·반품금액의 과세/부가세/면세/영세 열을 찾지 못했습니다.");
-
-        var rows = new List<SevRow>();
-        int lastRow = LastRow(ws);
-        for (int r = sub + 1; r <= lastRow; r++)
-        {
-            var codeRaw = CellText(ws, r, cCode).Trim();
-            if (string.IsNullOrWhiteSpace(codeRaw)) continue;
-            if (Norm(codeRaw) == "합계") continue;
-            if (Norm(CellText(ws, r, 1)) == "합계") continue;
-
-            decimal rt = rtCols.Sum(c => CellNum(ws, r, c));
-            decimal inAmt = netCols.Count == rtCols.Count
-                ? netCols.Sum(c => CellNum(ws, r, c)) + rt
-                : inCols.Sum(c => CellNum(ws, r, c));
-            var name = cName > 0 ? CellText(ws, r, cName).Trim() : "";
-
-            if (inAmt != 0)
-                rows.Add(new SevRow(codeRaw, name, targetDate, "입고", 0m, inAmt, null));
-            if (rt != 0)
-                rows.Add(new SevRow(codeRaw, name, targetDate, "반품", 0m, -Math.Abs(rt), null));
-        }
-        return rows;
-    }
-
-    /// <summary>윗줄 묶음 머리글(label) 아래 아랫줄의 과세/부가세/면세/영세 열 번호(묶음 시작 열부터 4칸).</summary>
-    private static List<int> GroupCols(IXLWorksheet ws, int head, int sub, string label)
-    {
-        var cols = new List<int>();
-        int start = FindCol(ws, head, label);
-        if (start == 0) return cols;
-        for (int i = 0; i < SevStoreSubLabels.Length; i++)
-        {
-            if (Norm(CellText(ws, sub, start + i)) != SevStoreSubLabels[i]) return [];
-            cols.Add(start + i);
-        }
-        return cols;
     }
 
     /// <summary>판매박사 전표 엑셀을 읽는다.</summary>

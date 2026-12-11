@@ -5,7 +5,7 @@ using SmileStore.Core.DailyClose;
 namespace SmileStore.App.Forms;
 
 // 판매박사 DB 가져오기는 별도 메뉴 없이 일정산 실행 때 자동으로 한다(DailyCloseView.EnsureLatestDb).
-public enum NavKey { Home, DailyClose, DailyCloseLookup, Settings, Log, StoreCourse, OrderQty, MonthClose, CardClose }
+public enum NavKey { Home, DailyClose, DailyCloseLookup, ProductBarcode, Settings, Log, StoreCourse, OrderQty, MonthClose, CardClose }
 
 /// <summary>
 /// 셸 화면: 다크 사이드바(전체 메뉴) + 우측 콘텐츠 + 하단 모드 배너.
@@ -18,13 +18,24 @@ public sealed class MainForm : Form
     private readonly Dictionary<NavKey, NavItem> _navItems = new();
     private readonly Dictionary<NavKey, UserControl> _views = new();
 
+    // 메뉴 접기(2026-12-11) : 접으면 아이콘만 남는 좁은 줄. 접었는지는 설정에 기억해 다음에도 그대로
+    private const string KeySidebarCollapsed = "sidebar_collapsed";
+    private const int SideWide = 240, SideNarrow = 76;
+    private readonly List<Control> _wideOnly = new();
+    private readonly ToolTip _navTip = new();
+    private Panel _side = null!;
+    private Control _brand = null!;
+    private NavItem _fold = null!;
+    private bool _collapsed;
+
     private sealed record MenuDef(NavKey Key, int Icon, string Caption, bool ComingSoon, string Desc = "");
 
     private static readonly MenuDef[] Primary =
     [
         new(NavKey.Home, 0xE80F, "홈", false),
         new(NavKey.DailyClose, 0xE9D5, "일정산 수행", false),
-        new(NavKey.DailyCloseLookup, 0xE721, "일정산 조회", false),   // 날짜별 결과 엑셀을 결과 화면 모양으로 보기
+        new(NavKey.DailyCloseLookup, 0xE721, "일정산 조회", false),   // 저장된 날짜별 결과(SQLite)를 결과 화면 모양으로 보기
+        new(NavKey.ProductBarcode, 0xE8EC, "상품 바코드", false),    // 세븐 포탈 입고 입력용 판매박사 상품 ↔ 세븐 바코드 (requirement 5.8)
         new(NavKey.StoreCourse, 0xE719, "매장·코스 / 발주서", false), // 2차 (requirement 8장)
     ];
 
@@ -65,7 +76,7 @@ public sealed class MainForm : Form
 
     private Control BuildSidebar()
     {
-        var side = new Panel { Dock = DockStyle.Left, Width = 240, BackColor = AppStyle.Sidebar };
+        var side = _side = new Panel { Dock = DockStyle.Left, Width = SideWide, BackColor = AppStyle.Sidebar };
 
         var list = new FlowLayoutPanel
         {
@@ -73,27 +84,80 @@ public sealed class MainForm : Form
             FlowDirection = FlowDirection.TopDown,
             WrapContents = false,
             BackColor = AppStyle.Sidebar,
-            Padding = new Padding(0, 4, 0, 10),
+            Padding = new Padding(0, 8, 0, 10),
             AutoScroll = true,
         };
 
-        list.Controls.Add(SectionLabel("메뉴"));
+        // 지금 쓰는 메뉴만 위에 두고, 추후 기능은 '준비 중' 한 줄로만 알린다(누를 수 없음)
         foreach (var d in Primary) list.Controls.Add(MakeNav(d));
-        list.Controls.Add(SectionLabel("추후 기능"));
-        foreach (var d in Future) list.Controls.Add(MakeNav(d));
-        list.Controls.Add(SectionLabel("관리"));
-        list.Controls.Add(MakeNav(SettingsMenu));
-        list.Controls.Add(MakeNav(LogMenu));
+        list.Controls.Add(SectionLabel("준비 중"));
+        var future = new Label
+        {
+            Text = string.Join(" · ", Future.Select(f => f.Caption.Split(' ')[0])),
+            AutoSize = false, Width = 239, Height = 26,
+            Font = AppStyle.Font(10f), ForeColor = AppStyle.SidebarSection,
+            Padding = new Padding(26, 0, 0, 0), Margin = new Padding(0),
+            TextAlign = ContentAlignment.MiddleLeft,
+        };
+        _wideOnly.Add(future);
+        list.Controls.Add(future);
+
+        // 관리(설정·로그)와 메뉴 접기는 맨 아래에 붙인다
+        var bottom = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Bottom, Height = 30 + 12 + 44 * 3 + 8 + 12,
+            FlowDirection = FlowDirection.TopDown, WrapContents = false,
+            BackColor = AppStyle.Sidebar, Padding = new Padding(0, 0, 0, 12),
+        };
+        bottom.Controls.Add(SectionLabel("관리"));
+        bottom.Controls.Add(MakeNav(SettingsMenu));
+        bottom.Controls.Add(MakeNav(LogMenu));
+        _fold = new NavItem { Width = 239, Height = 44, Margin = new Padding(0, 8, 0, 0) };
+        _fold.Activated += (_, _) => SetSidebarCollapsed(!_collapsed, save: true);
+        bottom.Controls.Add(_fold);
 
         side.Controls.Add(list);
-        side.Controls.Add(BuildBrand());
+        side.Controls.Add(bottom);
+        side.Controls.Add(_brand = BuildBrand());
+        side.Controls.Add(new Panel { Dock = DockStyle.Right, Width = 1, BackColor = AppStyle.SidebarBorder }); // 콘텐츠와 경계선
+
+        bool collapsed = false;
+        try { collapsed = _host.Settings.Get(KeySidebarCollapsed) == "1"; }
+        catch (Exception ex) { _host.Log.Warn($"메뉴 접기 설정 읽기 실패: {ex.Message}"); }
+        SetSidebarCollapsed(collapsed, save: false);
         return side;
+    }
+
+    /// <summary>메뉴를 접거나 편다. 접으면 아이콘만 남고, 이름은 마우스를 올리면 보인다.</summary>
+    private void SetSidebarCollapsed(bool collapsed, bool save)
+    {
+        _collapsed = collapsed;
+        int w = collapsed ? SideNarrow : SideWide;
+        _side.SuspendLayout();
+        _side.Width = w;
+        foreach (var item in _navItems.Values.Append(_fold))
+        {
+            item.Width = w - 1;
+            item.Compact = collapsed;
+            _navTip.SetToolTip(item, collapsed ? item.Caption : null);
+        }
+        foreach (var c in _wideOnly) c.Visible = !collapsed;
+        _fold.Glyph = Ico(collapsed ? 0xE76C : 0xE76B);
+        _fold.Caption = "메뉴 접기";
+        _navTip.SetToolTip(_fold, collapsed ? "메뉴 펼치기" : null);
+        _fold.Invalidate();
+        _brand.Invalidate();
+        _side.ResumeLayout();
+        if (!save) return;
+        _host.Log.Info(collapsed ? "메뉴 접기" : "메뉴 펼치기");
+        try { _host.Settings.Set(KeySidebarCollapsed, collapsed ? "1" : "0"); }
+        catch (Exception ex) { _host.Log.Warn($"메뉴 접기 설정 저장 실패: {ex.Message}"); }
     }
 
     private Control BuildBrand()
     {
         // 웃는 얼굴 아이콘(프로그램 아이콘과 같은 그림) + 이름(세로 가운데)
-        var brand = new Panel { Dock = DockStyle.Top, Height = 78, BackColor = AppStyle.SidebarBrand };
+        var brand = new Panel { Dock = DockStyle.Top, Height = 78, BackColor = AppStyle.Sidebar };
         Bitmap? logoImage = null;
         try { if (AppStyle.AppIcon is { } ic) using (var big = new Icon(ic, 64, 64)) logoImage = big.ToBitmap(); }
         catch { /* 아이콘을 못 읽으면 아래에서 원만 그린다 */ }
@@ -103,28 +167,34 @@ public sealed class MainForm : Form
             var g = e.Graphics;
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-            var logo = new Rectangle(20, 20, 38, 38);
+            var logo = _collapsed ? new Rectangle((brand.Width - 1 - 38) / 2, 20, 38, 38) : new Rectangle(20, 20, 38, 38);
             if (logoImage is not null) g.DrawImage(logoImage, logo);
             else using (var b = new SolidBrush(AppStyle.Pine)) g.FillEllipse(b, logo);
-            TextRenderer.DrawText(g, "스마일상회", AppStyle.Font(13f, true), new Rectangle(68, 0, brand.Width - 72, brand.Height),
-                AppStyle.SidebarText, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
-            using var line = new Pen(Color.FromArgb(0x2A, 0x33, 0x44));
-            g.DrawLine(line, 18, brand.Height - 1, brand.Width - 18, brand.Height - 1);
+            if (_collapsed) return;
+            TextRenderer.DrawText(g, "스마일상회", AppStyle.Font(13.5f, true), new Rectangle(68, 0, brand.Width - 72, brand.Height),
+                AppStyle.TextPrimary, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
         };
         return brand;
     }
 
-    private Label SectionLabel(string text) => new()
+    private Label SectionLabel(string text)
+    {
+        var l = NewSectionLabel(text);
+        _wideOnly.Add(l);
+        return l;
+    }
+
+    private static Label NewSectionLabel(string text) => new()
     {
         Text = text,
-        Font = AppStyle.Font(8.5f, true),
+        Font = AppStyle.Font(9f, true),
         ForeColor = AppStyle.SidebarSection,
         AutoSize = false,
-        Width = 240,
+        Width = 239,
         Height = 30,
         TextAlign = ContentAlignment.BottomLeft,
-        Padding = new Padding(24, 0, 0, 4),
-        Margin = new Padding(0, 10, 0, 2),
+        Padding = new Padding(26, 0, 0, 4),
+        Margin = new Padding(0, 12, 0, 2),
     };
 
     private NavItem MakeNav(MenuDef d)
@@ -132,10 +202,9 @@ public sealed class MainForm : Form
         var item = new NavItem
         {
             Glyph = Ico(d.Icon),
-            // 추후 기능은 짧은 이름만(예: 발주량 입력 / 추천 → 발주량), 지금 쓰는 메뉴는 이름 그대로
-            Caption = d.ComingSoon ? d.Caption.Split(' ')[0] : d.Caption,
+            Caption = d.Caption,
             ComingSoon = d.ComingSoon,
-            Width = 240,
+            Width = 239,
             Height = 44,
             Margin = new Padding(0),
         };
@@ -191,6 +260,7 @@ public sealed class MainForm : Form
         NavKey.Home => new HomeView(_host, this),
         NavKey.DailyClose => new DailyCloseView(_host, this),
         NavKey.DailyCloseLookup => new DailyCloseLookupView(_host, this),
+        NavKey.ProductBarcode => new ProductBarcodeView(_host),
         NavKey.Settings => new SettingsView(_host),
         NavKey.Log => new LogView(_host),
         NavKey.StoreCourse => new StoreCourseView(_host),

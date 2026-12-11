@@ -1,3 +1,4 @@
+using SmileStore.App.Controls;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -12,8 +13,8 @@ namespace SmileStore.App.Views;
 public sealed partial class LogView : UserControl
 {
     private readonly AppHost _host;
-    private readonly ComboBox _dates = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 170, Font = AppStyle.Font(10.5f), FlatStyle = FlatStyle.Flat };
-    private readonly Dictionary<string, Button> _filterButtons = new();
+    private readonly AntdUI.Select _dates = AntdKit.Select(170);
+    private readonly Dictionary<string, AntdUI.Button> _filterButtons = new();
     private readonly DataGridView _grid = new();
     private readonly TextBox _detail = new();
     private readonly Label _count = new() { AutoSize = true, Font = AppStyle.Font(9.5f), ForeColor = AppStyle.Faint, Margin = new Padding(12, 14, 0, 0) };
@@ -111,7 +112,7 @@ public sealed partial class LogView : UserControl
 
         var left = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Anchor = AnchorStyles.Left, Margin = new Padding(0) };
         left.Controls.Add(new Label { Text = "날짜", AutoSize = true, Font = AppStyle.Font(10.5f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 9, 8, 0) });
-        _dates.Margin = new Padding(0, 4, 16, 0);
+        _dates.Margin = new Padding(0, 0, 16, 0);
         _dates.SelectedIndexChanged += (_, _) => LoadSelectedDate();
         left.Controls.Add(_dates);
         left.Controls.Add(FilterButton("all", "전체"));
@@ -121,7 +122,7 @@ public sealed partial class LogView : UserControl
         bar.Controls.Add(left, 0, 0);
 
         var right = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Anchor = AnchorStyles.Right, Margin = new Padding(0) };
-        Button Tool(string text, EventHandler onClick, bool last = false)
+        AntdUI.Button Tool(string text, EventHandler onClick, bool last = false)
         {
             var b = AppStyle.SecondaryButton(text);
             b.AutoSize = false; b.Height = 34; AppStyle.FitWidth(b, 32); b.Margin = new Padding(0, 0, last ? 0 : 8, 0);
@@ -141,7 +142,7 @@ public sealed partial class LogView : UserControl
         return bar;
     }
 
-    private Button FilterButton(string key, string text)
+    private AntdUI.Button FilterButton(string key, string text)
     {
         var b = AppStyle.SecondaryButton(text);
         b.AutoSize = false; b.Height = 34; AppStyle.FitWidth(b, 32, 64); b.Margin = new Padding(0, 0, 6, 0);
@@ -184,7 +185,7 @@ public sealed partial class LogView : UserControl
         _detail.WordWrap = true;
         _detail.BackColor = AppStyle.CardBg;
         _detail.ForeColor = AppStyle.TextPrimary;
-        _detail.Font = new Font("Consolas", 9.5f);
+        _detail.Font = new Font("Consolas", 9.5f * 96f / 72f, FontStyle.Regular, GraphicsUnit.Pixel);
         _detail.BorderStyle = BorderStyle.None;
 
         var card = new Card { Dock = DockStyle.Fill, Margin = new Padding(0), Padding = new Padding(16, 10, 8, 10) };
@@ -203,7 +204,7 @@ public sealed partial class LogView : UserControl
     /// <summary>날짜 목록을 다시 읽는다. 화면을 열 때마다 호출(오늘 기록이 계속 늘어나므로).</summary>
     public void Reload()
     {
-        var keep = _dates.SelectedItem as string;
+        var keep = _dates.SelectedValue as string;
         var dates = new List<string>();
         try
         {
@@ -221,11 +222,9 @@ public sealed partial class LogView : UserControl
             _host.Log.Error("로그 목록 읽기", ex);
         }
 
-        _dates.BeginUpdate();
-        _dates.Items.Clear();
+                _dates.Items.Clear();
         foreach (var d in dates) _dates.Items.Add(d);
-        _dates.EndUpdate();
-
+        
         if (dates.Count == 0)
         {
             _entries = [];
@@ -240,7 +239,7 @@ public sealed partial class LogView : UserControl
 
     private void LoadSelectedDate()
     {
-        if (_dates.SelectedItem is not string name) return;
+        if (_dates.SelectedValue is not string name) return;
         var path = Path.Combine(_host.Log.LogDirectory, name + ".log");
         try
         {

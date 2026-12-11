@@ -11,18 +11,54 @@ internal static class Ui
 {
     public const string Title = "스마일상회";
 
-    public static void Info(IWin32Window? owner, string msg)
-        => MessageBox.Show(owner, msg, Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+    // 안내 창은 AntdUI.Modal(2026-12-11). 띄울 창(Form)을 못 찾으면(시작 전 오류 등) 윈도우 기본 메시지 창.
+    public static void Info(IWin32Window? owner, string msg) => Show(owner, msg, AntdUI.TType.Info, MessageBoxIcon.Information);
 
-    public static void Warn(IWin32Window? owner, string msg)
-        => MessageBox.Show(owner, msg, Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+    public static void Warn(IWin32Window? owner, string msg) => Show(owner, msg, AntdUI.TType.Warn, MessageBoxIcon.Warning);
 
-    public static void Error(IWin32Window? owner, string msg)
-        => MessageBox.Show(owner, msg, Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+    public static void Error(IWin32Window? owner, string msg) => Show(owner, msg, AntdUI.TType.Error, MessageBoxIcon.Error);
 
     public static bool Confirm(IWin32Window? owner, string msg)
-        => MessageBox.Show(owner, msg, Title, MessageBoxButtons.YesNo, MessageBoxIcon.Question)
-           == DialogResult.Yes;
+    {
+        var form = FormOf(owner);
+        if (form is null)
+            return MessageBox.Show(owner, msg, Title, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
+        var cfg = Config(form, msg, AntdUI.TType.Info);
+        cfg.OkText = "예";
+        cfg.CancelText = "아니요";
+        return AntdUI.Modal.open(cfg) == DialogResult.OK;
+    }
+
+    private static void Show(IWin32Window? owner, string msg, AntdUI.TType icon, MessageBoxIcon fallback)
+    {
+        var form = FormOf(owner);
+        if (form is null) { MessageBox.Show(owner, msg, Title, MessageBoxButtons.OK, fallback); return; }
+        var cfg = Config(form, msg, icon);
+        cfg.CancelText = null;   // [확인] 하나만
+        AntdUI.Modal.open(cfg);
+    }
+
+    private static AntdUI.Modal.Config Config(Form form, string msg, AntdUI.TType icon)
+    {
+        Controls.AntdKit.EnsureTheme();
+        return new AntdUI.Modal.Config(form, Title, msg, icon)
+        {
+            Font = AppStyle.Font(11f),
+            OkFont = AppStyle.Font(11f, true),
+            CancelFont = AppStyle.Font(11f),
+            OkText = "확인",
+            Width = 480,
+            BtnHeight = 44,
+            MaskClosable = false,   // 바깥을 눌러 실수로 닫히지 않게
+        };
+    }
+
+    private static Form? FormOf(IWin32Window? owner) => owner switch
+    {
+        Form f when f.IsHandleCreated && f.Visible => f,
+        Control c => c.FindForm() is { IsHandleCreated: true, Visible: true } f2 ? f2 : null,
+        _ => Form.ActiveForm,
+    };
 
     /// <summary>
     /// 작업을 실행하고, 알려진 안내용 예외는 쉬운 메시지로, 그 외는 일반 안내 + 로그로 처리한다.

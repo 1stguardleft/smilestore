@@ -23,9 +23,10 @@ internal sealed class DayCell : Control
 
     private Rectangle _checkBadge = Rectangle.Empty; // 마지막으로 그린 확인 필요 배지 영역
 
-    private static readonly Color Saturday = Color.FromArgb(0x2B, 0x6C, 0xB0);
-    private static readonly Color TaxBlue = Color.FromArgb(0x2B, 0x6C, 0xB0);
-    private static readonly Color LineColor = Color.FromArgb(0xEC, 0xEE, 0xF1);
+    private static readonly Color Saturday = AppStyle.Info;
+    private static readonly Color TaxBlue = AppStyle.Info;
+    private static readonly Color LineColor = AppStyle.Divider;
+    private static readonly Color EmptyFill = Color.FromArgb(0xFA, 0xFB, 0xFA);
 
     public DayCell()
     {
@@ -37,6 +38,7 @@ internal sealed class DayCell : Control
 
     protected override void OnMouseClick(MouseEventArgs e)
     {
+        if (!InMonth) { base.OnMouseClick(e); return; }   // 다른 달 칸은 빈 칸(누를 수 없음)
         Picked?.Invoke(this, EventArgs.Empty);
         if (!_checkBadge.IsEmpty && _checkBadge.Contains(e.Location)) CheckClicked?.Invoke(this, EventArgs.Empty);
         base.OnMouseClick(e);
@@ -48,7 +50,9 @@ internal sealed class DayCell : Control
     {
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.Clear(Color.White);
+        // 다른 달 날짜는 숫자 없이 옅은 빈 칸으로 둔다(이번 달만 보이게)
+        g.Clear(InMonth ? Color.White : EmptyFill);
+        Cursor = InMonth ? Cursors.Hand : Cursors.Default;
 
         // 칸 구분선(오른쪽·아래만 그려 선이 두 겹이 되지 않게)
         using (var line = new Pen(LineColor))
@@ -58,6 +62,8 @@ internal sealed class DayCell : Control
             g.DrawLine(line, 0, Height - 1, Width - 1, Height - 1);
             g.SmoothingMode = SmoothingMode.AntiAlias;
         }
+
+        if (!InMonth) { _checkBadge = Rectangle.Empty; return; }
 
         // 선택·마우스 올림: 안쪽에 둥근 배경
         var inner = new RectangleF(3.5f, 3.5f, Width - 8, Height - 8);
@@ -107,7 +113,7 @@ internal sealed class DayCell : Control
         }
         else if (Settleable)
         {
-            Badge(g, "정산 안 함", AppStyle.Faint, AppStyle.Subtle, 10, y, w);
+            Badge(g, "정산 안 함", AppStyle.Attn, AppStyle.AttnBadgeBg, 10, y, w);
             y += 24;
         }
 
@@ -134,7 +140,7 @@ internal sealed class DayCell : Control
         var size = TextRenderer.MeasureText(g, text, f);
         int bw = Math.Min(maxWidth, size.Width + 12), bh = 20;
         var r = new Rectangle(x, y, bw, bh);
-        using (var path = AppStyle.RoundedPath(r, 10))
+        using (var path = AppStyle.RoundedPath(r, 6))
         using (var b = new SolidBrush(fill))
             g.FillPath(b, path);
         TextRenderer.DrawText(g, text, f, r, fore,

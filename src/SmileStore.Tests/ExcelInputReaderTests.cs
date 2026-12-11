@@ -64,16 +64,4 @@ public class ExcelInputReaderTests
         var adj = rows.Where(r => r.AdjustDate is not null).ToList();
         Assert.Contains(adj, r => r.AdjustDate == new DateOnly(2026, 12, 2));
     }
-
-    [Fact]
-    public void 두_샘플은_날짜가_달라_대사시_세븐자료없음_중단()
-    {
-        SkipIfMissing(TestPaths.SamplePan);
-        SkipIfMissing(TestPaths.SampleSev);
-        var pan = ExcelInputReader.ReadPan(TestPaths.SamplePan);
-        var sev = ExcelInputReader.ReadSev(TestPaths.SampleSev);
-        var engine = new ReconcileEngine();
-        // 판매박사 27일 / 세븐 30일 → 27일 세븐 자료 없음
-        Assert.Throws<ReconcileException>(() => engine.Run(pan, sev));
-    }
 }

@@ -112,7 +112,7 @@ public sealed class PanmaeDbReader
             // 마지막 출고일은 대상일 전 62일 안에서 찾고, 그달 1일까지 덮도록 95일을 한 번에 읽는다
             var from = targetDate.AddDays(-95);
             var all = Query(conn, tx, from, targetDate.AddDays(1), $"{from:yyyy-MM-dd} ~ {targetDate:yyyy-MM-dd}");
-            var seven = all.Where(r => !string.IsNullOrWhiteSpace(r.StoreName) && ReconcileEngine.IncludeVendor(r.Vendor)).ToList();
+            var seven = all.Where(r => !string.IsNullOrWhiteSpace(r.StoreName) && ReconcileRules.IncludeVendor(r.Vendor)).ToList();
             var last = ClosePeriod.LastShipDateOnOrBefore(seven.Select(r => r.Date), targetDate);
             if (last is not { } b || b < targetDate.AddDays(-62))
             {

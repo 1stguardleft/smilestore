@@ -1,0 +1,845 @@
+using SmileStore.App.Controls;
+using SmileStore.App.Portal;
+using SmileStore.App.Printing;
+using SmileStore.Core.Course;
+using SmileStore.Core.Excel;
+using SmileStore.Core.Firebird;
+using SmileStore.Core.IO;
+using SmileStore.Core.Portal;
+using SmileStore.Core.Storage;
+
+namespace SmileStore.App.Views;
+
+/// <summary>
+/// 발주서 작성 (requirement 8.6, 2026-12-11) : 고른 코스의 발주서를 종이와 같은 배치(매장 6곳씩)로 보여 주고
+/// 재고·출고·반품·메모를 채운 뒤 인쇄·엑셀로 낸다. 칸을 고칠 때마다 바로 저장한다.
+/// 출고는 [출고 채우기]로 출고량 산정 기준 1단계(지난주·전전주 판매량 평균 + 안전재고 − 오늘 재고)를, 재고는 [재고 채우기]로 파트너포탈 직납 재고 현황(기말재고)을
+/// 넣을 수 있다(2026-12-11). 반품은 사람이 입력한다.
+/// </summary>
+internal sealed class OrderFillPanel : UserControl
+{
+    private const int BlocksPerRow = 6;
+    private const int ColItem = 0, ColStock = 1, ColOut = 2, ColRet = 3;
+
+    private readonly AppHost _host;
+    private readonly CourseCatalog _catalog;
+    private readonly OrderEntryRepository _repo;
+    private readonly DateOnly _date;
+    private readonly IReadOnlyList<OrderItem> _allItems;
+    private readonly List<OrderItem> _items;       // 쓰는 품목(발주서 순서)
+    private readonly IReadOnlyList<CourseEntry> _courses;
+    private readonly Dictionary<string, OrderEntrySheet> _entries = new();
+    private int _current;
+    private bool _filling;
+    private bool _sumAll;
+
+    private readonly Label _title = new() { AutoSize = true, Font = AppStyle.PageTitle(), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0, 4, 0, 0) };
+    private readonly Label _sub = new() { AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 4, 0, 0) };
+    private readonly Label _saved = new() { AutoSize = true, Font = AppStyle.Font(9.5f, true), ForeColor = AppStyle.OkGreenText, Anchor = AnchorStyles.Right, Margin = new Padding(0, 0, 14, 0) };
+    private readonly FlowLayoutPanel _courseBar = new() { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Margin = new Padding(0, 0, 0, 10) };
+    private readonly Label _progress = new() { AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0) };
+    private readonly AntdUI.Button _autoFill = AppStyle.PineButton("출고 채우기 (판매량 계산)");
+    private readonly AntdUI.Button _stockFill = AppStyle.PineButton("재고 채우기 (파트너포탈)");
+    private readonly Label _sumHead = new() { AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Anchor = AnchorStyles.Left, Margin = new Padding(12, 0, 0, 0) };
+    private readonly AntdUI.Button _sumToggle = AppStyle.SecondaryButton("▸  품목별 합계 펼쳐 보기");
+    private readonly AntdUI.Button _scopeCourse = AppStyle.SecondaryButton("이 코스");
+    private readonly AntdUI.Button _scopeAll = AppStyle.SecondaryButton("고른 코스 모두");
+    private readonly DataGridView _sumGrid = new();
+    private readonly Card _sumCard = new() { Dock = DockStyle.Fill, Padding = new Padding(16, 8, 16, 8), Margin = new Padding(0, 0, 0, 12) };
+    private readonly FlowLayoutPanel _blocks = new() { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Margin = new Padding(0), Padding = new Padding(0) };
+    private readonly Panel _scroll = new() { Dock = DockStyle.Fill, AutoScroll = true, Margin = new Padding(0) };
+    private TableLayoutPanel _root = null!;
+    private readonly List<StoreBlock> _storeBlocks = new();
+
+    /// <summary>[‹ 발주서 출력으로 돌아가기]를 눌렀을 때.</summary>
+    public event EventHandler? BackRequested;
+
+    public OrderFillPanel(AppHost host, CourseCatalog catalog, IReadOnlyList<OrderItem> items, DateOnly date, IReadOnlyList<CourseEntry> courses)
+    {
+        _host = host;
+        _catalog = catalog;
+        _repo = new OrderEntryRepository(host.Db);
+        _date = date;
+        _allItems = items;
+        _items = items.Where(i => i.InUse).ToList();
+        _courses = courses;
+        BackColor = AppStyle.PageBg;
+        foreach (var c in courses) _entries[c.Driver] = _repo.Get(date, c.Driver);
+        Build();
+        ShowCourse(0);
+    }
+
+    private CourseEntry Course => _courses[_current];
+    private OrderEntrySheet Entry => _entries[Course.Driver];
+    private IReadOnlyList<string> ItemNames => _items.Select(i => i.Name).ToList();
+
+    // ------------------------------------------------------------------ 화면
+
+    private void Build()
+    {
+        _root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, Margin = new Padding(0), BackColor = AppStyle.PageBg };
+        _root.RowStyles.Add(new RowStyle(SizeType.Absolute, 92));   // 제목
+        _root.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // 코스 고르기
+        _root.RowStyles.Add(new RowStyle(SizeType.Absolute, 128));  // 수량 채우기
+        _root.RowStyles.Add(new RowStyle(SizeType.Absolute, 64));   // 품목별 합계 (펼치면 커짐)
+        _root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));   // 발주서
+        _root.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));   // 안내
+
+        _root.Controls.Add(BuildHeader(), 0, 0);
+        _root.Controls.Add(_courseBar, 0, 1);
+        _root.Controls.Add(BuildFillCard(), 0, 2);
+        _root.Controls.Add(BuildSumCard(), 0, 3);
+        _scroll.Controls.Add(_blocks);
+        _scroll.Resize += (_, _) => LayoutBlocks();
+        _root.Controls.Add(_scroll, 0, 4);
+        _root.Controls.Add(new Label
+        {
+            Text = "종이 발주서에는 품목·재고·출고 칸으로 찍히고, 반품은 그 매장 메모 칸에 \"반품 : 바나나 2\"처럼 함께 찍혀요. " +
+                   "칸에 숫자를 넣고 Enter를 누르면 아래 칸으로 가요.",
+            Dock = DockStyle.Fill, Font = AppStyle.Small(), ForeColor = AppStyle.TextSecondary, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true,
+        }, 0, 5);
+
+        foreach (var (c, i) in _courses.Select((c, i) => (c, i)))
+        {
+            var b = AppStyle.SecondaryButton("");
+            b.Height = 36; b.Margin = new Padding(0, 0, 8, 0);
+            int index = i;
+            b.Click += (_, _) => Ui.RunSafe(this, _host.Log, "발주서 작성 코스 바꾸기", () => ShowCourse(index));
+            _courseBar.Controls.Add(b);
+        }
+        if (_courses.Count <= 1) { _courseBar.Visible = false; }
+        Controls.Add(_root);
+    }
+
+    private Control BuildHeader()
+    {
+        var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, Margin = new Padding(0) };
+        t.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+        var left = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Anchor = AnchorStyles.Left, Margin = new Padding(0) };
+        var back = new Label { Text = "‹ 발주서 출력으로 돌아가기", AutoSize = true, Font = AppStyle.Font(10f, true), ForeColor = AppStyle.Pine, Cursor = Cursors.Hand, Margin = new Padding(0) };
+        back.Click += (_, _) => { CommitEdits(); BackRequested?.Invoke(this, EventArgs.Empty); };
+        left.Controls.Add(back);
+        left.Controls.Add(_title);
+        left.Controls.Add(_sub);
+        t.Controls.Add(left, 0, 0);
+
+        t.Controls.Add(_saved, 1, 0);
+        var excel = AppStyle.SecondaryButton("엑셀로 저장");
+        excel.Height = 44; AppStyle.FitWidth(excel, 40); excel.Anchor = AnchorStyles.Right; excel.Margin = new Padding(0, 0, 10, 0);
+        excel.Click += (_, _) => Ui.RunSafe(this, _host.Log, "발주서 엑셀 저장", SaveExcel);
+        t.Controls.Add(excel, 2, 0);
+        var print = AppStyle.PineButton("인쇄 미리보기");
+        print.Height = 48; print.Font = AppStyle.Font(12f, true); AppStyle.FitWidth(print, 48); print.Anchor = AnchorStyles.Right; print.Margin = new Padding(0);
+        print.Click += (_, _) => Ui.RunSafe(this, _host.Log, "발주서 인쇄", Print);
+        t.Controls.Add(print, 3, 0);
+        return t;
+    }
+
+    private Control BuildFillCard()
+    {
+        var card = new Card { Dock = DockStyle.Fill, Padding = new Padding(18, 10, 18, 8), Margin = new Padding(0, 0, 0, 12) };
+        var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 2, Margin = new Padding(0) };
+        t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        t.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
+        t.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+        var left = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Anchor = AnchorStyles.Left, Margin = new Padding(0) };
+        left.Controls.Add(new Label { Text = "수량 채우기", AutoSize = true, Font = AppStyle.Section(), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0, 0, 0, 4) });
+        var legend = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+        legend.Controls.Add(Legend(AppStyle.PineSoft, Color.FromArgb(0x9C, 0xC9, 0xB2), "자동으로 채운 값 (고칠 수 있어요)"));
+        legend.Controls.Add(Legend(Color.White, AppStyle.InputBorder, "직접 입력"));
+        legend.Controls.Add(Legend(AppStyle.CheckRedBg, AppStyle.CheckRedBorder, "반품"));
+        left.Controls.Add(legend);
+        t.Controls.Add(left, 0, 0);
+
+        _autoFill.Height = 44; AppStyle.FitWidth(_autoFill, 40); _autoFill.Anchor = AnchorStyles.Right; _autoFill.Margin = new Padding(0, 0, 10, 0);
+        _autoFill.Click += async (_, _) => await AutoFillAsync();
+        t.Controls.Add(_autoFill, 1, 0);
+        _stockFill.Height = 44; AppStyle.FitWidth(_stockFill, 40); _stockFill.Anchor = AnchorStyles.Right; _stockFill.Margin = new Padding(0);
+        _stockFill.Click += async (_, _) => await StockFillAsync();
+        t.Controls.Add(_stockFill, 2, 0);
+
+        var line = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0) };
+        line.Paint += (_, e) => { using var p = new Pen(AppStyle.Divider); e.Graphics.DrawLine(p, 0, 2, line.Width, 2); };
+        _progress.AutoSize = false;
+        _progress.Dock = DockStyle.Fill;
+        _progress.TextAlign = ContentAlignment.MiddleLeft;
+        _progress.AutoEllipsis = true;
+        line.Padding = new Padding(0, 4, 0, 0);
+        line.Controls.Add(_progress);
+        t.Controls.Add(line, 0, 1);
+        t.SetColumnSpan(line, 3);
+        card.Controls.Add(t);
+        return card;
+    }
+
+    private static Control Legend(Color fill, Color edge, string text)
+    {
+        var p = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 16, 0) };
+        var box = new Panel { Width = 14, Height = 14, Margin = new Padding(0, 4, 6, 0) };
+        box.Paint += (_, e) =>
+        {
+            using var b = new SolidBrush(fill);
+            using var pen = new Pen(edge);
+            e.Graphics.FillRectangle(b, 0, 0, 13, 13);
+            e.Graphics.DrawRectangle(pen, 0, 0, 13, 13);
+        };
+        p.Controls.Add(box);
+        p.Controls.Add(new Label { Text = text, AutoSize = true, Font = AppStyle.Font(9.5f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 2, 0, 0) });
+        return p;
+    }
+
+    private Control BuildSumCard()
+    {
+        var head = new TableLayoutPanel { Dock = DockStyle.Top, Height = 46, ColumnCount = 4, RowCount = 1, Margin = new Padding(0) };
+        head.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        head.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        _sumToggle.Height = 38; AppStyle.FitWidth(_sumToggle, 32); _sumToggle.Anchor = AnchorStyles.Left; _sumToggle.Margin = new Padding(0);
+        _sumToggle.Click += (_, _) => SetSumOpen(!_sumGrid.Visible);
+        head.Controls.Add(_sumToggle, 0, 0);
+        head.Controls.Add(_sumHead, 1, 0);
+        foreach (var (b, all) in new[] { (_scopeCourse, false), (_scopeAll, true) })
+        {
+            b.Height = 36; AppStyle.FitWidth(b, 28); b.Anchor = AnchorStyles.Right; b.Margin = new Padding(6, 0, 0, 0);
+            b.Click += (_, _) => { _sumAll = all; UpdateTotals(); };
+        }
+        _scopeAll.Text = $"고른 코스 모두 ({_courses.Count}개)";
+        AppStyle.FitWidth(_scopeAll, 28);
+        head.Controls.Add(_scopeCourse, 2, 0);
+        head.Controls.Add(_scopeAll, 3, 0);
+        if (_courses.Count <= 1) { _scopeCourse.Visible = false; _scopeAll.Visible = false; }
+
+        AppStyle.StyleGrid(_sumGrid);
+        _sumGrid.ReadOnly = true;
+        _sumGrid.AllowUserToAddRows = false;
+        _sumGrid.AllowUserToDeleteRows = false;
+        _sumGrid.AllowUserToResizeRows = false;
+        _sumGrid.RowHeadersVisible = false;
+        _sumGrid.ScrollBars = ScrollBars.Horizontal;
+        _sumGrid.SelectionMode = DataGridViewSelectionMode.CellSelect;
+        _sumGrid.DefaultCellStyle.SelectionBackColor = _sumGrid.DefaultCellStyle.BackColor;
+        _sumGrid.DefaultCellStyle.SelectionForeColor = AppStyle.TextPrimary;
+        _sumGrid.Dock = DockStyle.Fill;
+        _sumGrid.Visible = false;
+        _sumGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "", Width = 80, SortMode = DataGridViewColumnSortMode.NotSortable, DefaultCellStyle = { Font = AppStyle.Font(10f, true) } });
+        foreach (var n in ItemNames)
+            _sumGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = n, MinimumWidth = 70, AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, SortMode = DataGridViewColumnSortMode.NotSortable, DefaultCellStyle = { Alignment = DataGridViewContentAlignment.MiddleRight } });
+        _sumGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "합계", Width = 80, SortMode = DataGridViewColumnSortMode.NotSortable, DefaultCellStyle = { Alignment = DataGridViewContentAlignment.MiddleRight, Font = AppStyle.Font(10.5f, true), BackColor = Color.FromArgb(0xF7, 0xF8, 0xF9) } });
+        foreach (var label in new[] { "출고", "반품", "재고" }) _sumGrid.Rows.Add(label);
+        _sumGrid.Rows[0].DefaultCellStyle.ForeColor = AppStyle.SidebarSelectedText;
+        _sumGrid.Rows[1].DefaultCellStyle.ForeColor = AppStyle.CheckRedText;
+
+        _sumCard.Controls.Add(_sumGrid);
+        _sumCard.Controls.Add(head);
+        return _sumCard;
+    }
+
+    /// <summary>품목별 합계 표를 펴거나 접는다(기본은 접힘 — 발주서 칸을 넓게 보려고).</summary>
+    private void SetSumOpen(bool open)
+    {
+        _sumGrid.Visible = open;
+        _sumToggle.Text = open ? "▾  품목별 합계 접기" : "▸  품목별 합계 펼쳐 보기";
+        AppStyle.FitWidth(_sumToggle, 32);
+        _root.RowStyles[3].Height = open ? 64 + 40 + 3 * 34 + 24 : 64;
+        if (open) UpdateTotals();
+    }
+
+    private void ShowCourse(int index)
+    {
+        CommitEdits();
+        _current = index;
+        var c = Course;
+        int pages = Math.Max(1, (c.StoreIds.Count + OrderSheetLayout.StoresPerPage - 1) / OrderSheetLayout.StoresPerPage);
+        var sheet = _catalog.BuildSheet(c, _date, _allItems);
+        _title.Text = $"{sheet.Title} 발주서";
+        _sub.Text = $"{sheet.DateText} · 매장 {c.StoreIds.Count}곳 · 품목 {_items.Count}개 · A4 {pages}쪽";
+
+        _blocks.SuspendLayout();
+        foreach (var b in _storeBlocks) b.Dispose();
+        _storeBlocks.Clear();
+        _blocks.Controls.Clear();
+        for (int i = 0; i < c.StoreIds.Count; i++)
+        {
+            long id = c.StoreIds[i];
+            var block = new StoreBlock(this, id, i + 1, _catalog.DisplayName(id), _catalog.Store(id)?.Contact ?? "", ItemNames);
+            _storeBlocks.Add(block);
+            _blocks.Controls.Add(block);
+        }
+        _blocks.ResumeLayout();
+        LayoutBlocks();
+        Refill();
+        UpdateCourseButtons();
+        _scroll.AutoScrollPosition = Point.Empty;
+    }
+
+    /// <summary>매장 칸을 한 줄에 6곳씩, 화면 너비에 맞춰 늘린다(종이 발주서와 같은 배치).</summary>
+    private void LayoutBlocks()
+    {
+        int avail = _scroll.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - 2;
+        int w = Math.Max(210, avail / BlocksPerRow);
+        _blocks.MaximumSize = new Size(w * BlocksPerRow + 1, 0);
+        _blocks.SuspendLayout();
+        foreach (var b in _storeBlocks) b.Width = w;
+        _blocks.ResumeLayout();
+    }
+
+    /// <summary>저장된 값으로 모든 칸을 다시 채운다.</summary>
+    private void Refill()
+    {
+        _filling = true;
+        try { foreach (var b in _storeBlocks) b.Fill(Entry); }
+        finally { _filling = false; }
+        UpdateProgress();
+        UpdateTotals();
+    }
+
+    private void UpdateCourseButtons()
+    {
+        for (int i = 0; i < _courses.Count; i++)
+        {
+            var c = _courses[i];
+            var e = _entries[c.Driver];
+            var b = (AntdUI.Button)_courseBar.Controls[i];
+            b.Text = $"{c.Driver} · {DayText.Short(c.Day)}요일   재고 {c.StoreIds.Count(e.HasStock)}/{c.StoreIds.Count}";
+            AppStyle.SetToggle(b, i == _current);
+            AppStyle.FitWidth(b, 28);
+        }
+    }
+
+    private void UpdateProgress()
+    {
+        var c = Course;
+        var e = Entry;
+        int n = c.StoreIds.Count;
+        _progress.Text = $"재고 입력 {c.StoreIds.Count(e.HasStock)} / {n}곳     출고 채움 {c.StoreIds.Count(e.HasOut)} / {n}곳     " +
+                         $"반품 있음 {c.StoreIds.Count(e.HasReturn)}곳          " +
+                         "재고는 파트너포탈 기말재고(고칠 수 있음) · 반품은 직접 입력 · 출고는 판매량 계산(재고를 먼저 채우세요)";
+        foreach (var b in _storeBlocks) b.UpdateChip(e);
+        if (_courses.Count > 1) UpdateCourseButtons();
+    }
+
+    private void UpdateTotals()
+    {
+        var names = ItemNames;
+        IReadOnlyList<CourseEntry> courses = _sumAll ? _courses : new[] { Course };
+        var outs = new int[names.Count]; var rets = new int[names.Count]; var stocks = new int[names.Count];
+        foreach (var c in courses)
+        {
+            var e = _entries[c.Driver];
+            foreach (var id in c.StoreIds)
+                for (int i = 0; i < names.Count; i++)
+                {
+                    var cell = e.Get(id, names[i]);
+                    outs[i] += cell.Out ?? 0; rets[i] += cell.Return ?? 0; stocks[i] += cell.Stock ?? 0;
+                }
+        }
+        _sumHead.Text = $"출고 {outs.Sum()} · 반품 {rets.Sum()} · 재고 {stocks.Sum()}" +
+                        (_sumAll ? $"   (고른 코스 {_courses.Count}개 합계)" : _courses.Count > 1 ? "   (이 코스 합계)" : "");
+        AppStyle.SetToggle(_scopeCourse, !_sumAll);
+        AppStyle.SetToggle(_scopeAll, _sumAll);
+        if (!_sumGrid.Visible) return;
+        foreach (var (row, vals) in new[] { (0, outs), (1, rets), (2, stocks) })
+        {
+            for (int i = 0; i < names.Count; i++) _sumGrid.Rows[row].Cells[i + 1].Value = vals[i] == 0 ? "·" : vals[i].ToString();
+            _sumGrid.Rows[row].Cells[names.Count + 1].Value = vals.Sum().ToString();
+        }
+    }
+
+    // ------------------------------------------------------------------ 저장
+
+    /// <summary>칸 하나를 고쳤을 때 (StoreBlock이 부름). 바로 저장한다.</summary>
+    private void OnCellEdited(long storeId, string item, OrderEntryCell cell)
+    {
+        if (_filling) return;
+        Entry.Set(storeId, item, cell);
+        _repo.SaveCell(_date, Course.Driver, storeId, item, cell);
+        MarkSaved();
+    }
+
+    private void OnMemoEdited(long storeId, string memo)
+    {
+        if (_filling) return;
+        if (Entry.Memo(storeId) == memo.Trim()) return;
+        if (string.IsNullOrWhiteSpace(memo)) Entry.Memos.Remove(storeId); else Entry.Memos[storeId] = memo.Trim();
+        _repo.SaveMemo(_date, Course.Driver, storeId, memo);
+        MarkSaved();
+    }
+
+    private void MarkSaved()
+    {
+        _saved.Text = $"✓ 저장됨 {DateTime.Now:HH:mm}  · 입력하면 바로 저장돼요";
+        UpdateProgress();
+        UpdateTotals();
+    }
+
+    private void CommitEdits()
+    {
+        foreach (var b in _storeBlocks) b.Commit();
+    }
+
+    // ------------------------------------------------------------------ 출고 자동 채우기
+
+    private async Task AutoFillAsync()
+    {
+        CommitEdits();
+        var c = Course;
+        var linked = _items.Where(i => i.PanItemId is not null).ToList();
+        if (linked.Count == 0)
+        {
+            Ui.Warn(this, "판매박사 품목과 연결된 발주서 품목이 없어 채울 수 없어요.\n[발주서 품목] 탭에서 [최근 판매 품목으로 만들기]로 만들면 연결돼요.");
+            return;
+        }
+        var recent = OrderFill.RecentSameWeekdaySlips(_catalog.Source.Slips, c.StoreIds, _date, 2);
+        _autoFill.Enabled = false;
+        try
+        {
+            var options = _host.CreatePanmaeOptions();
+            var all = recent.Values.SelectMany(v => v).SelectMany(d => d.Slips).ToList();
+            var qty = await Task.Run(() => new CourseSourceReader(options, _host.Log).ReadSlipQuantities(all));
+            var past = _repo.GetCells(recent.SelectMany(kv => kv.Value.Select(d => (d.Date, kv.Key))));
+            int safety = Math.Max(0, _host.Settings.GetInt(SettingsRepository.KeyOrderSafetyStock, 0));
+
+            int? Delivered(List<long> nos, long panItemId)
+            {
+                decimal sum = nos.Sum(n => qty.TryGetValue(n, out var m) ? m.GetValueOrDefault(panItemId) : 0m);
+                return (int)Math.Round(sum, MidpointRounding.AwayFromZero);
+            }
+
+            int filled = 0, kept = 0;
+            var basisCount = new Dictionary<OutBasis, int>();
+            var changes = new List<(long, string, OrderEntryCell)>();
+            foreach (var id in c.StoreIds)
+            {
+                if (!recent.TryGetValue(id, out var days)) continue;
+                foreach (var it in linked)
+                {
+                    var cur = Entry.Get(id, it.Name);
+                    if (cur.Out is not null && !cur.OutAuto) { kept++; continue; }   // 사람이 적은 출고는 그대로 둔다
+                    var w1 = days[0];
+                    var p1 = past.GetValueOrDefault((w1.Date, id, it.Name));
+                    OutHistory h;
+                    if (days.Count > 1)
+                    {
+                        var w2 = days[1];
+                        var p2 = past.GetValueOrDefault((w2.Date, id, it.Name));
+                        h = new(Delivered(w1.Slips, it.PanItemId!.Value), p1?.Stock, p1?.Return, Delivered(w2.Slips, it.PanItemId!.Value), p2?.Stock);
+                    }
+                    else h = new(Delivered(w1.Slips, it.PanItemId!.Value), p1?.Stock, p1?.Return, null, null);
+                    var est = OrderFill.EstimateOut(cur.Stock, cur.Return, h, safety);
+                    var next = cur with { Out = est.Qty, OutAuto = est.Qty is not null };
+                    if (est.Qty is not null) { filled++; basisCount[est.Basis] = basisCount.GetValueOrDefault(est.Basis) + 1; }
+                    if (next == cur) continue;
+                    Entry.Set(id, it.Name, next);
+                    changes.Add((id, it.Name, next));
+                }
+            }
+            _repo.SaveCells(_date, c.Driver, changes);
+            Refill();
+            MarkSaved();
+
+            int noSlip = c.StoreIds.Count(id => !recent.ContainsKey(id));
+            int unlinked = _items.Count - linked.Count;
+            int calc = basisCount.GetValueOrDefault(OutBasis.TwoWeeks) + basisCount.GetValueOrDefault(OutBasis.OneWeek);
+            int plain = basisCount.GetValueOrDefault(OutBasis.LastDelivery);
+            var msg = $"출고 {filled}칸을 채웠어요.";
+            if (calc > 0) msg += $"\n· 판매량으로 계산한 칸 {calc}개 (지난주·전전주 판매량 평균 + 안전재고 {safety} − 오늘 재고)";
+            if (plain > 0) msg += $"\n· 오늘 재고나 지난주 재고가 없어 지난주 배송 수량을 그대로 넣은 칸 {plain}개";
+            if (calc == 0 && filled > 0) msg += "\n  오늘 재고를 먼저 채우고 다시 누르면 판매량으로 계산해요.";
+            if (kept > 0) msg += $"\n직접 적은 출고 {kept}칸은 그대로 두었어요.";
+            if (noSlip > 0) msg += $"\n최근 {CourseSourceReader.DefaultWeeks}주 안에 같은 요일 배송이 없는 매장 {noSlip}곳은 비워 두었어요.";
+            if (unlinked > 0) msg += $"\n판매박사 품목과 연결되지 않은 품목 {unlinked}개는 채우지 못했어요.";
+            _host.Log.Info($"발주서 출고 채우기: {_date:yyyy-MM-dd} {c.Driver} 채움 {filled}(계산 {calc}, 배송 수량 {plain}), 그대로 {kept}, 전표 없음 {noSlip}곳, 안전재고 {safety}");
+            Ui.Info(this, msg);
+        }
+        catch (PanmaeReadException ex)
+        {
+            _host.Log.Warn($"발주서 출고 채우기 실패: {ex.Message}");
+            Ui.Warn(this, ex.Message);
+        }
+        catch (Exception ex)
+        {
+            _host.Log.Error("발주서 출고 채우기", ex);
+            Ui.Error(this, $"출고를 채우는 중 문제가 발생했습니다.\n\n{ex.Message}");
+        }
+        finally
+        {
+            _autoFill.Enabled = true;
+        }
+    }
+
+    // ------------------------------------------------------------------ 재고 자동 채우기 (파트너포탈)
+
+    /// <summary>
+    /// 이 코스 매장마다 파트너포탈 직납 재고 현황(이번 달, 수량)을 조회만 해서 기말재고를 재고 칸에 넣는다.
+    /// 발주서 품목 → 판매박사 상품 → 상품 바코드 → 포탈 상품코드로 짝짓는다. 사람이 적은 재고는 덮어쓰지 않는다.
+    /// </summary>
+    private async Task StockFillAsync()
+    {
+        CommitEdits();
+        var c = Course;
+        var barcodeRepo = new ProductBarcodeRepository(_host.Db);
+        var barcodes = barcodeRepo.GetAll().ToDictionary(kv => kv.Key, kv => kv.Value.Barcode);
+        var (portalItems, _) = barcodeRepo.GetPortalItems();
+        if (!_items.Any(i => i.PanItemId is { } id && barcodes.ContainsKey(id)))
+        {
+            Ui.Warn(this, "발주서 품목에 세븐 바코드가 하나도 없어 재고를 채울 수 없어요.\n" +
+                          "[발주서 품목]에서 판매박사 품목을 연결하고, [상품 바코드] 메뉴에서 바코드를 넣어 주세요.");
+            return;
+        }
+        var stores = c.StoreIds.Select(id => (Id: id, Store: _catalog.Store(id))).ToList();
+        var targets = stores.Where(s => s.Store is { Code.Length: > 0 }).ToList();
+        if (targets.Count == 0)
+        {
+            Ui.Warn(this, "이 코스 매장에 세븐 점포코드가 없어 재고를 조회할 수 없어요.");
+            return;
+        }
+
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        var oldText = _stockFill.Text;
+        _stockFill.Enabled = false;
+        _autoFill.Enabled = false;
+        try
+        {
+            _host.Log.Info($"===== 발주서 재고 채우기 (파트너포탈 조회만): {_date:yyyy-MM-dd} {c.Driver} 매장 {targets.Count}곳, 재고 {today:yyyy-MM} =====");
+            var progress = new Progress<string>(s => _stockFill.Text = s);
+            var failed = new List<string>();
+            var (stocks, refreshed) = await Task.Run<(Dictionary<long, StockList>, List<WarhItem>?)>(async () =>
+            {
+                await using var client = await PortalWarhClient.OpenAsync(_host.Settings, _host.Log, new Progress<string>(s => ((IProgress<string>)progress).Report(s + "...")));
+                // 바코드는 있는데 받아 둔 포탈 상품 목록에 없으면 목록을 새로 받는다(상품코드를 알려고, 조회만)
+                List<WarhItem>? fresh = null;
+                bool needList = _items.Any(i => i.PanItemId is { } id && barcodes.TryGetValue(id, out var b) && !portalItems.ContainsKey(b));
+                if (needList)
+                {
+                    ((IProgress<string>)progress).Report("포탈 상품 목록 받는 중...");
+                    var first = targets[0].Store!;
+                    var list = await client.Api.RetrieveAsync(WarhQuery.ForDate(first.Code, first.Name, today, today));
+                    if (list.Items.Count > 0) fresh = list.Items.ToList();
+                }
+                var result = new Dictionary<long, StockList>();
+                int n = 0;
+                foreach (var (id, st) in targets)
+                {
+                    ((IProgress<string>)progress).Report($"재고 조회 중... {++n}/{targets.Count}");
+                    try
+                    {
+                        result[id] = await client.Stock.RetrieveAsync(StockQuery.ForToday(st!.Code, st.Name, today));
+                        _host.Log.Info($"재고 조회: {st.Code} {st.Name} {result[id].Items.Count}행");
+                    }
+                    catch (SevenDataException ex)
+                    {
+                        // 한 매장이 안 되면 그 매장만 빼고 계속 (로그인이 끊긴 경우는 다음 매장도 실패해 모두 빠짐)
+                        _host.Log.Warn($"재고 조회 실패: {st!.Code} {st.Name} {ex.Message.Replace('\n', ' ')}");
+                        lock (failed) failed.Add(_catalog.DisplayName(id));
+                    }
+                }
+                return (result, fresh);
+            });
+
+            if (refreshed is not null)
+            {
+                barcodeRepo.SavePortalItems(refreshed);
+                (portalItems, _) = barcodeRepo.GetPortalItems();
+                _host.Log.Info($"포탈 상품 목록 새로 받음: {refreshed.Count}개");
+            }
+            var links = OrderStockFill.Link(_items, barcodes, portalItems);
+            var fill = OrderStockFill.Fill(Entry, c.StoreIds, links, stocks);
+            foreach (var (id, item, cell) in fill.Changes) Entry.Set(id, item, cell);
+            _repo.SaveCells(_date, c.Driver, fill.Changes);
+            Refill();
+            MarkSaved();
+
+            var msg = $"파트너포탈 재고(오늘 기준 기말재고)로 {stocks.Count}곳의 재고 {fill.Filled}칸을 채웠어요.";
+            if (fill.Zero > 0) msg += $"\n그중 {fill.Zero}칸은 이번 달 포탈 기록이 없어 0으로 넣었어요.";
+            if (fill.Kept > 0) msg += $"\n직접 적은 재고 {fill.Kept}칸은 그대로 두었어요.";
+            if (fill.Odd.Count > 0)
+                msg += $"\n\n포탈 재고가 0보다 작은 칸 {fill.Odd.Count}개는 비워 두었어요. 확인해서 적어 주세요.\n" +
+                       string.Join("\n", fill.Odd.Take(5).Select(o => $"  · {_catalog.DisplayName(o.StoreId)} {o.Item} : {o.Value:0.##}")) +
+                       (fill.Odd.Count > 5 ? $"\n  · 외 {fill.Odd.Count - 5}칸" : "");
+            var noCode = stores.Count - targets.Count;
+            if (noCode > 0) msg += $"\n\n세븐 점포코드가 없는 매장 {noCode}곳은 조회하지 못했어요.";
+            if (failed.Count > 0) msg += $"\n\n재고를 받지 못한 매장 {failed.Count}곳 : {string.Join(", ", failed.Take(5))}{(failed.Count > 5 ? " 외" : "")}\n잠시 뒤 다시 눌러 주세요.";
+            var skipped = links.Where(l => l.ItemCode is null).ToList();
+            if (skipped.Count > 0)
+                msg += $"\n\n채우지 못한 품목 {skipped.Count}개 :\n" + string.Join("\n", skipped.Select(l => $"  · {l.ItemName} ({l.Reason})"));
+            _host.Log.Info($"발주서 재고 채우기: {_date:yyyy-MM-dd} {c.Driver} 채움 {fill.Filled}(0 {fill.Zero}), 그대로 {fill.Kept}, 음수 {fill.Odd.Count}, " +
+                           $"조회 실패 {failed.Count}곳, 점포코드 없음 {noCode}곳, 못 채운 품목 {skipped.Count}개");
+            if (stocks.Count == 0) Ui.Warn(this, msg); else Ui.Info(this, msg);
+        }
+        catch (SevenDataException ex)
+        {
+            _host.Log.Warn($"발주서 재고 채우기 실패: {ex.Message.Replace('\n', ' ')}");
+            Ui.Warn(this, ex.Message);
+        }
+        catch (Exception ex)
+        {
+            _host.Log.Error("발주서 재고 채우기", ex);
+            Ui.Error(this, $"파트너포탈 재고를 가져오는 중 문제가 발생했습니다.\n\n{ex.Message}\n\n문제가 계속되면 개발자에게 logs 폴더의 기록을 전달해 주세요.");
+        }
+        finally
+        {
+            _stockFill.Text = oldText;
+            _stockFill.Enabled = true;
+            _autoFill.Enabled = true;
+        }
+    }
+
+    // ------------------------------------------------------------------ 인쇄·엑셀
+
+    private List<OrderSheet> Sheets() =>
+        _courses.Select(c => _catalog.BuildSheet(c, _date, _allItems, _entries[c.Driver])).ToList();
+
+    private void Print()
+    {
+        CommitEdits();
+        var sheets = Sheets();
+        _host.Log.Info($"발주서 인쇄 미리보기(작성 내용 포함): {_date:yyyy-MM-dd} 코스 {sheets.Count}개");
+        try
+        {
+            OrderSheetPrinter.ShowPreview(FindForm(), sheets);
+        }
+        catch (InvalidOperationException ex)
+        {
+            _host.Log.Warn($"발주서 인쇄 안 됨: {ex.Message}");
+            Ui.Warn(this, ex.Message);
+        }
+    }
+
+    private void SaveExcel()
+    {
+        CommitEdits();
+        var paths = Sheets().Select(s => (Sheet: s, Path: OrderSheetExcelWriter.PathFor(_host.DataRootDir, s))).ToList();
+        var locked = paths.FirstOrDefault(p => FileGuard.IsLocked(p.Path));
+        if (locked.Path is not null)
+        {
+            Ui.Warn(this, FileGuard.OpenFileMessage(locked.Path));
+            return;
+        }
+        foreach (var (sheet, path) in paths)
+        {
+            OrderSheetExcelWriter.Save(sheet, path);
+            _host.Log.Info($"발주서 엑셀 저장(작성 내용 포함): {path}");
+        }
+        if (Ui.Confirm(this, $"발주서 엑셀 {paths.Count}개를 저장했어요.\n\n저장한 폴더를 열까요?"))
+            Ui.OpenFolder(Path.GetDirectoryName(paths[0].Path)!);
+    }
+
+    // ------------------------------------------------------------------ 매장 칸 1개
+
+    /// <summary>발주서의 매장 칸 1개 : 이름·연락처(연한 파랑) → 품목/재고/출고/반품 표 → 메모.</summary>
+    private sealed class StoreBlock : Panel
+    {
+        private static readonly Color NameFill = Color.FromArgb(0xE3, 0xEE, 0xF9);
+        private readonly OrderFillPanel _owner;
+        private readonly long _storeId;
+        private readonly IReadOnlyList<string> _items;
+        private readonly DataGridView _grid = new();
+        private readonly AntdUI.Input _memo = new() { Font = AppStyle.Font(10f), BackColor = AppStyle.MemoYellow, PlaceholderText = "메모", Radius = 6 };
+        private readonly Label _chip = new() { AutoSize = true, Font = AppStyle.Font(8.5f, true), Padding = new Padding(5, 1, 5, 1) };
+        private OrderEntrySheet? _entry;
+
+        public StoreBlock(OrderFillPanel owner, long storeId, int no, string name, string contact, IReadOnlyList<string> items)
+        {
+            _owner = owner;
+            _storeId = storeId;
+            _items = items;
+            Margin = new Padding(0, 0, 0, 12);
+            BackColor = AppStyle.CardBg;
+            Padding = new Padding(2, 0, 0, 0);
+            Paint += (_, e) => { using var p = new Pen(Color.FromArgb(0xC9, 0xCE, 0xD6), 2); e.Graphics.DrawLine(p, 1, 0, 1, Height); };
+
+            var head = new Panel { Dock = DockStyle.Top, Height = 52, BackColor = NameFill, Padding = new Padding(8, 4, 6, 2) };
+            var top = new TableLayoutPanel { Dock = DockStyle.Top, Height = 26, ColumnCount = 2, RowCount = 1, BackColor = NameFill, Margin = new Padding(0) };
+            top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            top.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            top.Controls.Add(new Label { Text = $"{no}. {name}", Dock = DockStyle.Fill, Font = AppStyle.Font(12f, true), ForeColor = AppStyle.TextPrimary, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft }, 0, 0);
+            _chip.Anchor = AnchorStyles.Right; _chip.Margin = new Padding(4, 0, 0, 0);
+            top.Controls.Add(_chip, 1, 0);
+            head.Controls.Add(new Label { Text = contact.Length > 0 ? contact : "연락처 없음", Dock = DockStyle.Fill, Font = AppStyle.Font(9f), ForeColor = AppStyle.SidebarText, AutoEllipsis = true });
+            head.Controls.Add(top);
+
+            AppStyle.StyleGrid(_grid);
+            _grid.AllowUserToAddRows = false;
+            _grid.AllowUserToDeleteRows = false;
+            _grid.AllowUserToResizeRows = false;
+            _grid.AllowUserToResizeColumns = false;
+            _grid.RowHeadersVisible = false;
+            _grid.ScrollBars = ScrollBars.None;
+            _grid.MultiSelect = false;
+            _grid.SelectionMode = DataGridViewSelectionMode.CellSelect;
+            _grid.EditMode = DataGridViewEditMode.EditOnKeystrokeOrF2;
+            _grid.ColumnHeadersHeight = 28;
+            _grid.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
+            _grid.RowTemplate.Height = 30;
+            _grid.ColumnHeadersDefaultCellStyle.Font = AppStyle.Font(9f, true);
+            _grid.ColumnHeadersDefaultCellStyle.BackColor = AppStyle.CardBg;
+            _grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = AppStyle.CardBg;
+            _grid.ColumnHeadersDefaultCellStyle.Padding = new Padding(0);
+            _grid.ColumnHeadersDefaultCellStyle.WrapMode = DataGridViewTriState.False;
+            _grid.CellBorderStyle = DataGridViewCellBorderStyle.None;
+            _grid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                HeaderText = "품목", ReadOnly = true, AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, SortMode = DataGridViewColumnSortMode.NotSortable,
+                DefaultCellStyle = { Font = AppStyle.Font(10f), BackColor = AppStyle.CardBg, SelectionBackColor = AppStyle.CardBg, SelectionForeColor = AppStyle.TextPrimary, Padding = new Padding(8, 0, 2, 0) },
+                HeaderCell = { Style = { Alignment = DataGridViewContentAlignment.MiddleLeft, Padding = new Padding(8, 0, 0, 0) } },
+            });
+            foreach (var h in new[] { "재고", "출고", "반품" })
+                _grid.Columns.Add(new DataGridViewTextBoxColumn
+                {
+                    HeaderText = h, Width = 44, MaxInputLength = 4, SortMode = DataGridViewColumnSortMode.NotSortable,
+                    DefaultCellStyle = { Alignment = DataGridViewContentAlignment.MiddleCenter, Font = AppStyle.Font(10.5f), Padding = new Padding(0) },
+                });
+            _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "", Width = 6, ReadOnly = true, SortMode = DataGridViewColumnSortMode.NotSortable, DefaultCellStyle = { SelectionBackColor = AppStyle.CardBg } });
+            _grid.CellPainting += OnPaintCell;
+            _grid.Leave += (_, _) => _grid.ClearSelection();
+            foreach (var it in items) _grid.Rows.Add(it, "", "", "", "");
+            _grid.Height = 28 + items.Count * 30 + 2;
+            _grid.Dock = DockStyle.Top;
+            _grid.CellValidating += OnValidating;
+            _grid.CellEndEdit += OnEndEdit;
+            _grid.CellFormatting += OnFormatting;
+            _grid.DataError += (_, e) => e.ThrowException = false;
+            _grid.CurrentCellChanged += (_, _) => _grid.Invalidate();
+            _grid.GotFocus += (_, _) => _grid.Invalidate();
+
+            var memoHost = new Panel { Dock = DockStyle.Top, Height = 40, Padding = new Padding(6, 6, 6, 4), BackColor = AppStyle.CardBg };
+            _memo.Dock = DockStyle.Fill;
+            _memo.Leave += (_, _) => Ui.RunSafe(this, _owner._host.Log, "발주서 메모 저장", () => _owner.OnMemoEdited(_storeId, _memo.Text));
+            memoHost.Controls.Add(_memo);
+
+            Controls.Add(memoHost);
+            Controls.Add(_grid);
+            Controls.Add(head);
+            Height = head.Height + _grid.Height + memoHost.Height;
+        }
+
+        public void Fill(OrderEntrySheet entry)
+        {
+            _entry = entry;
+            for (int i = 0; i < _items.Count; i++)
+            {
+                var c = entry.Get(_storeId, _items[i]);
+                var row = _grid.Rows[i];
+                row.Cells[ColStock].Value = c.Stock?.ToString() ?? "";
+                row.Cells[ColOut].Value = c.Out?.ToString() ?? "";
+                row.Cells[ColRet].Value = c.Return?.ToString() ?? "";
+            }
+            _memo.Text = entry.Memo(_storeId);
+            _grid.ClearSelection();
+            _grid.Invalidate();
+        }
+
+        public void UpdateChip(OrderEntrySheet entry)
+        {
+            bool done = entry.HasStock(_storeId);
+            _chip.Text = done ? "재고 ✓" : "재고 아직";
+            _chip.ForeColor = done ? AppStyle.OkGreenText : AppStyle.Attn;
+            _chip.BackColor = done ? Color.White : AppStyle.AttnBadgeBg;
+        }
+
+        public void Commit()
+        {
+            if (_grid.IsCurrentCellInEditMode) _grid.EndEdit();
+            if (_memo.HasFocus && _entry is not null) _owner.OnMemoEdited(_storeId, _memo.Text);
+        }
+
+        private void OnValidating(object? sender, DataGridViewCellValidatingEventArgs e)
+        {
+            if (e.ColumnIndex == ColItem || !_grid.IsCurrentCellInEditMode) return;
+            if (!OrderFill.TryParseQty(e.FormattedValue?.ToString(), out _))
+            {
+                e.Cancel = true;
+                _grid.Rows[e.RowIndex].ErrorText = "0 ~ 9999 사이 숫자만 넣을 수 있어요";
+            }
+        }
+
+        private void OnEndEdit(object? sender, DataGridViewCellEventArgs e)
+        {
+            _grid.Rows[e.RowIndex].ErrorText = "";
+            if (_entry is null || e.ColumnIndex == ColItem) return;
+            var row = _grid.Rows[e.RowIndex];
+            OrderFill.TryParseQty(row.Cells[ColStock].Value?.ToString(), out var stock);
+            OrderFill.TryParseQty(row.Cells[ColOut].Value?.ToString(), out var outQty);
+            OrderFill.TryParseQty(row.Cells[ColRet].Value?.ToString(), out var ret);
+            var item = _items[e.RowIndex];
+            var cur = _entry.Get(_storeId, item);
+            // 출고를 손으로 바꾸면 더는 자동 값이 아니다
+            bool auto = e.ColumnIndex == ColOut ? (cur.OutAuto && cur.Out == outQty) : cur.OutAuto && outQty is not null;
+            bool stockAuto = e.ColumnIndex == ColStock ? (cur.StockAuto && cur.Stock == stock) : cur.StockAuto && stock is not null;
+            var next = new OrderEntryCell(stock, outQty, auto, ret) { StockAuto = stockAuto };
+            if (next == cur) return;
+            Ui.RunSafe(this, _owner._host.Log, "발주서 칸 저장", () => _owner.OnCellEdited(_storeId, item, next));
+            _grid.InvalidateRow(e.RowIndex);
+        }
+
+        /// <summary>재고·출고·반품 칸을 입력칸 모양(둥근 테두리)으로 그린다. 자동 출고는 초록, 반품은 빨강.</summary>
+        private void OnPaintCell(object? sender, DataGridViewCellPaintingEventArgs e)
+        {
+            if (e.Graphics is null) return;
+            if (e.RowIndex < 0 && e.ColumnIndex >= 0)
+            {
+                // 머리글 : 좁은 칸에서도 "재고"가 잘리지 않게 직접 그린다
+                using (var hb = new SolidBrush(AppStyle.CardBg)) e.Graphics.FillRectangle(hb, e.CellBounds);
+                var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding
+                            | (e.ColumnIndex == ColItem ? TextFormatFlags.Left : TextFormatFlags.HorizontalCenter);
+                var hr = e.ColumnIndex == ColItem ? new Rectangle(e.CellBounds.X + 8, e.CellBounds.Y, e.CellBounds.Width - 8, e.CellBounds.Height) : e.CellBounds;
+                TextRenderer.DrawText(e.Graphics, e.Value?.ToString() ?? "", AppStyle.Font(9f, true), hr, AppStyle.TextSecondary, flags);
+                e.Handled = true;
+                return;
+            }
+            if (e.RowIndex < 0 || e.ColumnIndex < ColStock || e.ColumnIndex > ColRet || _entry is null) return;
+            var g = e.Graphics;
+            using (var bg = new SolidBrush(AppStyle.CardBg)) g.FillRectangle(bg, e.CellBounds);
+            var c = _entry.Get(_storeId, _items[e.RowIndex]);
+            Color fill = Color.White, edge = AppStyle.InputBorder, text = AppStyle.TextPrimary;
+            var font = AppStyle.Font(10.5f);
+            if ((e.ColumnIndex == ColOut && c.Out is not null && c.OutAuto) || (e.ColumnIndex == ColStock && c.Stock is not null && c.StockAuto))
+            { fill = AppStyle.PineSoft; edge = Color.FromArgb(0x9C, 0xC9, 0xB2); text = AppStyle.SidebarSelectedText; font = AppStyle.Font(10.5f, true); }
+            else if (e.ColumnIndex == ColRet && c.Return is > 0)
+            { fill = AppStyle.CheckRedBg; edge = AppStyle.CheckRedBorder; text = AppStyle.CheckRedText; font = AppStyle.Font(10.5f, true); }
+            bool current = _grid.Focused && _grid.CurrentCell is { } cur && cur.RowIndex == e.RowIndex && cur.ColumnIndex == e.ColumnIndex;
+            if (current) edge = AppStyle.Pine;
+            var r = new Rectangle(e.CellBounds.X + 2, e.CellBounds.Y + 3, e.CellBounds.Width - 4, e.CellBounds.Height - 6);
+            var old = g.SmoothingMode;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using (var path = AppStyle.RoundedPath(r, 5))
+            {
+                using (var b = new SolidBrush(fill)) g.FillPath(b, path);
+                using (var p = new Pen(edge, current ? 2f : 1f)) g.DrawPath(p, path);
+            }
+            g.SmoothingMode = old;
+            TextRenderer.DrawText(g, e.FormattedValue?.ToString() ?? "", font, r, text,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+            e.Handled = true;
+        }
+
+        private void OnFormatting(object? sender, DataGridViewCellFormattingEventArgs e)
+        {
+            if (_entry is null || e.RowIndex < 0 || e.ColumnIndex == ColItem || e.CellStyle is null) return;
+            var c = _entry.Get(_storeId, _items[e.RowIndex]);
+            if ((e.ColumnIndex == ColOut && c.Out is not null && c.OutAuto) || (e.ColumnIndex == ColStock && c.Stock is not null && c.StockAuto))
+            {
+                e.CellStyle.BackColor = AppStyle.PineSoft;
+                e.CellStyle.ForeColor = AppStyle.SidebarSelectedText;
+                e.CellStyle.Font = AppStyle.Font(11f, true);
+            }
+            else if (e.ColumnIndex == ColRet && c.Return is > 0)
+            {
+                e.CellStyle.BackColor = AppStyle.CheckRedBg;
+                e.CellStyle.ForeColor = AppStyle.CheckRedText;
+                e.CellStyle.Font = AppStyle.Font(11f, true);
+            }
+        }
+    }
+}

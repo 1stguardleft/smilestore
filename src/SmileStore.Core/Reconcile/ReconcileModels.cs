@@ -115,12 +115,12 @@ public sealed record ReconcileResult
 
     /// <summary>
     /// 결과 행이 속하는 날짜 : 출고일(없으면 입고일). 기준 출고일 이후 입고도 그 입고일 날짜로 둔다.
-    /// 홈 달력·날짜별 결과 엑셀이 같은 규칙을 쓴다.
+    /// 홈 달력·일정산 조회가 같은 규칙을 쓴다.
     /// </summary>
     public DateOnly DayOf(ReconcileRow row) => row.PanDate ?? row.SevDate ?? CloseDate;
 
     /// <summary>
-    /// 누적 결과를 날짜별 결과로 나눈다(요구사항 5.7 : 결과 엑셀은 날짜별).
+    /// 누적 결과를 날짜별 결과로 나눈다(요구사항 5.7 : 일정산 조회는 날짜별).
     /// 행 객체는 그대로 공유하므로 확인메모를 고치면 날짜별 결과에도 반영된다.
     /// </summary>
     public IReadOnlyList<ReconcileResult> SplitByDay() =>

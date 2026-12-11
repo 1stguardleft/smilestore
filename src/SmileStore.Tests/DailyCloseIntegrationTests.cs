@@ -9,7 +9,7 @@ namespace SmileStore.Tests;
 
 /// <summary>
 /// 실제 세븐 샘플 자료 + 합성 판매박사 자료로 일정산 전체 흐름을 검증한다
-/// (대사 → 저장 → 결과 엑셀). 세븐 샘플이 없으면 건너뛴다.
+/// (대사 → 저장, 결과 엑셀은 저장된 결과로 필요할 때 만듦). 세븐 샘플이 없으면 건너뛴다.
 /// </summary>
 public sealed class DailyCloseIntegrationTests : IDisposable
 {
@@ -47,7 +47,7 @@ public sealed class DailyCloseIntegrationTests : IDisposable
             new("New Wave 소공점 10250", 600_000, date, "세븐일레븐"),
         };
 
-        var svc = new DailyCloseService(_db, _root);
+        var svc = new DailyCloseService(_db);
         var output = svc.Run(period, pan, sev, new DateTime(2026, 11, 30, 8, 0, 0));
 
         // 결과 검증
@@ -57,9 +57,8 @@ public sealed class DailyCloseIntegrationTests : IDisposable
         var m10250 = output.Result.Rows.Single(r => r.StoreCode == "10250" && r.Kind == TradeKind.입고);
         Assert.Equal(ReconcileStatus.금액다름, m10250.Status);
 
-        // 결과 엑셀 생성
-        Assert.True(File.Exists(output.ExcelPath));
-        Assert.EndsWith("일정산결과_2026-11-30.xlsx", output.ExcelPath);
+        // 정산 때 결과 엑셀은 만들지 않음
+        Assert.False(Directory.Exists(Path.Combine(_root, "완료")));
 
         // close_run 1건 저장
         using var conn = _db.OpenConnection();
@@ -77,7 +76,7 @@ public sealed class DailyCloseIntegrationTests : IDisposable
     }
 
     [Fact]
-    public void 결과엑셀은_날짜별로_나눠_저장된다()
+    public void 정산결과는_날짜별로_나뉘고_엑셀은_DB결과로_만든다()
     {
         DateOnly D(int d) => new(2026, 12, d);
         var period = new ClosePeriod(D(6), D(4)); // 12/6 정산, 기준 출고일 12/4
@@ -91,64 +90,47 @@ public sealed class DailyCloseIntegrationTests : IDisposable
         {
             new("100", "A점", D(1), "입고", 1, 10000, null),
             new("200", "B점", D(3), "입고", 1, 5000, null),   // 12/2 출고 → 12/3 입고 : 12/2 건
-            new("400", "D점", D(5), "입고", 1, 3000, null),   // 기준 출고일 이후 입고 : 12/5 엑셀
+            new("400", "D점", D(5), "입고", 1, 3000, null),   // 기준 출고일 이후 입고 : 12/5 건
         };
 
-        var output = new DailyCloseService(_db, _root).Run(period, pan, sev, null);
+        var output = new DailyCloseService(_db).Run(period, pan, sev, null);
+        Assert.Equal([D(1), D(2), D(4), D(5)], output.Days.Select(x => x.Date).ToArray());
+        Assert.All(output.Days, x => Assert.Equal(1, x.Result.Summary.Total));
 
-        Assert.Equal([D(1), D(2), D(4), D(5)], output.DayExcels.Select(x => x.Date).ToArray());
-        Assert.Equal(output.ExcelPath, output.DayExcels.Single(x => x.Date == D(4)).Path);
-        Assert.Equal(1, output.DayExcels.Single(x => x.Date == D(1)).Result.Summary.Total);
-        Assert.Equal(1, output.DayExcels.Single(x => x.Date == D(4)).Result.Summary.Total);
-        Assert.Equal(1, output.DayExcels.Single(x => x.Date == D(5)).Result.Summary.Total);
-        Assert.False(File.Exists(Path.Combine(_root, "완료", "2026-12-03", "일정산결과_2026-12-03.xlsx")));
+        // 조회 화면처럼 DB에서 그 날짜 결과를 읽고 메모를 붙여 엑셀로 저장
+        var repo = new CloseRepository(_db);
+        var day4 = repo.LoadDays(D(4), D(4)).Single();
+        repo.SaveMemo(D(4), day4.Result.Rows[0], "점주 확인");
+        repo.ApplyMemos(D(4), day4.Result.Rows);
+        var path = Path.Combine(_root, "완료", "일정산결과_2026-12-04.xlsx");
+        ResultExcelWriter.Write(path, day4.Result, null, "2026-12-04 (금) 건");
 
-        using var wb = new ClosedXML.Excel.XLWorkbook(output.DayExcels.Single(x => x.Date == D(2)).Path);
-        Assert.Contains("2026-12-02", wb.Worksheet("결과").Cell(1, 1).GetString());
-        var ws2 = wb.Worksheet("결과");
-        Assert.Equal("일치", ws2.Cell(SmileStore.Core.Excel.ResultExcelWriter.DetailHeaderRow(ws2)!.Value + 1, 1).GetString());
-        Assert.Equal("기준 출고일", ws2.Cell(4, 1).GetString());
-        Assert.Contains("2026-12-04", ws2.Cell(4, 2).GetString());
-
-        // 메모 반영 : 정보 표 줄 수와 상관없이 상세 표의 확인메모 열에 들어간다
-        var day4 = output.DayExcels.Single(x => x.Date == D(4));
-        day4.Result.Rows[0].Memo = "점주 확인";
-        SmileStore.Core.Excel.ResultExcelWriter.UpdateMemos(day4.Path, day4.Result);
-        using var wb4 = new ClosedXML.Excel.XLWorkbook(day4.Path);
-        var ws4 = wb4.Worksheet("결과");
-        Assert.Equal("점주 확인", ws4.Cell(SmileStore.Core.Excel.ResultExcelWriter.DetailHeaderRow(ws4)!.Value + 1, 13).GetString());
+        using var wb = new ClosedXML.Excel.XLWorkbook(path);
+        Assert.Equal(["결과"], wb.Worksheets.Select(w => w.Name).ToArray());   // 원본 시트 없음
+        var ws = wb.Worksheet("결과");
+        Assert.Contains("2026-12-04", ws.Cell(1, 1).GetString());
+        var hr = ResultExcelWriter.DetailHeaderRow(ws)!.Value;
+        Assert.Equal("세븐 입고 이력 미존재", ws.Cell(hr + 1, 1).GetString());
+        Assert.Equal("점주 확인", ws.Cell(hr + 1, 13).GetString());
     }
 
     [Fact]
-    public void 결과엑셀이_열려있으면_쉬운안내로_중단하고_기록도_남기지_않음()
+    public void 저장할_엑셀이_열려있으면_쉬운안내()
     {
-        var date = new DateOnly(2026, 11, 26);
-        var period = new ClosePeriod(new DateOnly(2026, 11, 27), date);
-        var svc = new DailyCloseService(_db, _root);
-        var outPath = svc.ResultExcelPath(date);
-        Directory.CreateDirectory(Path.GetDirectoryName(outPath)!);
-        File.WriteAllText(outPath, "x");
+        var path = Path.Combine(_root, "완료", "일정산결과_2026-11-26.xlsx");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, "x");
+        var empty = new ReconcileResult { CloseDate = new DateOnly(2026, 11, 26), Rows = [], Summary = new ReconcileSummary() };
 
-        var pan = new List<PanRow> { new("New Wave 명동점 64397", 1000, date, "세븐일레븐") };
-        var sev = new List<SevRow> { new("64397", "New Wave 명동점", date, "입고", 0, 1000, null) };
-
-        // 엑셀이 파일을 연 것처럼 잠가 둔다
-        using (new FileStream(outPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         {
-            Assert.True(SmileStore.Core.IO.FileGuard.IsLocked(outPath));
-            var ex = Assert.Throws<ReconcileException>(() => svc.Run(period, pan, sev, null));
+            var ex = Assert.Throws<IOException>(() => ResultExcelWriter.Write(path, empty, null, "2026-11-26 (목) 건"));
             Assert.Contains("엑셀에 열려 있어", ex.Message);
             Assert.Contains("일정산결과_2026-11-26.xlsx", ex.Message);
         }
 
-        using var conn = _db.OpenConnection();
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT COUNT(*) FROM close_run WHERE close_date = '2026-11-26'";
-        Assert.Equal(0L, (long)cmd.ExecuteScalar()!);
-
-        // 닫으면 정상 실행
-        Assert.False(SmileStore.Core.IO.FileGuard.IsLocked(outPath));
-        var output = svc.Run(period, pan, sev, null);
-        Assert.True(File.Exists(output.ExcelPath));
+        // 닫으면 정상 저장
+        ResultExcelWriter.Write(path, empty, null, "2026-11-26 (목) 건");
+        Assert.True(new FileInfo(path).Length > 100);
     }
 }

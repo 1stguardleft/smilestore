@@ -4,34 +4,35 @@ namespace SmileStore.App;
 
 /// <summary>
 /// 화면 전체의 색상·글꼴·공통 컨트롤을 한곳에서 정의한다.
-/// 다크 사이드바 + 오프화이트 콘텐츠 + 둥근 카드/버튼의 모던한 Windows 앱 룩.
+/// 밝은 사이드바 + 옅은 회색 콘텐츠 + 둥근 카드/버튼 (UI 정리안 2026-12-11, 디자인 아티팩트 기준).
+/// 강조색은 파인 그린 하나, 상태색은 초록(완료)·빨강(확인 필요)·노랑(할 일) 셋만 쓴다.
 /// 둥근 모양은 모두 직접 그려(안티앨리어싱) 모서리가 계단처럼 깨지지 않게 한다.
-/// 상태 색상은 기존 매크로 결과 엑셀과 맞춘다.
 /// </summary>
 internal static class AppStyle
 {
     public const string FontName = "맑은 고딕";
     public const string IconFontName = "Segoe MDL2 Assets"; // Windows 10/11 기본 아이콘 글꼴
 
-    // 사이드바(다크)
-    public static readonly Color Sidebar = Rgb(0x1B, 0x22, 0x30);
-    public static readonly Color SidebarBrand = Rgb(0x1B, 0x22, 0x30);
-    public static readonly Color SidebarText = Rgb(0xF1, 0xF4, 0xF8);
-    public static readonly Color SidebarDim = Rgb(0x9A, 0xA5, 0xB6);
-    public static readonly Color SidebarSection = Rgb(0x6B, 0x77, 0x8A);
-    public static readonly Color SidebarHover = Rgb(0x25, 0x2E, 0x3F);
-    public static readonly Color SidebarSelected = Rgb(0x2A, 0x35, 0x49);
-    public static readonly Color PillBg = Rgb(0x2C, 0x36, 0x48);
+    // 사이드바(밝게)
+    public static readonly Color Sidebar = Color.White;
+    public static readonly Color SidebarBorder = Rgb(0xE4, 0xE7, 0xEB);
+    public static readonly Color SidebarText = Rgb(0x3F, 0x46, 0x52);
+    public static readonly Color SidebarSelectedText = Rgb(0x14, 0x55, 0x3A);
+    public static readonly Color SidebarSection = Rgb(0x6B, 0x72, 0x80);
+    public static readonly Color SidebarHover = Rgb(0xF1, 0xF3, 0xF2);
+    public static readonly Color SidebarSelected = Rgb(0xE8, 0xF3, 0xED);
 
     // 콘텐츠
-    public static readonly Color PageBg = Rgb(0xF5, 0xF6, 0xF8);
+    public static readonly Color PageBg = Rgb(0xF4, 0xF5, 0xF3);
     public static readonly Color CardBg = Color.White;
-    public static readonly Color CardBorder = Rgb(0xE5, 0xE7, 0xEB);
+    public static readonly Color CardBorder = Rgb(0xE4, 0xE7, 0xEB);
     public static readonly Color InputBorder = Rgb(0xD6, 0xDA, 0xE0);
+    public static readonly Color Divider = Rgb(0xEE, 0xF0, 0xF2);
     public static readonly Color TextPrimary = Rgb(0x1F, 0x24, 0x30);
     public static readonly Color TextSecondary = Rgb(0x5F, 0x67, 0x75);
-    public static readonly Color Faint = Rgb(0x8B, 0x93, 0xA1);
+    public static readonly Color Faint = Rgb(0x6B, 0x72, 0x80);    // 작은 글씨도 흰 바탕에서 읽히는 회색
     public static readonly Color Subtle = Rgb(0xF3, 0xF4, 0xF6);   // 표 머리글·읽기 전용 칸
+    public static readonly Color Info = Rgb(0x2B, 0x6C, 0xB0);     // 일정(세무)·토요일
 
     // 강조·상태
     public static readonly Color Accent = Rgb(0x25, 0x63, 0xEB);
@@ -43,9 +44,10 @@ internal static class AppStyle
     public static readonly Color PineSoft = Rgb(0xE8, 0xF3, 0xED);
     public static readonly Color Ready = Rgb(0x1E, 0x7A, 0x46);
     public static readonly Color ReadyBg = Rgb(0xE6, 0xF4, 0xEA);
-    public static readonly Color Attn = Rgb(0xA1, 0x62, 0x07);
-    public static readonly Color AttnBg = Rgb(0xFE, 0xF7, 0xE6);
-    public static readonly Color AttnBorder = Rgb(0xF6, 0xE0, 0xB0);
+    public static readonly Color Attn = Rgb(0x8A, 0x53, 0x00);
+    public static readonly Color AttnBg = Rgb(0xFF, 0xFB, 0xF0);
+    public static readonly Color AttnBorder = Rgb(0xF3, 0xDF, 0xAE);
+    public static readonly Color AttnBadgeBg = Rgb(0xFE, 0xF3, 0xD7);
     public static readonly Color Problem = Rgb(0xC0, 0x36, 0x2C);
     public static readonly Color CheckRedBg = Rgb(0xFE, 0xF0, 0xF0);
     public static readonly Color CheckRedBorder = Rgb(0xF5, 0xC9, 0xC9);
@@ -55,7 +57,7 @@ internal static class AppStyle
     public static readonly Color OkGreenText = Rgb(0x1E, 0x7A, 0x46);
     public static readonly Color GrayText = Rgb(0x96, 0x96, 0x96);
     public static readonly Color MemoYellow = Rgb(0xFF, 0xFB, 0xEB);
-    public static readonly Color Navy = Rgb(0x2F, 0x3A, 0x4D);       // 선택된 탭
+    public static readonly Color Navy = Rgb(0x1F, 0x24, 0x30);       // 선택된 탭(진한 먹색)
 
     // 배너
     public static readonly Color DevBannerBg = Rgb(0xFE, 0xF3, 0xC7);
@@ -64,17 +66,20 @@ internal static class AppStyle
     public static readonly Color ProdBannerText = Rgb(0x1E, 0x7A, 0x34);
 
     // 글꼴 (같은 크기·굵기는 한 번만 만들어 재사용)
+    // 크기는 "100% 화면 기준 pt"로 받아 픽셀 단위 글꼴로 만든다(pt × 4/3 = px).
+    // 화면 배율(125%·150%)에서도 글자가 커지지 않아, 픽셀로 정한 칸·버튼 크기와 맞고 잘리지 않는다(2026-12-11).
+    private const float PtToPx = 96f / 72f;
     private static readonly Dictionary<(float, bool), Font> FontCache = new();
     public static Font Font(float size, bool bold = false)
     {
         lock (FontCache)
         {
             if (!FontCache.TryGetValue((size, bold), out var f))
-                FontCache[(size, bold)] = f = new Font(FontName, size, bold ? FontStyle.Bold : FontStyle.Regular);
+                FontCache[(size, bold)] = f = new Font(FontName, size * PtToPx, bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel);
             return f;
         }
     }
-    public static Font IconFont(float size) => new(IconFontName, size);
+    public static Font IconFont(float size) => new(IconFontName, size * PtToPx, FontStyle.Regular, GraphicsUnit.Pixel);
 
     private static Icon? _appIcon;
     /// <summary>프로그램 아이콘(웃는 얼굴). 창 제목줄·작업 표시줄에 쓴다. 못 읽으면 null(기본 아이콘).</summary>
@@ -93,8 +98,8 @@ internal static class AppStyle
         }
     }
 
-    // 글씨 단계: 페이지 제목 18 / 섹션 12.5 / 본문 10.5 / 보조 9.5 / 작은 글씨 9
-    public static Font PageTitle() => Font(18f, true);
+    // 글씨 단계: 페이지 제목 19.5 / 섹션 12.5 / 본문 10.5 / 보조 9.5 / 작은 글씨 9
+    public static Font PageTitle() => Font(19.5f, true);
     public static Font Section() => Font(12.5f, true);
     public static Font Body() => Font(10.5f);
     public static Font Summary() => Font(13f, true);
@@ -104,43 +109,43 @@ internal static class AppStyle
 
     // ---- 공통 컨트롤 ----
 
+    // 버튼은 AntdUI.Button (2026-12-11 AntdUI 전환). 색은 AntdKit.EnsureTheme에서 앱 색(Pine)으로 맞춤.
+
     /// <summary>보조 강조 버튼(파랑). 화면에서는 주로 Pine을 쓰고, 이것은 예비용.</summary>
-    public static Button PrimaryButton(string text) => new RoundButton
+    public static AntdUI.Button PrimaryButton(string text) => new()
     {
-        Text = text, Font = Font(11f, true), Height = 42,
-        BackColor = Accent, ForeColor = Color.White, HoverColor = AccentHover, Radius = 8,
+        Text = text, Font = Font(11f, true), Height = 42, Radius = 8, WaveSize = 0,
+        BackColor = Accent, BackHover = AccentHover, BackActive = AccentHover, ForeColor = Color.White,
     };
 
     /// <summary>주요 실행 버튼(딥 파인 그린).</summary>
-    public static Button PineButton(string text) => new RoundButton
+    public static AntdUI.Button PineButton(string text)
     {
-        Text = text, Font = Font(11.5f, true), Height = 46,
-        BackColor = Pine, ForeColor = Color.White, HoverColor = PineHover, Radius = 10,
-    };
+        Controls.AntdKit.EnsureTheme();
+        return new() { Text = text, Type = AntdUI.TTypeMini.Primary, Font = Font(11.5f, true), Height = 46, Radius = 10, WaveSize = 0 };
+    }
 
     /// <summary>흰 바탕 + 옅은 테두리 버튼.</summary>
-    public static Button SecondaryButton(string text) => new RoundButton
+    public static AntdUI.Button SecondaryButton(string text)
     {
-        Text = text, Font = Font(10f), Height = 36,
-        BackColor = Color.White, ForeColor = TextPrimary, HoverColor = Rgb(0xF3, 0xF4, 0xF6),
-        BorderColor = InputBorder, Radius = 8,
-    };
+        Controls.AntdKit.EnsureTheme();
+        return new() { Text = text, Font = Font(10f), Height = 36, Radius = 8, WaveSize = 0, BorderWidth = 1, ForeColor = TextPrimary };
+    }
 
     /// <summary>탭·종류 선택 버튼의 켜짐/꺼짐 모양.</summary>
-    public static void SetToggle(Button b, bool on)
+    public static void SetToggle(AntdUI.Button b, bool on)
     {
-        b.BackColor = on ? Navy : Color.White;
+        b.DefaultBack = on ? Navy : Color.White;
+        b.DefaultBorderColor = on ? Navy : InputBorder;
+        b.BackHover = on ? Navy : null;
+        b.BackActive = on ? Navy : null;
         b.ForeColor = on ? Color.White : TextSecondary;
+        b.ForeHover = on ? Color.White : null;
         b.Font = Font(10f, on);
-        if (b is RoundButton rb)
-        {
-            rb.BorderColor = on ? Navy : InputBorder;
-            rb.HoverColor = on ? Navy : Rgb(0xF3, 0xF4, 0xF6);
-        }
     }
 
     /// <summary>글자 폭에 맞춰 버튼 너비를 정한다(좌우 여백 포함, 최소 너비).</summary>
-    public static void FitWidth(Button b, int padding = 36, int min = 72)
+    public static void FitWidth(Control b, int padding = 36, int min = 72)
     {
         var size = TextRenderer.MeasureText(b.Text, Font(b.Font.Size, true));
         b.Width = Math.Max(min, size.Width + padding);
@@ -151,6 +156,7 @@ internal static class AppStyle
     public static GraphicsPath RoundedPath(RectangleF r, float radius)
     {
         var path = new GraphicsPath();
+        if (r.Width <= 1 || r.Height <= 1) return path;   // 아직 크기가 정해지지 않은 컨트롤(0 크기)
         if (radius <= 0) { path.AddRectangle(r); return path; }
         float d = Math.Min(radius * 2, Math.Min(r.Width, r.Height));
         path.AddArc(r.X, r.Y, d, d, 180, 90);
@@ -254,123 +260,22 @@ internal class Card : Panel
     }
 }
 
-/// <summary>
-/// 둥근 버튼(직접 그림). BackColor·ForeColor·BorderColor·HoverColor로 모양을 정한다.
-/// 기존 Button 대신 쓰므로 Click·Enabled·Text 등은 그대로 동작한다.
-/// </summary>
-internal sealed class RoundButton : Button
+/// <summary>둥근 상태 배지(예: 준비됨 / 설정 필요). AntdUI.Tag로 그리고 글자 길이에 맞춰 크기가 정해진다.</summary>
+internal sealed class Pill : AntdUI.Tag
 {
-    private bool _hover, _down;
-
-    public int Radius { get; set; } = 8;
-    public Color BorderColor { get; set; } = Color.Empty;
-    public Color HoverColor { get; set; } = Color.Empty;
-
-    public RoundButton()
-    {
-        FlatStyle = FlatStyle.Flat;
-        FlatAppearance.BorderSize = 0;
-        Cursor = Cursors.Hand;
-        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint
-            | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-    }
-
-    protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
-    protected override void OnMouseLeave(EventArgs e) { _hover = false; _down = false; Invalidate(); base.OnMouseLeave(e); }
-    protected override void OnMouseDown(MouseEventArgs e) { _down = true; Invalidate(); base.OnMouseDown(e); }
-    protected override void OnMouseUp(MouseEventArgs e) { _down = false; Invalidate(); base.OnMouseUp(e); }
-    protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
-
-    protected override void OnPaint(PaintEventArgs e)
-    {
-        var g = e.Graphics;
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.Clear(AppStyle.BackOf(Parent));
-
-        var fill = BackColor;
-        if (!Enabled) fill = Blend(BackColor, Color.White, 0.45f);
-        else if (_down) fill = Blend(HoverColor.IsEmpty ? BackColor : HoverColor, Color.Black, 0.06f);
-        else if (_hover && !HoverColor.IsEmpty) fill = HoverColor;
-
-        var rect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-        using (var path = AppStyle.RoundedPath(rect, Radius))
-        {
-            using (var b = new SolidBrush(fill)) g.FillPath(b, path);
-            if (!BorderColor.IsEmpty)
-                using (var p = new Pen(Enabled ? BorderColor : Blend(BorderColor, Color.White, 0.4f))) g.DrawPath(p, path);
-        }
-
-        var fore = Enabled ? ForeColor : Blend(ForeColor, fill, 0.5f);
-        TextRenderer.DrawText(g, Text, Font, new Rectangle(Padding.Left, 0, Width - Padding.Horizontal, Height), fore,
-            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
-    }
-
-    private static Color Blend(Color a, Color b, float t) => Color.FromArgb(
-        (int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
-}
-
-/// <summary>둥근 상태 배지(예: 준비됨 / 설정 필요). 글자 길이에 맞춰 크기가 정해진다.</summary>
-internal sealed class Pill : Control
-{
-    public Color FillColor { get; set; } = AppStyle.Subtle;
-
     public Pill()
     {
         Font = AppStyle.Font(9.5f, true);
-        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint
-            | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        AutoSize = true;
+        Radius = 12;
+        BorderWidth = 0;
+        Padding = new Padding(8, 3, 8, 3);
     }
 
     public void Set(string text, Color fore, Color fill)
     {
-        Text = text; ForeColor = fore; FillColor = fill;
-        var s = TextRenderer.MeasureText(text, Font);
-        Size = new Size(s.Width + 22, s.Height + 10);
+        Text = text; ForeColor = fore; BackColor = fill;
         Invalidate();
     }
-
-    protected override void OnPaint(PaintEventArgs e)
-    {
-        var g = e.Graphics;
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.Clear(AppStyle.BackOf(Parent));
-        using var path = AppStyle.RoundedPath(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), Height / 2f);
-        using (var b = new SolidBrush(FillColor)) g.FillPath(b, path);
-        TextRenderer.DrawText(g, Text, Font, ClientRectangle, ForeColor,
-            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
-    }
 }
 
-/// <summary>
-/// 둥근 테두리 입력칸. 안쪽 TextBox(<see cref="Box"/>)는 테두리 없이 넣고, 포커스가 오면 테두리를 파랗게 한다.
-/// </summary>
-internal sealed class InputBox : Card
-{
-    public TextBox Box { get; }
-
-    public InputBox(TextBox box)
-    {
-        Box = box;
-        Radius = 8;
-        EdgeColor = AppStyle.InputBorder;
-        Height = 38;
-        Padding = new Padding(10, 9, 10, 4);
-        box.BorderStyle = BorderStyle.None;
-        box.Dock = DockStyle.Fill;
-        box.Margin = new Padding(0);
-        Controls.Add(box);
-        box.GotFocus += (_, _) => { EdgeColor = AppStyle.Accent; Invalidate(); };
-        box.LostFocus += (_, _) => { EdgeColor = AppStyle.InputBorder; Invalidate(); };
-        box.ReadOnlyChanged += (_, _) => SyncFill();
-        box.EnabledChanged += (_, _) => SyncFill();
-        Click += (_, _) => box.Focus();
-        SyncFill();
-    }
-
-    private void SyncFill()
-    {
-        var fill = Box.ReadOnly || !Box.Enabled ? AppStyle.Subtle : AppStyle.CardBg;
-        FillColor = fill;
-        Box.BackColor = fill;
-    }
-}

@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using SmileStore.Core.Logging;
 
@@ -50,11 +52,22 @@ public sealed class DbPullService
                 $"이 PC의 DB 파일이 사용 중입니다.\n{_opt.LocalDbPath}");
         }
 
-        // 3. 메인 PC 접근
-        if (!File.Exists(_opt.RemoteDbPath))
+        // 3. 메인 PC 접근 : 먼저 짧게 연결만 확인한다(꺼진 PC·끊긴 네트워크에서 수십 초 기다리지 않게)
+        var sw = Stopwatch.StartNew();
+        var server = ExtractServer(_opt.RemoteDbPath);
+        if (server is not null && ProbeServer(server) is { } probeFail)
         {
-            var why = DescribeRemoteFailure();
-            _log?.Warn($"DB 가져오기 점검 실패: 메인 PC DB에 접근 못 함 {_opt.RemoteDbPath} — {why.Replace('\n', ' ')}");
+            _log?.Warn($"DB 가져오기 점검 실패: 메인 PC 연결 안 됨 {server} — {probeFail} ({sw.Elapsed.TotalSeconds:N1}초)");
+            throw new DbPullException(UnreachableMessage(server));
+        }
+        if (!RemoteExistsWithinTimeout(out var timedOut))
+        {
+            var why = timedOut
+                ? $"메인 PC가 응답하지 않습니다.\n{_opt.RemoteDbPath}\n\n" +
+                  "메인 PC 전원과 Tailscale 연결 상태를 확인하세요."
+                : FileMissingMessage();
+            _log?.Warn($"DB 가져오기 점검 실패: 메인 PC DB에 접근 못 함 {_opt.RemoteDbPath} — " +
+                       $"{(timedOut ? "응답 시간 초과" : "파일 없음/권한 없음")} ({sw.Elapsed.TotalSeconds:N1}초)");
             throw new DbPullException(why);
         }
         _log?.Info("DB 가져오기 점검 통과");
@@ -206,29 +219,73 @@ public sealed class DbPullService
 
     private string DescribeRemoteFailure()
     {
-        // 원인을 나눠 안내 (plan 3.1).
-        var remote = _opt.RemoteDbPath;
-        var server = ExtractServer(remote);
-        if (server is not null && !PingShareRoot(server))
-            return $"메인 PC에 연결할 수 없습니다.\n({server})\n\n" +
-                   "메인 PC 전원과 Tailscale 연결 상태를 확인하세요.";
-        return $"메인 PC의 DB 파일에 접근할 수 없습니다.\n{remote}\n\n" +
-               "공유 폴더 설정과 파일 위치를 확인하세요.";
+        // 원인을 나눠 안내 (plan 3.1). 연결 확인은 짧은 시간만 기다린다.
+        var server = ExtractServer(_opt.RemoteDbPath);
+        if (server is not null && ProbeServer(server) is not null)
+            return UnreachableMessage(server);
+        return FileMissingMessage();
     }
+
+    private static string UnreachableMessage(string server) =>
+        $"메인 PC에 연결할 수 없습니다.\n({server})\n\n" +
+        "메인 PC 전원과 Tailscale 연결 상태를 확인하세요.";
+
+    private string FileMissingMessage() =>
+        $"메인 PC의 DB 파일에 접근할 수 없습니다.\n{_opt.RemoteDbPath}\n\n" +
+        "공유 폴더 설정과 파일 위치를 확인하세요.";
 
     private static string? ExtractServer(string uncPath)
     {
-        // \\server\share\... → server
+        // \\server\share\... → server  (\\server@SSL\... 같은 WebDAV 경로는 확인하지 않음)
         if (!uncPath.StartsWith(@"\\")) return null;
         var rest = uncPath[2..];
         int slash = rest.IndexOf('\\');
-        return slash > 0 ? rest[..slash] : rest;
+        var server = slash > 0 ? rest[..slash] : rest;
+        return server.Length == 0 || server.Contains('@') || server is "." or "?" ? null : server;
     }
 
-    private static bool PingShareRoot(string server)
+    /// <summary>
+    /// 메인 PC 파일 공유 포트(445)에 <see cref="DbPullOptions.ConnectTimeout"/> 안에 연결되는지 본다.
+    /// 되면 null, 안 되면 로그용 사유.
+    /// </summary>
+    private string? ProbeServer(string server)
     {
-        try { return Directory.Exists($@"\\{server}"); }
-        catch { return false; }
+        try
+        {
+            using var cts = new CancellationTokenSource(_opt.ConnectTimeout);
+            var task = Task.Run(async () =>
+            {
+                var addrs = IPAddress.TryParse(server, out var ip)
+                    ? [ip]
+                    : await Dns.GetHostAddressesAsync(server, cts.Token).ConfigureAwait(false);
+                if (addrs.Length == 0) return "이름을 찾을 수 없음";
+                using var tcp = new TcpClient(addrs[0].AddressFamily);
+                await tcp.ConnectAsync(addrs, 445, cts.Token).ConfigureAwait(false);
+                return null;
+            });
+            // 이름 찾기가 취소를 무시하고 오래 걸려도 정해진 시간만 기다린다
+            if (!task.Wait(_opt.ConnectTimeout + TimeSpan.FromSeconds(1)))
+                return $"{_opt.ConnectTimeout.TotalSeconds:N0}초 안에 응답 없음";
+            return task.Result;
+        }
+        catch (AggregateException ae) when (ae.InnerException is OperationCanceledException)
+        {
+            return $"{_opt.ConnectTimeout.TotalSeconds:N0}초 안에 응답 없음";
+        }
+        catch (Exception ex)
+        {
+            var inner = ex is AggregateException { InnerException: { } ie } ? ie : ex;
+            return inner.Message;
+        }
+    }
+
+    /// <summary>메인 PC DB 파일이 있는지 정해진 시간 안에 확인한다. 시간을 넘기면 timedOut=true.</summary>
+    private bool RemoteExistsWithinTimeout(out bool timedOut)
+    {
+        var path = _opt.RemoteDbPath;
+        var task = Task.Run(() => File.Exists(path));
+        timedOut = !task.Wait(_opt.FileCheckTimeout);
+        return !timedOut && task.Result;
     }
 
     private static bool IsUnlocked(string path)

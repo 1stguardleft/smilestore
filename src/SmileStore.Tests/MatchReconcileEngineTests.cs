@@ -145,6 +145,36 @@ public sealed class MatchReconcileEngineTests
         Assert.Contains("2번 나눠", row.Note);
     }
 
+    // ---- 자료 읽기 규칙(modDailyClose.bas 이식, ReconcileRules) ----
+
+    [Fact]
+    public void 상호명_끝숫자는_점포코드_앞은_이름()
+    {
+        var r = Run([Pan("계산시장점 18335", 5_000, D(12, 2))], [Sev("18335", 5_000, D(12, 2))]);
+        var row = Assert.Single(r.Rows);
+        Assert.Equal("18335", row.StoreCode);
+        Assert.Equal("계산시장점", row.StoreName);
+    }
+
+    [Fact]
+    public void 세븐_합계행은_제외()
+    {
+        var r = Run([Pan("A점 100", 10_000, D(12, 2))], [Sev("100", 10_000, D(12, 2)), Sev("합계", 10_000, D(12, 2))]);
+        Assert.DoesNotContain(r.Rows, x => x.StoreCode == "합계");
+        Assert.Single(r.Rows);
+    }
+
+    [Fact]
+    public void 금액은_은행식_반올림_정수로_비교()
+    {
+        // 10000.5 → 10000, 9999.5 → 10000 (짝수 쪽, VBA Round와 동일) → 같은 금액으로 일치
+        var r = Run([Pan("A점 100", 10_000.5m, D(12, 2))], [Sev("100", 9_999.5m, D(12, 2))]);
+        var row = Assert.Single(r.Rows);
+        Assert.Equal(ReconcileStatus.일치, row.Status);
+        Assert.Equal(10_000, row.PanAmount);
+        Assert.Equal(10_000, row.SevAmount);
+    }
+
     [Fact]
     public void 같은건_메모키는_다시_대사해도_같다()
     {

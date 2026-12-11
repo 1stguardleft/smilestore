@@ -1,0 +1,239 @@
+using FirebirdSql.Data.FirebirdClient;
+using SmileStore.Core.Logging;
+using SmileStore.Core.Reconcile;
+
+namespace SmileStore.Core.Firebird;
+
+/// <summary>판매박사 상품(JAEPUM) 하나와 최근 판매 줄 수(바코드 화면 정렬용).</summary>
+public sealed record PanProduct(long Id, string Name, int RecentLines, DateOnly? LastSold);
+
+/// <summary>판매박사 전표 품목 한 줄(PANMAE).</summary>
+public sealed record PanSlipLine(long SlipId, long? ProductId, string Name, decimal Qty, decimal UnitPrice, decimal Amount);
+
+/// <summary>
+/// 한 점포 × 출고일의 판매박사 입고 전표(금액이 0보다 큰 세븐일레븐 판매 전표) 품목.
+/// SlipTotal = 전표 금액 합계(일정산 판매박사 금액과 같은 값).
+/// </summary>
+public sealed record PanStoreDayItems(string StoreCode, string StoreName, DateOnly ShipDate,
+                                      int SlipCount, decimal SlipTotal, IReadOnlyList<PanSlipLine> Lines)
+{
+    /// <summary>입고(전표 금액 0보다 큼) / 반품(0보다 작음). 일정산과 같은 규칙.</summary>
+    public TradeKind Kind { get; init; } = TradeKind.입고;
+}
+
+/// <summary>포탈 상품 목록을 받을 때 쓸 세븐 점포 하나(최근 입고 전표가 있는 곳).</summary>
+public sealed record PanSampleStore(string StoreCode, string StoreName, DateOnly Date);
+
+/// <summary>
+/// 세븐 포탈 입고 입력용 판매박사 품목 읽기 (requirement 5.8, plan 3.7).
+/// 판매박사 DB는 읽기 전용 트랜잭션으로만 연다.
+/// </summary>
+public sealed class PanmaeItemReader
+{
+    public const int DefaultWeeks = 8;
+
+    private readonly PanmaeDbOptions _opt;
+    private readonly AppLog? _log;
+
+    public PanmaeItemReader(PanmaeDbOptions options, AppLog? log = null)
+    {
+        _opt = options;
+        _log = log;
+    }
+
+    /// <summary>
+    /// 판매박사 상품 목록(이름 있는 상품 + 최근 판매된 상품). 최근 판매 줄 수가 많은 순.
+    /// 함께 최근 세븐 입고 전표가 있는 점포 하나를 돌려준다(포탈 상품 목록 받기용, 없으면 null).
+    /// </summary>
+    public (IReadOnlyList<PanProduct> Products, PanSampleStore? Sample) ReadProducts(DateOnly today, int weeks = DefaultWeeks)
+    {
+        var from = today.AddDays(-7 * weeks);
+        return Run("판매박사 상품 목록 읽기", (conn, tx) =>
+        {
+            var names = new Dictionary<long, string>();
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.Transaction = tx;
+                cmd.CommandText = "SELECT JAEPUMCOUNT, CAST(JAEPUMNAME AS VARCHAR(100) CHARACTER SET OCTETS) FROM JAEPUM";
+                using var r = cmd.ExecuteReader();
+                while (r.Read())
+                {
+                    if (r.IsDBNull(0)) continue;
+                    var n = KoreanText.Decode(r.GetValue(1)).Trim();
+                    if (n.Length > 0) names[Convert.ToInt64(r.GetValue(0))] = n;
+                }
+            }
+
+            var recent = new Dictionary<long, (string Name, int Lines, DateOnly Last)>();
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.Transaction = tx;
+                cmd.CommandText = """
+                    SELECT JAEPUMCOUNT, CAST(JAEPUMNAME AS VARCHAR(100) CHARACTER SET OCTETS), COUNT(*), MAX(PANMAEDATE)
+                      FROM PANMAE
+                     WHERE PANMAEDATE >= @from AND PANMAEDATE < @to AND JAEPUMCOUNT IS NOT NULL
+                     GROUP BY 1, 2
+                    """;
+                AddRange(cmd, from, today.AddDays(1));
+                using var r = cmd.ExecuteReader();
+                while (r.Read())
+                {
+                    var id = Convert.ToInt64(r.GetValue(0));
+                    var name = KoreanText.Decode(r.GetValue(1)).Trim();
+                    var lines = Convert.ToInt32(r.GetValue(2));
+                    var last = DateOnly.FromDateTime(r.GetDateTime(3));
+                    if (recent.TryGetValue(id, out var cur))
+                        recent[id] = (cur.Lines >= lines ? cur.Name : name, cur.Lines + lines, cur.Last > last ? cur.Last : last);
+                    else
+                        recent[id] = (name, lines, last);
+                }
+            }
+
+            var products = names.Keys.Union(recent.Keys)
+                .Select(id =>
+                {
+                    var has = recent.TryGetValue(id, out var rc);
+                    // 이름은 상품 마스터 우선(전표에는 예전 이름이 남아 있을 수 있음)
+                    var name = names.GetValueOrDefault(id) ?? (has ? rc.Name : "");
+                    return new PanProduct(id, name, has ? rc.Lines : 0, has ? rc.Last : null);
+                })
+                .Where(p => p.Name.Length > 0)
+                .OrderByDescending(p => p.RecentLines).ThenBy(p => p.Name, StringComparer.CurrentCulture)
+                .ToList();
+
+            var sample = ReadSlips(conn, tx, from, today.AddDays(1))
+                .OrderByDescending(s => s.Date).ThenByDescending(s => s.Id)
+                .Select(s => new PanSampleStore(s.Code, s.Name, s.Date))
+                .FirstOrDefault();
+
+            _log?.Info($"판매박사 상품 {products.Count}개 (최근 {weeks}주 판매 {products.Count(p => p.RecentLines > 0)}개)" +
+                       (sample is null ? "" : $", 최근 세븐 입고 점포 {sample.StoreCode} {sample.StoreName} {sample.Date:yyyy-MM-dd}"));
+            return ((IReadOnlyList<PanProduct>)products, sample);
+        });
+    }
+
+    /// <summary>한 점포 × 출고일의 입고 전표 품목을 읽는다. 전표가 없으면 Lines가 빈 목록.</summary>
+    public PanStoreDayItems ReadStoreDay(string storeCode, DateOnly shipDate)
+    {
+        var want = ReconcileRules.CodeKey(storeCode);
+        return Run($"판매박사 품목 읽기 ({want} {shipDate:yyyy-MM-dd})", (conn, tx) =>
+            ReadOne(conn, tx, ReadSlips(conn, tx, shipDate, shipDate.AddDays(1)), want, TradeKind.입고, shipDate, log: true));
+    }
+
+    /// <summary>
+    /// 여러 점포 × 구분 × 출고일의 전표 품목을 DB를 한 번 열어 읽는다 (일정산 상세 저장, 2026-12-11).
+    /// 결과는 요청 순서대로. 전표가 없으면 빈 품목.
+    /// </summary>
+    public IReadOnlyList<PanStoreDayItems> ReadStoreDays(IReadOnlyCollection<(string StoreCode, TradeKind Kind, DateOnly Date)> wants)
+    {
+        if (wants.Count == 0) return [];
+        return Run($"판매박사 품목 읽기 ({wants.Count}건)", (conn, tx) =>
+        {
+            var from = wants.Min(w => w.Date);
+            var to = wants.Max(w => w.Date).AddDays(1);
+            var all = ReadSlips(conn, tx, from, to, includeReturns: true);
+            var result = wants.Select(w => ReadOne(conn, tx, all, ReconcileRules.CodeKey(w.StoreCode), w.Kind, w.Date, log: false)).ToList();
+            _log?.Info($"판매박사 품목 {wants.Count}건 읽음 : 전표 {result.Sum(r => r.SlipCount)}장, 품목 {result.Sum(r => r.Lines.Count)}줄");
+            return (IReadOnlyList<PanStoreDayItems>)result;
+        });
+    }
+
+    private PanStoreDayItems ReadOne(FbConnection conn, FbTransaction tx, List<Slip> all, string want, TradeKind kind, DateOnly shipDate, bool log)
+    {
+        {
+            var slips = all.Where(s => s.Code == want && s.Date == shipDate && (kind == TradeKind.입고 ? s.Pay > 0 : s.Pay < 0)).ToList();
+            var lines = new List<PanSlipLine>();
+            if (slips.Count > 0)
+            {
+                using var cmd = conn.CreateCommand();
+                cmd.Transaction = tx;
+                // 전표 번호는 DB에서 읽은 정수라 그대로 넣어도 안전하다
+                cmd.CommandText = $"""
+                    SELECT JAEPUMPANMAETOPCOUNT, JAEPUMCOUNT, CAST(JAEPUMNAME AS VARCHAR(100) CHARACTER SET OCTETS),
+                           SURANG, DANGA, PANMAEPAY
+                      FROM PANMAE
+                     WHERE JAEPUMPANMAETOPCOUNT IN ({string.Join(",", slips.Select(s => s.Id))})
+                     ORDER BY JAEPUMPANMAETOPCOUNT, JAEPUMPANMAECOUNT
+                    """;
+                using var r = cmd.ExecuteReader();
+                while (r.Read())
+                {
+                    lines.Add(new PanSlipLine(
+                        Convert.ToInt64(r.GetValue(0)),
+                        r.IsDBNull(1) ? null : Convert.ToInt64(r.GetValue(1)),
+                        KoreanText.Decode(r.GetValue(2)).Trim(),
+                        Dec(r, 3), Dec(r, 4), Dec(r, 5)));
+                }
+            }
+            var name = slips.FirstOrDefault()?.Name ?? "";
+            var result = new PanStoreDayItems(want, name, shipDate, slips.Count, slips.Sum(s => s.Pay), lines) { Kind = kind };
+            if (log) _log?.Info($"판매박사 품목 {want} {name} {shipDate:yyyy-MM-dd}: {kind} 전표 {slips.Count}장 {result.SlipTotal:N0}원, 품목 {lines.Count}줄");
+            return result;
+        }
+    }
+
+    private sealed record Slip(long Id, string Code, string Name, DateOnly Date, decimal Pay);
+
+    /// <summary>[from, to) 세븐일레븐 판매 전표 중 금액이 0보다 큰 것(= 일정산의 판매박사 입고). includeReturns면 음수(반품)도.</summary>
+    private static List<Slip> ReadSlips(FbConnection conn, FbTransaction tx, DateOnly from, DateOnly toExclusive, bool includeReturns = false)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = """
+            SELECT JAEPUMPANMAETOPCOUNT,
+                   CAST(GOGAEK_NAME AS VARCHAR(50) CHARACTER SET OCTETS),
+                   CAST(GOGUBUN     AS VARCHAR(30) CHARACTER SET OCTETS),
+                   CAST(JUNPU_GUBUN AS VARCHAR(20) CHARACTER SET OCTETS),
+                   PANMAEPAY, PANMAEDATE
+              FROM PANMAETOP
+             WHERE PANMAEDATE >= @from AND PANMAEDATE < @to
+            """;
+        AddRange(cmd, from, toExclusive);
+        var list = new List<Slip>();
+        using var r = cmd.ExecuteReader();
+        while (r.Read())
+        {
+            if (r.IsDBNull(0)) continue;
+            if (!KoreanText.Decode(r.GetValue(3)).Replace(" ", "").Contains("판매")) continue;
+            if (!ReconcileRules.IncludeVendor(KoreanText.Decode(r.GetValue(2)))) continue;
+            var pay = Dec(r, 4);
+            if (pay == 0 || (pay < 0 && !includeReturns)) continue;   // 일정산과 같은 규칙 : 금액 0보다 크면 입고, 음수면 반품
+            var (code, name) = ReconcileRules.SplitStore(KoreanText.Decode(r.GetValue(1)));
+            if (code.StartsWith("코드없음:", StringComparison.Ordinal)) continue;
+            list.Add(new Slip(Convert.ToInt64(r.GetValue(0)), code, name, DateOnly.FromDateTime(r.GetDateTime(5)), pay));
+        }
+        return list;
+    }
+
+    private static void AddRange(FbCommand cmd, DateOnly from, DateOnly toExclusive)
+    {
+        cmd.Parameters.Add("@from", FbDbType.TimeStamp).Value = from.ToDateTime(TimeOnly.MinValue);
+        cmd.Parameters.Add("@to", FbDbType.TimeStamp).Value = toExclusive.ToDateTime(TimeOnly.MinValue);
+    }
+
+    private static decimal Dec(FbDataReader r, int i) => r.IsDBNull(i) ? 0m : Convert.ToDecimal(r.GetValue(i));
+
+    private T Run<T>(string what, Func<FbConnection, FbTransaction, T> body)
+    {
+        var src = new FileInfo(_opt.SourceDbPath);
+        if (!src.Exists)
+            throw new PanmaeReadException($"판매박사 DB 파일을 찾을 수 없습니다.\n{_opt.SourceDbPath}");
+        try
+        {
+            using var conn = new FbConnection(PanmaeConnection.BuildConnectionString(src.FullName, _opt.ClientLibrary));
+            conn.Open();
+            using var tx = PanmaeConnection.BeginReadOnly(conn);
+            var result = body(conn, tx);
+            tx.Commit();
+            return result;
+        }
+        catch (FbException ex)
+        {
+            _log?.Error($"{what} 실패: {src.FullName}", ex);
+            throw new PanmaeReadException(
+                "판매박사 DB를 읽지 못했습니다.\n" +
+                "이 PC에서 판매박사가 켜져 있으면 닫은 뒤 다시 실행해 주세요.\n" +
+                $"({src.FullName})", ex);
+        }
+    }
+}

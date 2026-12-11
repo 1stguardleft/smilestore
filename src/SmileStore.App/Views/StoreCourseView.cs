@@ -1,3 +1,4 @@
+using SmileStore.App.Controls;
 using SmileStore.App.Forms;
 using SmileStore.Core.Course;
 using SmileStore.Core.Firebird;
@@ -16,15 +17,17 @@ public sealed class StoreCourseView : UserControl
     private readonly CourseRepository _repo;
 
     private readonly Label _sourceInfo = new() { AutoSize = true, Font = AppStyle.Font(9.5f), ForeColor = AppStyle.TextSecondary, Anchor = AnchorStyles.Right, Margin = new Padding(0, 0, 12, 0) };
-    private readonly Button _pull = AppStyle.SecondaryButton("메인 PC에서 최신 자료 가져오기");
+    private readonly AntdUI.Button _pull = AppStyle.SecondaryButton("메인 PC에서 최신 자료 가져오기");
     private readonly Panel _body = new() { Dock = DockStyle.Fill, Margin = new Padding(0) };
-    private readonly Dictionary<string, Button> _tabs = new();
+    private readonly Dictionary<string, UnderlineTab> _tabs = new();
     private string _tab = "print";
 
     private CourseCatalog? _catalog;
     private CoursePanel? _coursePanel;
     private ItemPanel? _itemPanel;
     private OrderPrintPanel? _printPanel;
+    private OrderFillPanel? _fillPanel;
+    private TableLayoutPanel _root = null!;
     private bool _loading;
 
     public StoreCourseView(AppHost host)
@@ -38,9 +41,10 @@ public sealed class StoreCourseView : UserControl
 
     private void Build()
     {
-        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, BackColor = AppStyle.PageBg };
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));   // 제목 + 자료 상태
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));   // 탭
+        // 제목(+자료 상태·가져오기) → 밑줄 탭 → 내용 (UI 정리안 2026-12-11)
+        var root = _root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, BackColor = AppStyle.PageBg };
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 72));   // 제목 + 자료 상태
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 64));   // 탭
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));   // 내용
 
         var head = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = new Padding(0) };
@@ -48,25 +52,31 @@ public sealed class StoreCourseView : UserControl
         head.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        var title = new Label { Text = "발주서 · 매장·코스", Font = AppStyle.PageTitle(), ForeColor = AppStyle.TextPrimary, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0) };
+        var titleBox = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Anchor = AnchorStyles.Left, Margin = new Padding(0) };
+        titleBox.Controls.Add(new Label { Text = "세븐일레븐 매장의 배송 코스와 발주서를 관리해요", AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 0, 0, 2) });
+        titleBox.Controls.Add(new Label { Text = "매장·코스 / 발주서", AutoSize = true, Font = AppStyle.PageTitle(), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0) });
         _pull.Height = 38; AppStyle.FitWidth(_pull, 40); _pull.Anchor = AnchorStyles.Right; _pull.Margin = new Padding(0);
         _pull.Click += async (_, _) => await LoadSourceAsync(pullFirst: true);
-        head.Controls.Add(title, 0, 0);
+        head.Controls.Add(titleBox, 0, 0);
         head.Controls.Add(_sourceInfo, 1, 0);
         head.Controls.Add(_pull, 2, 0);
 
-        var tabs = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = new Padding(0), Padding = new Padding(0, 4, 0, 0) };
+        // 밑줄 탭 + 아래 옅은 구분선
+        var tabRow = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0), Padding = new Padding(0, 0, 0, 14) };
+        var tabs = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = new Padding(0) };
+        tabs.Paint += (_, e) => { using var p = new Pen(AppStyle.CardBorder); e.Graphics.DrawLine(p, 0, tabs.Height - 1, tabs.Width, tabs.Height - 1); };
+        tabs.Resize += (_, _) => tabs.Invalidate();
         foreach (var (key, text) in new[] { ("print", "발주서 출력"), ("course", "코스 (기사 × 요일)"), ("item", "발주서 품목") })
         {
-            var b = AppStyle.SecondaryButton(text);
-            b.Height = 38; AppStyle.FitWidth(b, 44, 120); b.Margin = new Padding(0, 0, 8, 0);
-            b.Click += (_, _) => ShowTab(key);
-            _tabs[key] = b;
-            tabs.Controls.Add(b);
+            var t = new UnderlineTab(text) { Margin = new Padding(0, 0, 4, 0) };
+            t.Click += (_, _) => ShowTab(key);
+            _tabs[key] = t;
+            tabs.Controls.Add(t);
         }
+        tabRow.Controls.Add(tabs);
 
         root.Controls.Add(head, 0, 0);
-        root.Controls.Add(tabs, 0, 1);
+        root.Controls.Add(tabRow, 0, 1);
         root.Controls.Add(_body, 0, 2);
         foreach (Control c in root.Controls) c.Margin = new Padding(0);
         Controls.Add(root);
@@ -75,18 +85,19 @@ public sealed class StoreCourseView : UserControl
 
     private void UpdateTabs()
     {
-        foreach (var (k, b) in _tabs) AppStyle.SetToggle(b, k == _tab);
+        foreach (var (k, t) in _tabs) t.Selected = k == _tab;
     }
 
     private void ShowTab(string key)
     {
+        CloseFill();
         _tab = key;
         UpdateTabs();
         if (_catalog is null) return;   // 자료를 읽는 중이거나 못 읽음 → 안내 화면 그대로
         Control panel = key switch
         {
             "item" => _itemPanel ??= new ItemPanel(_host, _repo, _catalog),
-            "print" => _printPanel ??= new OrderPrintPanel(_host, _repo, _catalog),
+            "print" => _printPanel ??= NewPrintPanel(_catalog),
             _ => _coursePanel ??= new CoursePanel(_host, _repo, _catalog),
         };
         if (panel == _printPanel) _printPanel.Reload();   // 다른 탭에서 고친 코스·품목 반영
@@ -98,6 +109,37 @@ public sealed class StoreCourseView : UserControl
     }
 
     /// <summary>판매박사 자료를 읽는다. pullFirst면 먼저 메인 PC에서 최신 DB를 가져온다(개발 모드는 건너뜀).</summary>
+    private OrderPrintPanel NewPrintPanel(CourseCatalog catalog)
+    {
+        var p = new OrderPrintPanel(_host, _repo, catalog);
+        p.FillRequested += (date, courses) => ShowFill(catalog, date, courses);
+        return p;
+    }
+
+    /// <summary>발주서 작성 화면 (requirement 8.6) : 제목·탭 줄을 숨기고 발주서를 넓게 보여 준다.</summary>
+    private void ShowFill(CourseCatalog catalog, DateOnly date, IReadOnlyList<CourseEntry> courses)
+    {
+        CloseFill();
+        _fillPanel = new OrderFillPanel(_host, catalog, _repo.GetItems(), date, courses) { Dock = DockStyle.Fill };
+        _fillPanel.BackRequested += (_, _) => { CloseFill(); ShowTab("print"); };
+        _root.RowStyles[0].Height = 0;
+        _root.RowStyles[1].Height = 0;
+        _body.SuspendLayout();
+        _body.Controls.Clear();
+        _body.Controls.Add(_fillPanel);
+        _body.ResumeLayout();
+    }
+
+    private void CloseFill()
+    {
+        if (_fillPanel is null) return;
+        _body.Controls.Remove(_fillPanel);
+        _fillPanel.Dispose();
+        _fillPanel = null;
+        _root.RowStyles[0].Height = 72;
+        _root.RowStyles[1].Height = 64;
+    }
+
     private async Task LoadSourceAsync(bool pullFirst)
     {
         if (_loading) return;
@@ -133,7 +175,7 @@ public sealed class StoreCourseView : UserControl
             _coursePanel?.Dispose(); _coursePanel = null;
             _itemPanel?.Dispose(); _itemPanel = null;
             _printPanel?.Dispose(); _printPanel = null;
-            _sourceInfo.Text = $"판매박사 자료 : {SourceTimeText()} · 세븐 매장 {source.Stores.Count(s => s.IsSeven)}곳";
+            _sourceInfo.Text = $"판매박사 자료 · {SourceTimeText()} · 세븐 매장 {source.Stores.Count(s => s.IsSeven)}곳";
             ShowTab(_tab);
         }
         catch (PanmaeReadException ex)
@@ -179,6 +221,7 @@ public sealed class StoreCourseView : UserControl
     /// <summary>내용 자리에 안내 문구(와 다시 시도 버튼)를 보여 준다.</summary>
     private void ShowMessage(string text, string? retry)
     {
+        CloseFill();
         var card = new Card { Width = 620, Height = retry is null ? 120 : 220, Padding = new Padding(24) };
         var label = new Label { Text = text, Dock = DockStyle.Fill, Font = AppStyle.Font(11f), ForeColor = AppStyle.TextPrimary, TextAlign = ContentAlignment.MiddleCenter };
         card.Controls.Add(label);

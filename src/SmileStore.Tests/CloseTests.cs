@@ -26,13 +26,20 @@ public sealed class CloseTests : IDisposable
         try { Directory.Delete(_root, recursive: true); } catch { }
     }
 
-    private static ReconcileResult SampleResult()
+    /// <summary>예전 하루치 방식 결과 모양(출고일·입고일 없는 행). 예전 기록의 메모를 읽는 경로 검증용.</summary>
+    private static ReconcileResult SampleResult() => new()
     {
-        var engine = new ReconcileEngine();
-        var pan = new[] { new PanRow("A 100", 10000, new DateOnly(2026, 11, 27), "세븐일레븐") };
-        var sev = new[] { new SevRow("100", "A점", new DateOnly(2026, 11, 27), "입고", 1, 9000, null) };
-        return engine.Run(pan, sev);
-    }
+        CloseDate = new DateOnly(2026, 11, 27),
+        Summary = new ReconcileSummary { Total = 1, CheckCount = 1, PanSum = 10000, SevSum = 9000 },
+        Rows =
+        [
+            new ReconcileRow
+            {
+                Status = ReconcileStatus.금액다름, StoreCode = "100", StoreName = "A", Kind = TradeKind.입고,
+                PanAmount = 10000, SevAmount = 9000, Diff = -1000, Quantity = 1, Note = "",
+            },
+        ],
+    };
 
     [Fact]
     public void 결과저장_후_재정산해도_확인메모_유지()
@@ -260,59 +267,83 @@ public sealed class CloseTests : IDisposable
     }
 
     [Fact]
-    public void 일정산조회_결과엑셀을_다시_읽으면_같은_내용()
+    public void 일정산조회_DB에서_날짜별로_읽으면_최근_결과를_나눈_것과_같다()
     {
+        var repo = new CloseRepository(_db);
         var engine = new MatchReconcileEngine();
         DateOnly D(int d) => new(2026, 12, d);
-        var pan = new[]
+        var pan = new List<PanRow>
         {
-            new PanRow("A 100", 10000, D(2), "세븐일레븐"),
-            new PanRow("B 200", 5000, D(2), "세븐일레븐"),
-            new PanRow("C 300", 0, D(2), "세븐일레븐"),
+            new("A 100", 10000, D(2), "세븐일레븐"),
+            new("B 200", 5000, D(2), "세븐일레븐"),
+            new("C 300", 7000, D(3), "세븐일레븐"),
         };
-        var sev = new[]
+        var sev = new List<SevRow>
         {
-            new SevRow("100", "A점", D(2), "입고", 1, 9000, null),
-            new SevRow("200", "B점", D(3), "입고", 2, 5000, D(4)),
+            new("100", "A점", D(2), "입고", 1, 9000, null),
+            new("200", "B점", D(3), "입고", 2, 5000, D(4)),
+            new("500", "E점", D(4), "입고", 1, 3000, null), // 기준 출고일 이후 입고 → 12/4 건
         };
-        var full = engine.Run(pan, sev, new ClosePeriod(D(4), D(2)));
-        full.Rows[0].Memo = "점주 확인 중";
-        var day = full.SplitByDay().Single(x => x.CloseDate == D(2));
-        var path = Path.Combine(_root, "완료", "2026-12-02", "일정산결과_2026-12-02.xlsx");
-        ResultExcelWriter.Write(path, day, pan, sev, new DateTime(2026, 12, 4, 8, 30, 0));
 
-        var read = ResultExcelReader.Read(path, D(2));
+        // 앞선 정산(기준 출고일 12/2) → 최근 정산(기준 출고일 12/3). 조회는 최근 결과를 날짜별로 나눈 것
+        repo.SaveResult(engine.Run(pan.Where(p => p.Date <= D(2)).ToList(), sev, new ClosePeriod(D(3), D(2))), null);
+        var latest = engine.Run(pan, sev, new ClosePeriod(D(5), D(3)));
+        repo.SaveResult(latest, new DateTime(2026, 12, 5, 8, 30, 0));
+        var expected = latest.SplitByDay();
 
-        Assert.Equal(new DateTime(2026, 12, 4, 8, 30, 0), read.PanmaeDbTime);
-        Assert.Equal(D(4), read.Result.Period!.SettleDate);
-        Assert.Equal(D(2), read.Result.Period!.BaseShipDate);
-        Assert.Equal(day.Summary, read.Result.Summary);
-        Assert.Equal(day.Rows.Count, read.Result.Rows.Count);
-        for (int i = 0; i < day.Rows.Count; i++)
+        var days = repo.LoadDays(D(1), D(31));
+
+        Assert.Equal(expected.Select(x => x.CloseDate), days.Select(x => x.Date));
+        foreach (var (e, a) in expected.Zip(days))
         {
-            var a = day.Rows[i];
-            var b = read.Result.Rows[i];
-            Assert.Equal((a.Status, a.StoreCode, a.StoreName, a.Kind, a.PanDate, a.SevDate, a.PanAmount, a.SevAmount, a.Diff, a.Quantity, a.AdjustDate, a.Note, a.Memo),
-                         (b.Status, b.StoreCode, b.StoreName, b.Kind, b.PanDate, b.SevDate, b.PanAmount, b.SevAmount, b.Diff, b.Quantity, b.AdjustDate, b.Note, b.Memo));
-            Assert.Equal(a.MemoKey, b.MemoKey); // 조회 화면에서 메모 저장·삭제가 같은 건으로 이어지도록
+            Assert.Equal(new DateTime(2026, 12, 5, 8, 30, 0), a.PanmaeDbTime);
+            Assert.Equal(D(5), a.Result.Period!.SettleDate);
+            Assert.Equal(e.Summary, a.Result.Summary);
+            Assert.Equal(e.Rows.Count, a.Result.Rows.Count);
+            for (int i = 0; i < e.Rows.Count; i++)
+            {
+                var x = e.Rows[i];
+                var y = a.Result.Rows[i];
+                Assert.Equal((x.Status, x.StoreCode, x.StoreName, x.Kind, x.PanDate, x.SevDate, x.PanAmount, x.SevAmount, x.Diff, x.Quantity, x.AdjustDate, x.Note),
+                             (y.Status, y.StoreCode, y.StoreName, y.Kind, y.PanDate, y.SevDate, y.PanAmount, y.SevAmount, y.Diff, y.Quantity, y.AdjustDate, y.Note));
+                Assert.Equal(x.MemoKey, y.MemoKey); // 조회 화면에서 메모 저장·삭제가 같은 건으로 이어지도록
+            }
         }
+
+        // 기간 조회·최근 결과 날짜
+        Assert.Single(repo.LoadDays(D(3), D(3)));
+        Assert.Empty(repo.LoadDays(D(10), D(20)));
+        Assert.Equal(D(4), repo.LatestDay(D(31)));
+        Assert.Equal(D(2), repo.LatestDay(D(2)));
+        Assert.Null(repo.LatestDay(D(1)));
     }
 
     [Fact]
-    public void 결과엑셀_생성_결과시트와_원본시트_포함()
+    public void 일정산조회_예전_하루치_결과도_읽고_메모를_붙일_수_있다()
+    {
+        var repo = new CloseRepository(_db);
+        var result = SampleResult();
+        repo.SaveResult(result, null);
+        repo.SaveMemo(result.CloseDate, "100", TradeKind.입고, "예전 메모");
+
+        var day = Assert.Single(repo.LoadDays(new DateOnly(2026, 11, 1), new DateOnly(2026, 11, 30)));
+        Assert.Equal(new DateOnly(2026, 11, 27), day.Date);
+        Assert.Null(day.Result.Period);
+        repo.ApplyMemos(day.Date, day.Result.Rows);
+        Assert.Equal("예전 메모", Assert.Single(day.Result.Rows).Memo);
+    }
+
+    [Fact]
+    public void 결과엑셀_생성_결과시트만()
     {
         var result = SampleResult();
-        var pan = new[] { new PanRow("A 100", 10000, new DateOnly(2026, 11, 27), "세븐일레븐") };
-        var sev = new[] { new SevRow("100", "A점", new DateOnly(2026, 11, 27), "입고", 1, 9000, null) };
-        var outPath = Path.Combine(_root, "완료", "2026-11-27", "일정산결과_2026-11-27.xlsx");
+        var outPath = Path.Combine(_root, "완료", "일정산결과_2026-11-27.xlsx");
 
-        ResultExcelWriter.Write(outPath, result, pan, sev, new DateTime(2026, 11, 27, 9, 0, 0));
+        ResultExcelWriter.Write(outPath, result, new DateTime(2026, 11, 27, 9, 0, 0), "2026-11-27 (금) 건");
 
         Assert.True(File.Exists(outPath));
         using var wb = new XLWorkbook(outPath);
-        Assert.Contains("결과", wb.Worksheets.Select(w => w.Name));
-        Assert.Contains("판매박사_원본", wb.Worksheets.Select(w => w.Name));
-        Assert.Contains("세븐_원본", wb.Worksheets.Select(w => w.Name));
+        Assert.Equal(["결과"], wb.Worksheets.Select(w => w.Name).ToArray());
         // 요약 '전체'=1, 상세에 금액 다름 상태 존재
         var ws = wb.Worksheet("결과");
         Assert.Contains("일정산 결과", ws.Cell(1, 1).GetString());

@@ -62,7 +62,7 @@ public sealed class CloseRepository
 
         // 누적 방식(요구사항 5장) : 그달의 가장 최근 결과(가장 늦은 기준 출고일)가 그달 1일부터 모두 다시 맞춘 것이므로,
         // 그 결과의 행을 출고일(없으면 입고일) 날짜별로 나눠 센다. 앞선 결과의 건수를 그대로 쓰면 날마다 누적되어 보인다.
-        // 기준 출고일 이후 날짜의 세븐 입고도 그 입고일 날짜로 센다(ReconcileResult.DayOf, 날짜별 결과 엑셀과 같은 규칙).
+        // 기준 출고일 이후 날짜의 세븐 입고도 그 입고일 날짜로 센다(ReconcileResult.DayOf, 일정산 조회와 같은 규칙).
         using var latest = conn.CreateCommand();
         latest.CommandText = """
             SELECT COALESCE(x.pan_date, x.sev_date, x.close_date) AS day,
@@ -263,6 +263,135 @@ public sealed class CloseRepository
         tx.Commit();
         row.Confirmed = confirmed;
     }
+
+    // ---- 일정산 조회 (요구사항 5.7, 2026-12-11 : 결과 엑셀 대신 SQLite에서 읽음) ----
+
+    /// <summary>날짜 하나의 저장된 결과 : 그 날짜 건, 정산에 쓴 판매박사 DB 시각, 정산한 시각.</summary>
+    public sealed record StoredDay(DateOnly Date, ReconcileResult Result, DateTime? PanmaeDbTime, DateTime RanAt);
+
+    /// <summary>
+    /// 기간 안의 날짜별 결과(건이 있는 날과 기준 출고일만, 날짜 순). 홈 달력과 같은 규칙 :
+    /// 누적 방식은 그달 가장 최근 결과(가장 늦은 기준 출고일)를 출고일(없으면 입고일)별로 나누고,
+    /// 그 결과에 없는 날은 예전 하루치 방식 결과를 쓴다. 확인메모·확인 완료는 채우지 않는다(ApplyMemos).
+    /// </summary>
+    public List<StoredDay> LoadDays(DateOnly from, DateOnly to)
+    {
+        var list = new List<StoredDay>();
+        for (var m = new DateOnly(from.Year, from.Month, 1); m <= to; m = m.AddMonths(1))
+            list.AddRange(LoadMonth(m.Year, m.Month).Values.Where(d => d.Date >= from && d.Date <= to));
+        return list.OrderBy(d => d.Date).ToList();
+    }
+
+    /// <summary>결과가 있는 가장 최근 날짜(upTo까지). 없으면 null.</summary>
+    public DateOnly? LatestDay(DateOnly upTo)
+    {
+        using (var conn = _db.OpenConnection())
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "SELECT MIN(close_date) FROM close_run";
+            if (cmd.ExecuteScalar() is not string s || !DateOnly.TryParse(s, out var oldest)) return null;
+            for (var m = new DateOnly(upTo.Year, upTo.Month, 1); m >= new DateOnly(oldest.Year, oldest.Month, 1); m = m.AddMonths(-1))
+            {
+                var days = LoadMonth(m.Year, m.Month).Keys.Where(d => d <= upTo).ToList();
+                if (days.Count > 0) return days.Max();
+            }
+        }
+        return null;
+    }
+
+    private sealed record RunInfo(long Id, DateOnly CloseDate, DateTime RanAt, DateTime? DbTime, ClosePeriod? Period);
+
+    /// <summary>그달의 날짜별 결과(건이 있는 날 + 가장 최근 결과의 기준 출고일).</summary>
+    private Dictionary<DateOnly, StoredDay> LoadMonth(int year, int month)
+    {
+        var first = new DateOnly(year, month, 1);
+        var last = first.AddMonths(1).AddDays(-1);
+        var map = new Dictionary<DateOnly, StoredDay>();
+        using var conn = _db.OpenConnection();
+
+        var runs = new List<RunInfo>();
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = """
+                SELECT id, close_date, ran_at, panmae_db_time, settle_date
+                  FROM close_run WHERE close_date BETWEEN $s AND $e ORDER BY id
+                """;
+            cmd.Parameters.AddWithValue("$s", first.ToString("yyyy-MM-dd"));
+            cmd.Parameters.AddWithValue("$e", last.ToString("yyyy-MM-dd"));
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                var close = DateOnly.Parse(r.GetString(1));
+                ClosePeriod? period = null;
+                if (!r.IsDBNull(4) && DateOnly.TryParse(r.GetString(4), out var settle) && close < settle)
+                    period = new ClosePeriod(settle, close);
+                runs.Add(new RunInfo(r.GetInt64(0), close, ParseTime(r.GetString(2)) ?? DateTime.MinValue,
+                    r.IsDBNull(3) ? null : ParseTime(r.GetString(3)), period));
+            }
+        }
+        if (runs.Count == 0) return map;
+
+        // 예전 하루치 방식 : 그 날짜 실행 결과 그대로(뒤 실행이 앞을 덮음)
+        foreach (var run in runs.Where(x => x.Period is null))
+            map[run.CloseDate] = Day(run.CloseDate, run, ReadRows(conn, run.Id));
+
+        // 누적 방식 : 그달 가장 최근 결과를 날짜별로 나눔(GetMonthStatuses와 같은 규칙)
+        var latest = runs.Where(x => x.Period is not null).OrderBy(x => x.CloseDate).ThenBy(x => x.Id).LastOrDefault();
+        if (latest is null) return map;
+        var whole = new ReconcileResult { CloseDate = latest.CloseDate, Period = latest.Period, Rows = ReadRows(conn, latest.Id), Summary = new() };
+        foreach (var day in whole.SplitByDay())
+            if (day.CloseDate >= first && day.CloseDate <= last)
+                map[day.CloseDate] = new StoredDay(day.CloseDate, day, latest.DbTime, latest.RanAt);
+        if (!map.ContainsKey(latest.CloseDate))   // 건이 없어도 기준 출고일은 '정산한 날'로 보여 줌
+            map[latest.CloseDate] = Day(latest.CloseDate, latest, []);
+        return map;
+    }
+
+    private static StoredDay Day(DateOnly date, RunInfo run, List<ReconcileRow> rows)
+    {
+        var result = new ReconcileResult { CloseDate = date, Period = run.Period, Rows = rows, Summary = new() };
+        var split = result.SplitByDay().FirstOrDefault(x => x.CloseDate == date);
+        return new StoredDay(date, split ?? result, run.DbTime, run.RanAt);
+    }
+
+    private static List<ReconcileRow> ReadRows(SqliteConnection conn, long runId)
+    {
+        var rows = new List<ReconcileRow>();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT rank, store_code, COALESCE(store_name, ''), kind, pan_date, sev_date,
+                   pan_amount, sev_amount, COALESCE(diff, 0), quantity, adjust_date, COALESCE(note, '')
+              FROM close_result WHERE run_id = $r ORDER BY id
+            """;
+        cmd.Parameters.AddWithValue("$r", runId);
+        using var r = cmd.ExecuteReader();
+        while (r.Read())
+        {
+            if (!Enum.IsDefined(typeof(ReconcileStatus), r.GetInt32(0))) continue;
+            if (!Enum.TryParse<TradeKind>(r.GetString(3), out var kind)) continue;
+            rows.Add(new ReconcileRow
+            {
+                Status = (ReconcileStatus)r.GetInt32(0),
+                StoreCode = r.GetString(1),
+                StoreName = r.GetString(2),
+                Kind = kind,
+                PanDate = Date(r, 4),
+                SevDate = Date(r, 5),
+                PanAmount = r.IsDBNull(6) ? null : r.GetInt64(6),
+                SevAmount = r.IsDBNull(7) ? null : r.GetInt64(7),
+                Diff = r.GetInt64(8),
+                Quantity = r.IsDBNull(9) ? null : r.GetInt64(9),
+                AdjustDate = Date(r, 10),
+                Note = r.GetString(11),
+            });
+        }
+        return rows;
+    }
+
+    private static DateOnly? Date(SqliteDataReader r, int i) =>
+        !r.IsDBNull(i) && DateOnly.TryParse(r.GetString(i), out var d) ? d : null;
+
+    private static DateTime? ParseTime(string s) => DateTime.TryParse(s, out var t) ? t : null;
 
     /// <summary>정산 결과를 저장한다(같은 날짜의 기존 결과는 교체, 메모는 유지). run_id 반환.</summary>
     public long SaveResult(ReconcileResult result, DateTime? panmaeDbTime)

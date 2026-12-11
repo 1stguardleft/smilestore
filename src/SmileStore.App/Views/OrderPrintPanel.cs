@@ -1,3 +1,4 @@
+using SmileStore.App.Controls;
 using SmileStore.App.Printing;
 using SmileStore.Core.Course;
 using SmileStore.Core.Excel;
@@ -7,7 +8,7 @@ using SmileStore.Core.Storage;
 namespace SmileStore.App.Views;
 
 /// <summary>
-/// 발주서 출력 (requirement 8.5) : 배송 날짜 → 그 요일 코스 목록 → [바로 인쇄](미리보기) / [엑셀 파일로 저장](코스마다 1개).
+/// 발주서 출력 (requirement 8.5·8.6) : 배송 날짜 → 그 요일 코스 목록 → [발주서 작성하기](재고·출고·반품 채우고 인쇄) / [엑셀 파일로 저장](코스마다 1개, 채운 값 포함).
 /// </summary>
 internal sealed class OrderPrintPanel : UserControl
 {
@@ -15,8 +16,8 @@ internal sealed class OrderPrintPanel : UserControl
     private readonly CourseRepository _repo;
     private readonly CourseCatalog _catalog;
 
-    private readonly DateTimePicker _date = new() { Format = DateTimePickerFormat.Custom, CustomFormat = "yyyy-MM-dd", Width = 150, Font = AppStyle.Font(12f) };
-    private readonly Label _dateText = new() { AutoSize = true, Font = AppStyle.Font(20f, true), ForeColor = AppStyle.TextPrimary, Anchor = AnchorStyles.Left, Margin = new Padding(16, 0, 0, 0) };
+    private readonly DateBox _date = new(12f) { Size = new Size(160, 40) };
+    private readonly Label _dateText = new() { AutoSize = true, Font = AppStyle.Font(21f, true), ForeColor = AppStyle.TextPrimary, Anchor = AnchorStyles.Left, Margin = new Padding(16, 0, 0, 0) };
     private readonly Panel _notice = new() { Dock = DockStyle.Fill, Margin = new Padding(0) };
     private readonly Label _listTitle = new() { Dock = DockStyle.Top, Height = 34, Font = AppStyle.Section(), ForeColor = AppStyle.TextPrimary, TextAlign = ContentAlignment.MiddleLeft };
     private readonly Label _itemsInfo = new() { Dock = DockStyle.Top, Height = 26, Font = AppStyle.Small(), ForeColor = AppStyle.TextSecondary };
@@ -44,36 +45,59 @@ internal sealed class OrderPrintPanel : UserControl
 
     private void Build()
     {
-        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3, Margin = new Padding(0), Padding = new Padding(0, 8, 0, 0) };
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 64));
+        // 확인할 매장 안내 → [왼쪽 : 날짜 + 코스 목록 | 오른쪽 : 고른 발주서 + 인쇄·저장 + 발주서 모양] (UI 정리안 2026-12-11)
+        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, Margin = new Padding(0) };
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 820));
-        root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 280));
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 330));
 
-        // 배송 날짜
-        var dateRow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = new Padding(0) };
-        var cap = new Label { Text = "배송 날짜", AutoSize = true, Font = AppStyle.Font(11f, true), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 18, 12, 0) };
-        _date.Margin = new Padding(0, 13, 0, 0);
-        _dateText.Margin = new Padding(16, 10, 0, 0);
-        dateRow.Controls.Add(cap);
-        dateRow.Controls.Add(_date);
-        dateRow.Controls.Add(_dateText);
-        root.Controls.Add(dateRow, 0, 0);
-        root.SetColumnSpan(dateRow, 2);
-
-        root.Controls.Add(_notice, 0, 1);
+        root.Controls.Add(_notice, 0, 0);
         root.SetColumnSpan(_notice, 2);
 
-        // 코스 목록
+        // ---- 왼쪽 카드 ----
+        var dateRow = new TableLayoutPanel { Dock = DockStyle.Top, Height = 76, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
+        dateRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        dateRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        dateRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        var dateLeft = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Anchor = AnchorStyles.Left, Margin = new Padding(0) };
+        dateLeft.Controls.Add(new Label { Text = "배송 날짜 (기본은 다음 배송일)", AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0) });
+        _dateText.Margin = new Padding(0);
+        dateLeft.Controls.Add(_dateText);
+        dateRow.Controls.Add(dateLeft, 0, 0);
+        var nav = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Anchor = AnchorStyles.Right, Margin = new Padding(0) };
+        var prev = AppStyle.SecondaryButton(((char)0xE76B).ToString()); prev.Width = 44; prev.Height = 38; prev.Font = AppStyle.IconFont(10f); prev.Margin = new Padding(0, 0, 8, 0);
+        var next = AppStyle.SecondaryButton(((char)0xE76C).ToString()); next.Width = 44; next.Height = 38; next.Font = AppStyle.IconFont(10f); next.Margin = new Padding(8, 0, 0, 0);
+        prev.Click += (_, _) => _date.Value = _date.Value.AddDays(-1);
+        next.Click += (_, _) => _date.Value = _date.Value.AddDays(1);
+        _date.Margin = new Padding(0);
+        nav.Controls.Add(prev); nav.Controls.Add(_date); nav.Controls.Add(next);
+        dateRow.Controls.Add(nav, 1, 0);
+
+        var listRow = new TableLayoutPanel { Dock = DockStyle.Top, Height = 44, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
+        listRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        listRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        listRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        _listTitle.Dock = DockStyle.Fill;
+        listRow.Controls.Add(_listTitle, 0, 0);
+        _toggleAll.Anchor = AnchorStyles.Right;
+        _toggleAll.Click += (_, _) =>
+        {
+            bool all = _grid.Rows.Cast<DataGridViewRow>().All(r => r.Cells[ColCheck].Value is true);
+            foreach (DataGridViewRow r in _grid.Rows) r.Cells[ColCheck].Value = !all;
+            UpdatePicked();
+        };
+        listRow.Controls.Add(_toggleAll, 1, 0);
+
         AppStyle.StyleGrid(_grid);
         _grid.AllowUserToAddRows = false;
         _grid.AllowUserToDeleteRows = false;
         _grid.AllowUserToResizeRows = false;
         _grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
         _grid.MultiSelect = false;
+        _grid.RowTemplate.Height = 48;
         _grid.Columns.Add(new DataGridViewCheckBoxColumn { HeaderText = "출력", Width = 70, SortMode = DataGridViewColumnSortMode.NotSortable });
-        _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "코스", Width = 260, ReadOnly = true, SortMode = DataGridViewColumnSortMode.NotSortable });
+        _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "코스", Width = 260, ReadOnly = true, SortMode = DataGridViewColumnSortMode.NotSortable, DefaultCellStyle = { Font = AppStyle.Font(11f, true) } });
         _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "매장 수", Width = 100, ReadOnly = true, SortMode = DataGridViewColumnSortMode.NotSortable, DefaultCellStyle = { Alignment = DataGridViewContentAlignment.MiddleCenter } });
         _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "쪽 수", Width = 80, ReadOnly = true, SortMode = DataGridViewColumnSortMode.NotSortable, DefaultCellStyle = { Alignment = DataGridViewContentAlignment.MiddleCenter } });
         _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "확인할 점", ReadOnly = true, AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, SortMode = DataGridViewColumnSortMode.NotSortable });
@@ -81,31 +105,104 @@ internal sealed class OrderPrintPanel : UserControl
         {
             if (_grid.IsCurrentCellDirty && _grid.CurrentCell is DataGridViewCheckBoxCell) _grid.CommitEdit(DataGridViewDataErrorContexts.Commit);
         };
-        var card = new Card { Dock = DockStyle.Fill, Padding = new Padding(16, 10, 8, 8), Margin = new Padding(0, 8, 0, 0) };
-        _grid.Dock = DockStyle.Fill;
-        card.Controls.Add(_grid);
-        card.Controls.Add(_itemsInfo);
-        card.Controls.Add(_listTitle);
-        root.Controls.Add(card, 0, 2);
+        _grid.CellValueChanged += (_, e) => { if (e.ColumnIndex == ColCheck) UpdatePicked(); };
+        // 줄 아무 곳이나 누르면 체크가 바뀌게(작은 체크 칸만 누르지 않아도 됨)
+        _grid.CellClick += (_, e) =>
+        {
+            if (e.RowIndex < 0 || e.ColumnIndex == ColCheck) return;
+            var c = _grid.Rows[e.RowIndex].Cells[ColCheck];
+            c.Value = c.Value is not true;
+        };
 
-        // 버튼
-        var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(20, 52, 0, 0), Margin = new Padding(0) };
-        var print = AppStyle.PineButton("🖨  바로 인쇄 (미리보기)");
-        print.Width = 250; print.Height = 54; print.Margin = new Padding(0, 0, 0, 12);
-        print.Click += (_, _) => Ui.RunSafe(this, _host.Log, "발주서 인쇄", Print);
+        var card = new Card { Dock = DockStyle.Fill, Padding = new Padding(22, 14, 14, 10), Margin = new Padding(0, 0, 16, 0) };
+        _grid.Dock = DockStyle.Fill;
+        _itemsInfo.Dock = DockStyle.Bottom;
+        _itemsInfo.TextAlign = ContentAlignment.MiddleLeft;
+        _itemsInfo.AutoEllipsis = true;
+        card.Controls.Add(_grid);
+        card.Controls.Add(listRow);
+        card.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 1, BackColor = AppStyle.Divider });
+        card.Controls.Add(dateRow);
+        card.Controls.Add(_itemsInfo);
+        root.Controls.Add(card, 0, 1);
+
+        // ---- 오른쪽 : 고른 발주서 + 인쇄·저장 ----
+        var side = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(0) };
+        var actions = new Card { Width = 330, Height = 330, Padding = new Padding(22, 18, 22, 14), Margin = new Padding(0, 0, 0, 16) };
+        var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(0) };
+        int inner = 330 - 44;
+        flow.Controls.Add(new Label { Text = "고른 발주서", AutoSize = true, Font = AppStyle.Font(9.5f, true), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 0, 0, 4) });
+        _picked.Margin = new Padding(0, 0, 0, 14);
+        flow.Controls.Add(_picked);
+        var print = AppStyle.PineButton("발주서 작성하기  →");
+        print.Width = inner; print.Height = 54; print.Font = AppStyle.Font(12.5f, true); print.Margin = new Padding(0, 0, 0, 6);
+        print.Click += (_, _) => Ui.RunSafe(this, _host.Log, "발주서 작성 열기", OpenFill);
+        var printHint = new Label { Text = "발주서 양식 화면에서 재고·출고·반품을 채운 뒤 인쇄해요", AutoSize = true, MaximumSize = new Size(inner, 0), Font = AppStyle.Font(9.5f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 0, 0, 12) };
         var excel = AppStyle.SecondaryButton("엑셀 파일로 저장");
-        excel.Width = 250; excel.Height = 44; excel.Margin = new Padding(0, 0, 0, 8);
+        excel.Width = inner; excel.Height = 44; excel.Margin = new Padding(0, 0, 0, 6);
         excel.Click += (_, _) => Ui.RunSafe(this, _host.Log, "발주서 엑셀 저장", SaveExcel);
-        var folder = AppStyle.SecondaryButton("저장 폴더 열기");
-        folder.Width = 250; folder.Height = 44; folder.Margin = new Padding(0, 0, 0, 8);
+        var folder = new Label { Text = "저장 폴더 열기", AutoSize = false, Width = inner, Height = 34, TextAlign = ContentAlignment.MiddleCenter, Font = AppStyle.Font(10f, true), ForeColor = AppStyle.Pine, Cursor = Cursors.Hand, Margin = new Padding(0) };
         folder.Click += (_, _) => Ui.RunSafe(this, _host.Log, "발주서 폴더 열기", OpenFolder);
-        buttons.Controls.Add(print);
-        buttons.Controls.Add(excel);
-        buttons.Controls.Add(folder);
-        buttons.Controls.Add(_result);
-        root.Controls.Add(buttons, 1, 2);
+        flow.Controls.Add(print);
+        flow.Controls.Add(printHint);
+        flow.Controls.Add(excel);
+        flow.Controls.Add(folder);
+        _result.Margin = new Padding(0, 4, 0, 0);
+        flow.Controls.Add(_result);
+        actions.Controls.Add(flow);
+        side.Controls.Add(actions);
+        side.Controls.Add(BuildSheetShape());
+        root.Controls.Add(side, 1, 1);
 
         Controls.Add(root);
+    }
+
+    private readonly Label _picked = new() { AutoSize = true, Font = AppStyle.Font(16f, true), ForeColor = AppStyle.TextPrimary };
+    private readonly Label _toggleAll = new() { AutoSize = true, Font = AppStyle.Font(10f, true), ForeColor = AppStyle.Pine, Cursor = Cursors.Hand, Margin = new Padding(0) };
+
+    /// <summary>체크한 코스 수와 쪽 수를 오른쪽에 보여 준다.</summary>
+    private void UpdatePicked()
+    {
+        int n = 0, pages = 0;
+        foreach (DataGridViewRow r in _grid.Rows)
+        {
+            if (r.Cells[ColCheck].Value is not true) continue;
+            n++;
+            pages += (_dayCourses[r.Index].StoreIds.Count + OrderSheetLayout.StoresPerPage - 1) / OrderSheetLayout.StoresPerPage;
+        }
+        _picked.Text = $"코스 {n}개 · {pages}쪽";
+        bool all = _grid.Rows.Count > 0 && n == _grid.Rows.Count;
+        _toggleAll.Text = all ? "모두 풀기" : "모두 고르기";
+        _toggleAll.Visible = _grid.Rows.Count > 0;
+    }
+
+    /// <summary>A4 발주서 모양(매장 6개 × 블록 3개) 그림.</summary>
+    private static Control BuildSheetShape()
+    {
+        var card = new Card { Width = 330, Height = 330, Padding = new Padding(22, 14, 22, 12), Margin = new Padding(0) };
+        var cap = new Label { Text = $"발주서 모양 (A4 1쪽 · 최대 {OrderSheetLayout.StoresPerPage}매장)", Dock = DockStyle.Top, Height = 26, Font = AppStyle.Font(9.5f, true), ForeColor = AppStyle.TextSecondary };
+        var hint = new Label { Text = "작성 화면에서 채운 재고·출고가 찍혀요", Dock = DockStyle.Bottom, Height = 24, TextAlign = ContentAlignment.MiddleCenter, Font = AppStyle.Font(9.5f), ForeColor = AppStyle.TextSecondary };
+        var pic = new Panel { Dock = DockStyle.Fill, BackColor = AppStyle.CardBg };
+        pic.Paint += (_, e) =>
+        {
+            var g = e.Graphics;
+            int h = pic.Height - 8, w = (int)(h * 210f / 297f);
+            var page = new Rectangle((pic.Width - w) / 2, 4, w, h);
+            using var edge = new Pen(AppStyle.InputBorder);
+            using var cell = new Pen(Color.FromArgb(0xC9, 0xCE, 0xD6));
+            g.FillRectangle(Brushes.White, page);
+            g.DrawRectangle(edge, page);
+            using (var b = new SolidBrush(AppStyle.TextPrimary)) g.FillRectangle(b, page.X + 10, page.Y + 10, (int)(w * 0.55), 7);
+            var area = new Rectangle(page.X + 10, page.Y + 24, w - 20, h - 34);
+            float cw = (area.Width - 6) / 3f, ch = (area.Height - 15) / 6f;
+            for (int c = 0; c < 3; c++)
+                for (int r = 0; r < 6; r++)
+                    g.DrawRectangle(cell, area.X + c * (cw + 3), area.Y + r * (ch + 3), cw, ch);
+        };
+        card.Controls.Add(pic);
+        card.Controls.Add(hint);
+        card.Controls.Add(cap);
+        return card;
     }
 
     /// <summary>날짜·코스·품목을 다시 읽는다 (다른 탭에서 고친 뒤 돌아왔을 때도 부른다).</summary>
@@ -147,25 +244,26 @@ internal sealed class OrderPrintPanel : UserControl
             var bar = new Card { Dock = DockStyle.Fill, FillColor = AppStyle.AttnBg, EdgeColor = AppStyle.AttnBorder, Padding = new Padding(18, 6, 10, 6), Margin = new Padding(0) };
             bar.Controls.Add(new Label
             {
-                Text = "코스를 확인할 매장이 있어요 :  " + CourseChecker.Summary(notices) + "  →  [코스] 탭에서 확인할 수 있어요",
+                Text = "코스를 확인할 매장이 있어요 :  " + CourseChecker.Summary(notices) + "  →  [코스 (기사 × 요일)] 탭에서 확인할 수 있어요",
                 Dock = DockStyle.Fill, Font = AppStyle.Font(10f, true), ForeColor = AppStyle.Attn, TextAlign = ContentAlignment.MiddleLeft,
             });
-            _notice.Height = 52;
-            _notice.Padding = new Padding(0, 2, 0, 2);
+            _notice.Height = 62;
+            _notice.Padding = new Padding(0, 0, 0, 12);
             _notice.Controls.Add(bar);
         }
         _result.Text = "";
+        UpdatePicked();
     }
 
-    /// <summary>체크한 코스의 발주서. 고른 코스가 없거나 품목이 없으면 안내하고 null.</summary>
-    private List<OrderSheet>? SelectedSheets()
+    /// <summary>체크한 코스. 고른 코스가 없거나 품목이 없으면 안내하고 null.</summary>
+    private List<CourseEntry>? PickedCourses()
     {
         var picked = _grid.Rows.Cast<DataGridViewRow>()
             .Where(r => r.Cells[ColCheck].Value is true)
             .Select(r => _dayCourses[r.Index]).ToList();
         if (picked.Count == 0)
         {
-            Ui.Info(this, _dayCourses.Count == 0 ? "이 날짜 요일에는 코스가 없어요. 날짜를 확인해 주세요." : "출력할 코스에 체크해 주세요.");
+            Ui.Info(this, _dayCourses.Count == 0 ? "이 날짜 요일에는 코스가 없어요. 날짜를 확인해 주세요." : "발주서를 만들 코스에 체크해 주세요.");
             return null;
         }
         if (!_items.Any(i => i.InUse))
@@ -173,23 +271,27 @@ internal sealed class OrderPrintPanel : UserControl
             Ui.Warn(this, "발주서 품목이 없어요.\n[발주서 품목] 탭에서 품목을 먼저 만들어 주세요.");
             return null;
         }
-        return picked.Select(c => _catalog.BuildSheet(c, Date, _items)).ToList();
+        return picked;
     }
 
-    private void Print()
+    /// <summary>체크한 코스의 발주서 (발주서 작성 화면에서 채워 둔 값 포함).</summary>
+    private List<OrderSheet>? SelectedSheets()
     {
-        var sheets = SelectedSheets();
-        if (sheets is null) return;
-        _host.Log.Info($"발주서 인쇄 미리보기: {Date:yyyy-MM-dd} 코스 {sheets.Count}개 ({string.Join(", ", sheets.Select(s => s.Driver))})");
-        try
-        {
-            OrderSheetPrinter.ShowPreview(FindForm(), sheets);
-        }
-        catch (InvalidOperationException ex)
-        {
-            _host.Log.Warn($"발주서 인쇄 안 됨: {ex.Message}");
-            Ui.Warn(this, ex.Message);
-        }
+        var picked = PickedCourses();
+        if (picked is null) return null;
+        var entries = new OrderEntryRepository(_host.Db);
+        return picked.Select(c => _catalog.BuildSheet(c, Date, _items, entries.Get(Date, c.Driver))).ToList();
+    }
+
+    /// <summary>[발주서 작성하기]를 눌렀을 때 : 날짜와 고른 코스.</summary>
+    public event Action<DateOnly, IReadOnlyList<CourseEntry>>? FillRequested;
+
+    private void OpenFill()
+    {
+        var picked = PickedCourses();
+        if (picked is null) return;
+        _host.Log.Info($"발주서 작성 열기: {Date:yyyy-MM-dd} 코스 {picked.Count}개 ({string.Join(", ", picked.Select(c => c.Driver))})");
+        FillRequested?.Invoke(Date, picked);
     }
 
     private void SaveExcel()

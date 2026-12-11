@@ -126,4 +126,22 @@ public sealed class DbPullServiceTests : IDisposable
         var ex = Assert.Throws<DbPullException>(() => new DbPullService(Options()).CheckPreconditions());
         Assert.Contains("메인 PC", ex.Message);
     }
+
+    [Fact]
+    public void 메인PC가_응답없으면_몇초안에_중단()
+    {
+        // 192.0.2.x는 문서용 예약 주소라 응답이 없다 → Windows 기본 대기(수십 초) 대신 연결 확인 시간만 기다려야 함
+        File.WriteAllBytes(_localDb, RandomBytes(100));
+        var opt = new DbPullOptions
+        {
+            LocalDbPath = _localDb,
+            RemoteDbPath = @"\\192.0.2.1\share\SALE_ACE_DATA.FDB",
+            BackupDir = Path.Combine(_root, "backup"),
+            ConnectTimeout = TimeSpan.FromSeconds(2),
+        };
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var ex = Assert.Throws<DbPullException>(() => new DbPullService(opt).CheckPreconditions());
+        Assert.Contains("메인 PC에 연결할 수 없습니다", ex.Message);
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(6), $"{sw.Elapsed.TotalSeconds:N1}초 걸림");
+    }
 }

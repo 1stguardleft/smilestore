@@ -20,10 +20,6 @@ internal static class TestPaths
     public static string SamplePan =>
         Path.Combine(RepoRoot, "document", "일정산", "넣는곳", "판매박사_261130.xlsx");
 
-    /// <summary>파트너포탈 직납 매입 매출 조회 › 점포별 실제 다운로드(2026-12-04 조회, 166점포).</summary>
-    public static string SamplePortalStore =>
-        Path.Combine(RepoRoot, "document", "파트너포탈", "직납매입매출_점포별_2026-12-04.xlsx");
-
     public static string SampleSev =>
         Path.Combine(RepoRoot, "document", "일정산", "넣는곳", "세븐일레븐_261130.xlsx");
 }

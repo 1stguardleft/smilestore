@@ -1,0 +1,147 @@
+using SmileStore.Core.Course;
+
+namespace SmileStore.Core.Storage;
+
+/// <summary>
+/// 발주서 작성 내용 저장소 (requirement 8.6) : 배송 날짜 × 코스 기사별 재고·출고·반품·메모.
+/// 칸을 고칠 때마다 바로 저장한다. 판매박사 DB는 건드리지 않는다.
+/// </summary>
+public sealed class OrderEntryRepository
+{
+    private readonly SmileDatabase _db;
+
+    public OrderEntryRepository(SmileDatabase db) => _db = db;
+
+    private static string Now => DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+    private static string Key(DateOnly d) => d.ToString("yyyy-MM-dd");
+
+    /// <summary>코스 1개 × 날짜의 작성 내용. 없으면 빈 묶음.</summary>
+    public OrderEntrySheet Get(DateOnly date, string driver)
+    {
+        var sheet = new OrderEntrySheet();
+        using var conn = _db.OpenConnection();
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "SELECT store_id, item_name, stock, out_qty, out_auto, ret, stock_auto FROM order_entry WHERE ship_date = $d AND driver = $v";
+            cmd.Parameters.AddWithValue("$d", Key(date));
+            cmd.Parameters.AddWithValue("$v", driver);
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                int? N(int i) => r.IsDBNull(i) ? null : r.GetInt32(i);
+                sheet.Set(r.GetInt64(0), r.GetString(1), new OrderEntryCell(N(2), N(3), r.GetInt32(4) != 0, N(5)) { StockAuto = r.GetInt32(6) != 0 });
+            }
+        }
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "SELECT store_id, memo FROM order_memo WHERE ship_date = $d AND driver = $v";
+            cmd.Parameters.AddWithValue("$d", Key(date));
+            cmd.Parameters.AddWithValue("$v", driver);
+            using var r = cmd.ExecuteReader();
+            while (r.Read()) sheet.Memos[r.GetInt64(0)] = r.GetString(1);
+        }
+        return sheet;
+    }
+
+    /// <summary>
+    /// 지난 배송 날짜들의 칸 (출고량 산정용) : (날짜, 매장, 품목 이름) → 칸. 코스 기사와 상관없이 매장으로 찾는다.
+    /// 같은 날 같은 매장이 두 코스에 있으면 재고를 적은 쪽을 쓴다.
+    /// </summary>
+    public Dictionary<(DateOnly Date, long StoreId, string Item), OrderEntryCell> GetCells(IEnumerable<(DateOnly Date, long StoreId)> keys)
+    {
+        var result = new Dictionary<(DateOnly, long, string), OrderEntryCell>();
+        var want = keys.Distinct().ToList();
+        if (want.Count == 0) return result;
+        using var conn = _db.OpenConnection();
+        foreach (var date in want.Select(k => k.Date).Distinct())
+        {
+            var stores = want.Where(k => k.Date == date).Select(k => k.StoreId).ToHashSet();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT store_id, item_name, stock, out_qty, out_auto, ret, stock_auto FROM order_entry WHERE ship_date = $d";
+            cmd.Parameters.AddWithValue("$d", Key(date));
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                long id = r.GetInt64(0);
+                if (!stores.Contains(id)) continue;
+                int? N(int i) => r.IsDBNull(i) ? null : r.GetInt32(i);
+                var cell = new OrderEntryCell(N(2), N(3), r.GetInt32(4) != 0, N(5)) { StockAuto = r.GetInt32(6) != 0 };
+                var key = (date, id, r.GetString(1));
+                if (!result.TryGetValue(key, out var had) || had.Stock is null) result[key] = cell;
+            }
+        }
+        return result;
+    }
+
+    /// <summary>한 칸 저장. 칸이 모두 비면 지운다.</summary>
+    public void SaveCell(DateOnly date, string driver, long storeId, string item, OrderEntryCell cell)
+    {
+        using var conn = _db.OpenConnection();
+        SaveCell(conn, null, date, driver, storeId, item, cell);
+    }
+
+    /// <summary>여러 칸을 한 번에 저장 (출고·재고 자동 채우기).</summary>
+    public void SaveCells(DateOnly date, string driver, IEnumerable<(long StoreId, string Item, OrderEntryCell Cell)> cells)
+    {
+        using var conn = _db.OpenConnection();
+        using var tx = conn.BeginTransaction();
+        foreach (var (id, item, cell) in cells) SaveCell(conn, tx, date, driver, id, item, cell);
+        tx.Commit();
+    }
+
+    private static void SaveCell(Microsoft.Data.Sqlite.SqliteConnection conn, Microsoft.Data.Sqlite.SqliteTransaction? tx,
+                                 DateOnly date, string driver, long storeId, string item, OrderEntryCell cell)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.Parameters.AddWithValue("$d", Key(date));
+        cmd.Parameters.AddWithValue("$v", driver);
+        cmd.Parameters.AddWithValue("$s", storeId);
+        cmd.Parameters.AddWithValue("$i", item);
+        if (cell.IsEmpty)
+        {
+            cmd.CommandText = "DELETE FROM order_entry WHERE ship_date = $d AND driver = $v AND store_id = $s AND item_name = $i";
+        }
+        else
+        {
+            cmd.CommandText = """
+                INSERT INTO order_entry (ship_date, driver, store_id, item_name, stock, out_qty, out_auto, ret, stock_auto, updated_at)
+                VALUES ($d, $v, $s, $i, $st, $o, $a, $r, $sa, $t)
+                ON CONFLICT(ship_date, driver, store_id, item_name) DO UPDATE SET
+                    stock = excluded.stock, out_qty = excluded.out_qty, out_auto = excluded.out_auto,
+                    ret = excluded.ret, stock_auto = excluded.stock_auto, updated_at = excluded.updated_at
+                """;
+            cmd.Parameters.AddWithValue("$st", (object?)cell.Stock ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$o", (object?)cell.Out ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$a", cell.OutAuto ? 1 : 0);
+            cmd.Parameters.AddWithValue("$r", (object?)cell.Return ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$sa", cell.StockAuto ? 1 : 0);
+            cmd.Parameters.AddWithValue("$t", Now);
+        }
+        cmd.ExecuteNonQuery();
+    }
+
+    /// <summary>매장 메모 저장. 비우면 지운다.</summary>
+    public void SaveMemo(DateOnly date, string driver, long storeId, string? memo)
+    {
+        using var conn = _db.OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.Parameters.AddWithValue("$d", Key(date));
+        cmd.Parameters.AddWithValue("$v", driver);
+        cmd.Parameters.AddWithValue("$s", storeId);
+        if (string.IsNullOrWhiteSpace(memo))
+        {
+            cmd.CommandText = "DELETE FROM order_memo WHERE ship_date = $d AND driver = $v AND store_id = $s";
+        }
+        else
+        {
+            cmd.CommandText = """
+                INSERT INTO order_memo (ship_date, driver, store_id, memo, updated_at) VALUES ($d, $v, $s, $m, $t)
+                ON CONFLICT(ship_date, driver, store_id) DO UPDATE SET memo = excluded.memo, updated_at = excluded.updated_at
+                """;
+            cmd.Parameters.AddWithValue("$m", memo.Trim());
+            cmd.Parameters.AddWithValue("$t", Now);
+        }
+        cmd.ExecuteNonQuery();
+    }
+}
