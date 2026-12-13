@@ -1,4 +1,5 @@
 using SmileStore.Core.Course;
+using SmileStore.Core.Firebird;
 using SmileStore.Core.Storage;
 
 namespace SmileStore.App.Views;
@@ -15,6 +16,7 @@ internal sealed class ItemPanel : UserControl
     private readonly Label _saved = new() { AutoSize = true, Font = AppStyle.Small(), ForeColor = AppStyle.OkGreenText, Margin = new Padding(12, 12, 0, 0) };
     private readonly Label _count = new() { Dock = DockStyle.Top, Height = 34, Font = AppStyle.Section(), ForeColor = AppStyle.TextPrimary, TextAlign = ContentAlignment.MiddleLeft };
     private List<OrderItem> _items = [];
+    private Dictionary<long, string> _productNames = [];   // 판매박사 상품 목록(JAEPUM) 이름 : 최근 안 팔린 상품 이름도 보이게
     private bool _filling;
 
     private const int ColName = 1, ColUse = 2;
@@ -28,6 +30,26 @@ internal sealed class ItemPanel : UserControl
         Build();
         _items = _repo.GetItems().ToList();
         Fill(0);
+        Load += async (_, _) => await LoadProductNamesAsync();
+    }
+
+    /// <summary>판매박사 상품 이름을 읽어 둔다(실패해도 화면은 그대로, 이름 칸만 "최근 판매 없음"으로 보임).</summary>
+    private async Task LoadProductNamesAsync()
+    {
+        try
+        {
+            var (products, _) = await ReadProductsAsync();
+            _productNames = products.ToDictionary(p => p.Id, p => p.Name);
+            if (!IsDisposed) Fill(Math.Max(0, Selected));
+        }
+        catch (Exception ex) { _host.Log.Warn($"발주서 품목 : 판매박사 상품 이름 읽기 실패 {ex.Message}"); }
+    }
+
+    private Task<(IReadOnlyList<PanProduct> Products, PanSampleStore? Sample)> ReadProductsAsync()
+    {
+        var options = _host.CreatePanmaeOptions();
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        return Task.Run(() => new PanmaeItemReader(options, _host.Log).ReadProducts(today));
     }
 
     private void Build()
@@ -106,14 +128,14 @@ internal sealed class ItemPanel : UserControl
         var add = AppStyle.PineButton("＋  품목 추가");
         add.Width = inner; add.Height = 46; add.Margin = new Padding(0, 0, 0, 10);
         add.Click += (_, _) => Ui.RunSafe(this, _host.Log, "품목 추가", AddItem);
-        var suggest = AppStyle.SecondaryButton("최근 판매 품목으로 만들기");
+        var suggest = AppStyle.SecondaryButton("판매박사 상품으로 만들기");
         suggest.Width = inner; suggest.Height = 42; suggest.Margin = new Padding(0, 0, 0, 12);
-        suggest.Click += (_, _) => Ui.RunSafe(this, _host.Log, "품목 최근 판매 품목으로 만들기", Suggest);
+        suggest.Click += async (_, _) => await SuggestAsync(suggest);
         flow.Controls.Add(add);
         flow.Controls.Add(suggest);
         flow.Controls.Add(new Label
         {
-            Text = "계절이 바뀌면 판매박사 최근 판매 품목을 보고 다시 제안해요.\n예 : 야채/과일_10(방울토마토) → 방울토마토\n\n" +
+            Text = "판매박사 상품 중 최근 8주에 팔렸거나 품목코드(바코드)가 있는 상품으로 만들어요. 많이 팔린 순서이고, 안 팔린 상품은 '쓰기'가 꺼져 있어요.\n예 : 야채/과일_10(방울토마토) → 방울토마토\n\n" +
                    "품목이 16개보다 적으면 남는 줄은 빈 칸으로 찍혀 손으로 적을 수 있어요.",
             AutoSize = true, MaximumSize = new Size(inner, 0), Font = AppStyle.Font(9.5f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0),
         });
@@ -151,6 +173,7 @@ internal sealed class ItemPanel : UserControl
         try
         {
             var panNames = _catalog.Source.Items.ToDictionary(i => i.Id, i => i.Name);
+            foreach (var (id, name) in _productNames) panNames[id] = name;   // 상품 목록 이름 우선
             _grid.Rows.Clear();
             for (int i = 0; i < _items.Count; i++)
             {
@@ -160,7 +183,7 @@ internal sealed class ItemPanel : UserControl
                 if (!it.InUse) _grid.Rows[r].DefaultCellStyle.ForeColor = AppStyle.GrayText;
             }
             int used = _items.Count(i => i.InUse);
-            _count.Text = _items.Count == 0 ? "발주서 품목이 아직 없어요 — 오른쪽 [최근 판매 품목으로 만들기]를 눌러 보세요" : $"발주서 품목 {used}개 (전체 {_items.Count}개)";
+            _count.Text = _items.Count == 0 ? "발주서 품목이 아직 없어요 — 오른쪽 [판매박사 상품으로 만들기]를 눌러 보세요" : $"발주서 품목 {used}개 (전체 {_items.Count}개)";
             if (_grid.Rows.Count > 0)
             {
                 int idx = Math.Clamp(select, 0, _grid.Rows.Count - 1);
@@ -233,17 +256,41 @@ internal sealed class ItemPanel : UserControl
         Save("품목 지우기", i);
     }
 
-    private void Suggest()
+    private async Task SuggestAsync(Control button)
     {
-        var suggested = CourseSuggester.SuggestItems(_catalog.Source.Items);
+        button.Enabled = false;
+        UseWaitCursor = true;
+        try
+        {
+            var (products, _) = await ReadProductsAsync();
+            _productNames = products.ToDictionary(p => p.Id, p => p.Name);
+            UseWaitCursor = false;
+            Ui.RunSafe(this, _host.Log, "품목 판매박사 상품으로 만들기", () => Suggest(products));
+        }
+        catch (Exception ex)
+        {
+            _host.Log.Error("발주서 품목 : 판매박사 상품 읽기", ex);
+            Ui.Error(this, $"판매박사 상품을 읽지 못했어요.\n\n{ex.Message}\n\n문제가 계속되면 개발자에게 logs 폴더의 기록을 전달해 주세요.");
+        }
+        finally
+        {
+            UseWaitCursor = false;
+            button.Enabled = true;
+        }
+    }
+
+    private void Suggest(IReadOnlyList<PanProduct> products)
+    {
+        var suggested = CourseSuggester.SuggestItemsFromProducts(products);
         if (suggested.Count == 0)
         {
-            Ui.Warn(this, "최근 8주 판매박사 전표에서 판매 품목을 찾지 못했어요.");
+            Ui.Warn(this, "판매박사 상품 중 최근 8주에 팔렸거나 품목코드(바코드)가 있는 상품을 찾지 못했어요.");
             return;
         }
+        int on = suggested.Count(i => i.InUse);
         var list = string.Join(", ", suggested.Select(i => i.InUse ? i.Name : $"{i.Name}(안 씀)"));
-        var msg = $"최근 8주 많이 팔린 순서로 품목 {suggested.Count}개를 만들었어요.\n\n{list}\n\n";
-        msg += _items.Count > 0 ? "지금 품목 목록은 지워지고 이것으로 바뀌어요. 바꿀까요?" : "이대로 저장할까요? 저장한 뒤 이름과 순서를 고칠 수 있어요.";
+        var msg = $"판매박사 상품으로 품목 {suggested.Count}개를 만들었어요 (쓰기 켬 {on}개, 최근 많이 팔린 순서).\n\n{list}\n\n";
+        msg += _items.Count > 0 ? "지금 품목 목록은 지워지고 이것으로 바뀌어요. 바꿀까요?" : "이대로 저장할까요? 저장한 뒤 이름·순서·쓰기를 고칠 수 있어요.";
         if (!Ui.Confirm(this, msg)) return;
         _items = suggested.ToList();
         Save("품목", 0);

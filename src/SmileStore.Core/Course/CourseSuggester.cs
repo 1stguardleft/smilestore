@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using SmileStore.Core.Firebird;
 
 namespace SmileStore.Core.Course;
 
@@ -11,20 +12,24 @@ public static class CourseSuggester
     /// <summary>이 횟수 이상 배송한 요일은 그 매장의 배송 요일로 본다.</summary>
     public const int MinVisitsPerDay = 2;
 
-    /// <summary>담당 기사가 없는 매장을 모을 코스 기사 이름.</summary>
-    public const string NoDriver = "(담당 없음)";
+    /// <summary>담당 기사가 없는(또는 판매박사 직원 목록에 없는 이름인) 매장을 모을 코스 기사 이름.</summary>
+    public static string NoDriver => PanDriver.None.Name;
 
     /// <summary>
     /// 코스 제안. 대상은 지금 세븐일레븐 구분인 매장, 기사는 지금 판매박사 거래처의 담당 기사.
+    /// 기사는 담당 이름을 직원(drivers) 이름으로 직원번호로 바꿔 묶는다. 직원 목록에 없는 이름이면 "(담당 없음)"(번호 0).
     /// <list type="bullet">
     /// <item>배송 요일 : 그 요일에 MinVisitsPerDay번 이상 배송했거나, 그 매장이 가장 많이 배송된 요일</item>
     /// <item>순서 : 날짜마다 전표 번호 순(입력 순서). 기준 날짜와 반대 방향으로 입력된 날은 뒤집어 맞춘 뒤
     ///       상대 순위(0~1)의 평균으로 정렬. 반대 방향 날이 더 많으면 결과를 뒤집는다(다수 방향 = 배송 순서)</item>
     /// </list>
     /// </summary>
-    public static IReadOnlyList<CourseEntry> Suggest(IReadOnlyList<PanStore> stores, IReadOnlyList<DeliverySlip> slips)
+    public static IReadOnlyList<CourseEntry> Suggest(IReadOnlyList<PanStore> stores, IReadOnlyList<DeliverySlip> slips,
+                                                     IReadOnlyList<PanDriver> drivers)
     {
         var seven = stores.Where(s => s.IsSeven).ToDictionary(s => s.Id);
+        var ids = DriverMap.Build(drivers);
+        var names = drivers.GroupBy(d => d.Id).ToDictionary(g => g.Key, g => g.First().Name);
 
         // 매장 × 날짜 = 그날 첫 전표 번호 (같은 날 전표가 여러 장이면 처음 입력한 것)
         var visits = slips.Where(s => seven.ContainsKey(s.StoreId))
@@ -34,13 +39,14 @@ public static class CourseSuggester
                           .ToList();
 
         // 매장별 배송 요일
-        var courseStores = new Dictionary<(string Driver, DayOfWeek Day), HashSet<long>>();
+        var courseStores = new Dictionary<(long Driver, DayOfWeek Day), HashSet<long>>();
         foreach (var g in visits.GroupBy(v => v.StoreId))
         {
             var store = seven[g.Key];
-            var driver = store.Driver.Length > 0 ? store.Driver
+            var driverName = store.Driver.Length > 0 ? store.Driver
                 : g.Select(v => v.Driver).Where(d => d.Length > 0).GroupBy(d => d)
-                   .OrderByDescending(x => x.Count()).Select(x => x.Key).FirstOrDefault() ?? NoDriver;
+                   .OrderByDescending(x => x.Count()).Select(x => x.Key).FirstOrDefault() ?? "";
+            var driver = ids.TryGetValue(driverName.Trim(), out var did) ? did : PanDriver.None.Id;
             var perDay = g.GroupBy(v => v.Date.DayOfWeek).ToDictionary(x => x.Key, x => x.Count());
             int max = perDay.Values.Max();
             foreach (var (day, cnt) in perDay)
@@ -63,7 +69,7 @@ public static class CourseSuggester
                                                              .OrderBy(v => v.SlipNo).Select(v => v.StoreId).ToList())
                                   .ToList();
             var order = OrderStores(sequences, id => seven[id].Name);
-            result.Add(new CourseEntry(driver, day, order));
+            result.Add(new CourseEntry(driver, names.GetValueOrDefault(driver, NoDriver), day, order));
         }
         return result.OrderBy(c => c.Driver, StringComparer.CurrentCulture)
                      .ThenBy(c => Array.IndexOf(DayText.Week, c.Day))
@@ -140,5 +146,22 @@ public static class CourseSuggester
                     .Select(g => g.First())
                     .Select(i => new OrderItem(ShortItemName(i.Name), i.LineCount * 100 >= max, i.Id))
                     .ToList();
+    }
+
+    /// <summary>
+    /// 판매박사 상품 목록(JAEPUM)으로 품목 만들기 (2026-12-13 사용자 요청).
+    /// 후보 = 상품 목록에 있는 상품 중 최근 판매가 있거나 품목코드(세븐 바코드)가 있는 것. 최근 판매 줄 수 많은 순, 같으면 이름 순.
+    /// 짧은 이름이 같으면 앞의 것 하나만. '쓰기'는 최근 판매가 가장 많은 상품의 1% 이상 팔린 것만 켬(나머지는 꺼 둔 채 목록에 남김).
+    /// </summary>
+    public static IReadOnlyList<OrderItem> SuggestItemsFromProducts(IReadOnlyList<PanProduct> products)
+    {
+        var cand = products.Where(p => p.InMaster && p.Name.Trim().Length > 0 && (p.RecentLines > 0 || p.Barcode is not null)).ToList();
+        if (cand.Count == 0) return [];
+        int max = Math.Max(1, cand.Max(p => p.RecentLines));
+        return cand.OrderByDescending(p => p.RecentLines).ThenBy(p => p.Name, StringComparer.CurrentCulture)
+                   .GroupBy(p => ShortItemName(p.Name))
+                   .Select(g => g.First())
+                   .Select(p => new OrderItem(ShortItemName(p.Name), p.RecentLines > 0 && p.RecentLines * 100 >= max, p.Id))
+                   .ToList();
     }
 }

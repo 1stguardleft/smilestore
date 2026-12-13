@@ -28,7 +28,7 @@ public sealed class DailyCloseLookupView : UserControl
     private readonly Dictionary<RowCategory, AntdUI.Checkbox> _checks = new();
     private bool _syncing;                 // 날짜·상태를 코드로 맞추는 중이면 다시 조회하지 않음
     private int _query;                    // 마지막 조회 번호(늦게 끝난 이전 조회 결과는 버림)
-    private HashSet<RowCategory>? _cats;   // 고른 상태들(null = 처음 열 때 기본 : 확인 필요, 없으면 전체)
+    private HashSet<RowCategory>? _cats;   // 고른 항목들(null = 처음 열 때 기본 : 확인할 건, 없으면 전체)
 
     public DailyCloseLookupView(AppHost host, MainForm shell)
     {
@@ -153,7 +153,10 @@ public sealed class DailyCloseLookupView : UserControl
         return bar;
     }
 
-    /// <summary>상태 여러 개 고르기 : 체크 칸 목록 + [모두 고르기] [모두 풀기]. 체크하면 바로 표에 반영.</summary>
+    /// <summary>
+    /// 상태 여러 개 고르기 (2026-12-13 두 묶음) : "대사 결과" 체크 칸 + "처리" 체크 칸 + [모두 고르기] [모두 풀기].
+    /// 두 묶음을 모두 만족하는 줄만 보임(처리를 하나도 고르지 않으면 처리와 관계없이). 체크하면 바로 표에 반영.
+    /// </summary>
     private void BuildStatusDrop()
     {
         var panel = new FlowLayoutPanel
@@ -161,13 +164,19 @@ public sealed class DailyCloseLookupView : UserControl
             FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true,
             BackColor = Color.White, Padding = new Padding(14, 10, 14, 10),
         };
-        foreach (var c in ResultsView.AllCategories)
+        void Group(string title, RowCategory[] cats, int top)
         {
-            var cb = AntdKit.Check(ResultsView.CategoryText(c), 11f); cb.ForeColor = AppStyle.TextPrimary; cb.Margin = new Padding(0, 4, 0, 4);
-            cb.CheckedChanged += (_, _) => OnStatusChecked();
-            _checks[c] = cb;
-            panel.Controls.Add(cb);
+            panel.Controls.Add(new Label { Text = title, AutoSize = true, Font = AppStyle.Font(9.5f, true), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, top, 0, 2) });
+            foreach (var c in cats)
+            {
+                var cb = AntdKit.Check(ResultsView.CategoryText(c), 11f); cb.ForeColor = AppStyle.TextPrimary; cb.Margin = new Padding(8, 3, 0, 3);
+                cb.CheckedChanged += (_, _) => OnStatusChecked();
+                _checks[c] = cb;
+                panel.Controls.Add(cb);
+            }
         }
+        Group("대사 결과", ResultsView.ResultCategories, 0);
+        Group("처리 (확인 필요 건만)", ResultsView.ProcessCategories, 10);
         var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, WrapContents = false, AutoSize = true, Margin = new Padding(0, 10, 0, 0) };
         var all = SmallButton("모두 고르기"); all.Margin = new Padding(0, 0, 8, 0);
         var none = SmallButton("모두 풀기"); none.Margin = new Padding(0);
@@ -214,19 +223,27 @@ public sealed class DailyCloseLookupView : UserControl
 
     private string StatusText()
     {
-        var picked = ResultsView.AllCategories.Where(c => _cats?.Contains(c) == true).ToList();
-        return picked.Count switch
+        static string Part(List<RowCategory> picked, int all) => picked.Count switch
         {
-            0 => "고른 상태 없음",
-            _ when picked.Count == ResultsView.AllCategories.Length => "전체",
+            0 => "",
+            _ when picked.Count == all => "",
             1 => ResultsView.CategoryText(picked[0]),
             _ => $"{ResultsView.CategoryText(picked[0])} 외 {picked.Count - 1}개",
         };
+        var res = ResultsView.ResultCategories.Where(c => _cats?.Contains(c) == true).ToList();
+        var pro = ResultsView.ProcessCategories.Where(c => _cats?.Contains(c) == true).ToList();
+        if (res.Count == 0) return "고른 상태 없음";
+        var checkOnly = res.Count == 3 && res.All(c => c is RowCategory.금액불일치 or RowCategory.세븐없음 or RowCategory.판매박사없음);
+        if (checkOnly && pro.SequenceEqual([RowCategory.확인전])) return "확인할 건";
+        if (checkOnly && pro.Count == 2 && !pro.Contains(RowCategory.확인전)) return "처리한 건";
+        var a = res.Count == ResultsView.ResultCategories.Length ? "전체" : Part(res, ResultsView.ResultCategories.Length);
+        var b = Part(pro, ResultsView.ProcessCategories.Length);
+        return b.Length == 0 ? a : $"{a} · {b}";
     }
 
     private void UpdateStatusButton()
     {
-        _status.Text = _cats is null ? "확인 필요  ▾" : $"{StatusText()}  ▾";
+        _status.Text = _cats is null ? "확인할 건  ▾" : $"{StatusText()}  ▾";
         AppStyle.FitWidth(_status, 36, 160);
     }
 

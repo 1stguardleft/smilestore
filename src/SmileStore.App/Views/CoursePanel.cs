@@ -16,7 +16,7 @@ internal sealed class CoursePanel : UserControl
     private readonly CourseCatalog _catalog;
 
     private List<CourseEntry> _courses = [];
-    private string? _driver;
+    private PanDriver? _driver;   // 고른 기사 (판매박사 직원번호 기준, 2026-12-13)
     private DayOfWeek _day = DayOfWeek.Monday;
     private List<long> _current = [];
 
@@ -251,9 +251,9 @@ internal sealed class CoursePanel : UserControl
         _driverBar.Controls.Clear();
         foreach (var d in _catalog.Drivers(_courses))
         {
-            var b = AppStyle.SecondaryButton(d);
+            var b = AppStyle.SecondaryButton(d.Name);
             b.Height = 36; AppStyle.FitWidth(b, 32, 84); b.Margin = new Padding(0, 0, 6, 0);
-            b.Tag = d;
+            b.Tag = d.Id;
             var driver = d;
             b.Click += (_, _) => { _driver = driver; ShowCourse(); };
             _driverBar.Controls.Add(b);
@@ -263,19 +263,19 @@ internal sealed class CoursePanel : UserControl
 
     private void ShowCourse()
     {
-        foreach (AntdUI.Button b in _driverBar.Controls) AppStyle.SetToggle(b, (string)b.Tag! == _driver);
+        foreach (AntdUI.Button b in _driverBar.Controls) AppStyle.SetToggle(b, (long)b.Tag! == _driver?.Id);
         foreach (var (d, b) in _dayButtons)
         {
-            int n = _courses.FirstOrDefault(c => c.Driver == _driver && c.Day == d)?.StoreIds.Count ?? 0;
+            int n = _courses.FirstOrDefault(c => c.DriverId == _driver?.Id && c.Day == d)?.StoreIds.Count ?? 0;
             b.Text = n > 0 ? $"{DayText.Short(d)} {n}" : DayText.Short(d);
             b.Width = n > 0 ? 64 : 52;
             AppStyle.SetToggle(b, d == _day);
         }
         UpdateNotice();
 
-        _current = _driver is null ? [] : _repo.GetCourse(_driver, _day).ToList();
+        _current = _driver is null ? [] : _repo.GetCourse(_driver.Id, _day).ToList();
         _courseTitle.Text = _driver is null ? "기사를 골라 주세요"
-            : $"{_driver} {DayText.Short(_day)}요일 코스 · {_current.Count}곳" +
+            : $"{_driver.Name} {DayText.Short(_day)}요일 코스 · {_current.Count}곳" +
               (_current.Count > OrderSheetLayout.StoresPerPage ? $" (발주서 {(_current.Count + OrderSheetLayout.StoresPerPage - 1) / OrderSheetLayout.StoresPerPage}쪽)" : "");
         FillGrid();
         FillPool();
@@ -306,9 +306,12 @@ internal sealed class CoursePanel : UserControl
     {
         if (s is null) return "판매박사에 없음";
         if (!s.IsSeven) return $"세븐 아님({s.Vendor})";
-        if (s.Driver.Length > 0 && s.Driver != _driver) return $"판매박사 담당 {s.Driver}";
+        if (s.Driver.Length > 0 && !IsMine(s)) return $"판매박사 담당 {s.Driver}";
         return "";
     }
+
+    /// <summary>판매박사 거래처 담당 이름이 지금 고른 기사(직원번호)인지.</summary>
+    private bool IsMine(PanStore s) => _driver is not null && _catalog.DriverIdOf(s.Driver) == _driver.Id;
 
     private void FillPool()
     {
@@ -316,11 +319,11 @@ internal sealed class CoursePanel : UserControl
         var inCourse = _current.ToHashSet();
         var daysOf = _courses.SelectMany(c => c.StoreIds.Select(id => (id, c)))
                              .GroupBy(x => x.id)
-                             .ToDictionary(g => g.Key, g => string.Join(" ", g.Select(x => (x.c.Driver == _driver ? "" : x.c.Driver + " ") + DayText.Short(x.c.Day))));
+                             .ToDictionary(g => g.Key, g => string.Join(" ", g.Select(x => (x.c.DriverId == _driver.Id ? "" : x.c.Driver + " ") + DayText.Short(x.c.Day))));
         var q = _search.Text.Trim();
         var list = _catalog.SevenStores
             .Where(s => !inCourse.Contains(s.Id))
-            .Where(s => _allDrivers.Checked || s.Driver == _driver || s.Driver.Length == 0)
+            .Where(s => _allDrivers.Checked || IsMine(s) || s.Driver.Length == 0)
             .Where(s => q.Length == 0 || s.FullName.Contains(q, StringComparison.OrdinalIgnoreCase)
                         || _catalog.DisplayName(s.Id).Contains(q, StringComparison.OrdinalIgnoreCase))
             .OrderBy(s => daysOf.ContainsKey(s.Id) ? 1 : 0)
@@ -387,7 +390,7 @@ internal sealed class CoursePanel : UserControl
         if (n.Courses.Count > 0)
         {
             var c = n.Courses[0];
-            _driver = c.Driver;
+            _driver = c.DriverInfo;
             _day = c.Day;
             _search.Text = "";
             ShowCourse();
@@ -398,7 +401,9 @@ internal sealed class CoursePanel : UserControl
         {
             // 코스에 없는 매장 : 담당 기사 코스를 열고 오른쪽 목록에서 찾아 둔다
             var store = _catalog.Store(n.StoreId);
-            if (store is not null && store.Driver.Length > 0 && _catalog.Drivers(_courses).Contains(store.Driver)) _driver = store.Driver;
+            var did = _catalog.DriverIdOf(store?.Driver);
+            var d = did is null ? null : _catalog.Drivers(_courses).FirstOrDefault(x => x.Id == did);
+            if (d is not null) _driver = d;
             else _allDrivers.Checked = true;
             ShowCourse();
             _search.Text = store?.Code.Length > 0 ? store.Code : store?.Name ?? "";
@@ -417,7 +422,7 @@ internal sealed class CoursePanel : UserControl
     private void SaveCurrent(string what, int select)
     {
         _repo.SaveCourse(_driver!, _day, _current);
-        _host.Log.Info($"코스 저장 ({what}): {_driver} {DayText.Short(_day)} {_current.Count}곳");
+        _host.Log.Info($"코스 저장 ({what}): {_driver!.Name}(직원 {_driver.Id}) {DayText.Short(_day)} {_current.Count}곳");
         ReloadCourses();
         ShowCourseKeepSelection(select);
         Saved(what);
@@ -462,7 +467,7 @@ internal sealed class CoursePanel : UserControl
         int i = SelectedIndex;
         if (i < 0) return;
         var name = _catalog.DisplayName(_current[i]);
-        if (!Ui.Confirm(this, $"‘{name}’을(를) {_driver} {DayText.Short(_day)}요일 코스에서 뺄까요?")) return;
+        if (!Ui.Confirm(this, $"‘{name}’을(를) {_driver?.Name} {DayText.Short(_day)}요일 코스에서 뺄까요?")) return;
         _current.RemoveAt(i);
         SaveCurrent("매장 빼기", i);
     }
@@ -474,14 +479,14 @@ internal sealed class CoursePanel : UserControl
         var id = _current[i];
         using var f = new MoveCourseForm(_catalog.DisplayName(id), _catalog.Drivers(_courses), _driver, _day);
         if (f.ShowDialog(this) != DialogResult.OK) return;
-        if (f.Driver == _driver && f.Day == _day) return;
+        if (f.Driver.Id == _driver.Id && f.Day == _day) return;
 
-        var target = _repo.GetCourse(f.Driver, f.Day).ToList();
+        var target = _repo.GetCourse(f.Driver.Id, f.Day).ToList();
         if (!target.Contains(id)) target.Add(id);
         _repo.SaveCourse(f.Driver, f.Day, target);
         _current.RemoveAt(i);
-        _host.Log.Info($"코스 옮기기: 매장 {id} {_driver} {DayText.Short(_day)} → {f.Driver} {DayText.Short(f.Day)}");
-        SaveCurrent($"{f.Driver} {DayText.Short(f.Day)}요일 코스로 옮기기", i);
+        _host.Log.Info($"코스 옮기기: 매장 {id} {_driver.Name} {DayText.Short(_day)} → {f.Driver.Name}(직원 {f.Driver.Id}) {DayText.Short(f.Day)}");
+        SaveCurrent($"{f.Driver.Name} {DayText.Short(f.Day)}요일 코스로 옮기기", i);
     }
 
     private void OnNameEdited(object? sender, DataGridViewCellEventArgs e)
@@ -503,7 +508,7 @@ internal sealed class CoursePanel : UserControl
     /// <summary>최근 8주 전표로 모든 코스를 만든다 (이미 있으면 바꿀지 먼저 묻는다).</summary>
     private void MakeFromSlips(bool confirmReplace)
     {
-        var suggested = CourseSuggester.Suggest(_catalog.Source.Stores, _catalog.Source.Slips);
+        var suggested = CourseSuggester.Suggest(_catalog.Source.Stores, _catalog.Source.Slips, _catalog.Source.Drivers);
         if (suggested.Count == 0)
         {
             Ui.Warn(this, "최근 8주 판매박사 전표에서 세븐 매장 배송을 찾지 못해 코스를 만들 수 없어요.\n메인 PC에서 최신 자료를 가져온 뒤 다시 해 주세요.");
@@ -521,8 +526,8 @@ internal sealed class CoursePanel : UserControl
         _repo.ReplaceAllCourses(suggested);
         _host.Log.Info($"코스 자동 만들기 저장: {suggested.Count}개 ({src.From:yyyy-MM-dd}~{src.To:yyyy-MM-dd} 전표)");
         ReloadCourses();
-        if (_driver is null || !_courses.Any(c => c.Driver == _driver)) _driver = _courses.FirstOrDefault()?.Driver;
-        var firstDay = _courses.Where(c => c.Driver == _driver).Select(c => c.Day).FirstOrDefault(DayOfWeek.Monday);
+        if (_driver is null || !_courses.Any(c => c.DriverId == _driver.Id)) _driver = _courses.FirstOrDefault()?.DriverInfo;
+        var firstDay = _courses.Where(c => c.DriverId == _driver?.Id).Select(c => c.Day).FirstOrDefault(DayOfWeek.Monday);
         _day = firstDay;
         BuildDriverButtons();
         ShowCourse();

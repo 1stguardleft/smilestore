@@ -18,8 +18,8 @@ public sealed class CloseRepository
 
     /// <summary>
     /// 해당 월의 날짜별 정산 현황. 누적 방식은 그달 최근 결과를 출고일(없으면 입고일)별로 나눈 건수,
-    /// 기존 하루치 방식은 그날 실행 결과. CheckCount는 확인메모가 아직 비어 있는 확인 필요 건 수
-    /// (요구사항 6.2 : 확인 필요 건의 메모가 모두 입력되거나 확인 완료로 체크되면 "정산 완료").
+    /// 기존 하루치 방식은 그날 실행 결과. CheckCount는 확인메모가 비어 있고 처리가 "확인 전"인 확인 필요 건 수
+    /// (요구사항 6.2·5.7 : 메모가 있거나 처리가 확인 완료·포탈에 넣음이면 뺌. 모두 빠지면 "정산 완료").
     /// </summary>
     public Dictionary<DateOnly, CloseStatus> GetMonthStatuses(int year, int month)
     {
@@ -79,8 +79,14 @@ public sealed class CloseRepository
                                   AND (x.sev_date IS NULL OR EXISTS (SELECT 1 FROM close_item_memo m
                                          WHERE m.memo_key = x.store_code || '|' || x.kind || '|S|' || x.sev_date AND m.confirmed <> 0))
                                   AND (x.pan_date IS NOT NULL OR x.sev_date IS NOT NULL))
+                             -- 포탈에 넣음 (2026-12-13) : 세븐 미존재 × 입고 건을 그 정산 뒤에 포탈에 넣었으면 처리한 것
+                             AND NOT (x.rank = 2 AND x.kind = '입고' AND x.pan_date IS NOT NULL
+                                      AND EXISTS (SELECT 1 FROM portal_warh_input p
+                                                   WHERE p.result = '성공' AND p.store_code = x.store_code
+                                                     AND p.warh_date = x.pan_date AND p.input_at > run.ran_at))
                             THEN 1 ELSE 0 END)
               FROM close_result x
+              JOIN close_run run ON run.id = x.run_id
              WHERE x.run_id = (SELECT r.id FROM close_run r
                                 WHERE r.close_date BETWEEN $s AND $e AND r.settle_date IS NOT NULL
                                 ORDER BY r.close_date DESC, r.id DESC LIMIT 1)

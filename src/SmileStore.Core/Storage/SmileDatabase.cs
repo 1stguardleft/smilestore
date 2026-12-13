@@ -258,13 +258,15 @@ public sealed class SmileDatabase
         );
 
         -- 코스 = 배송기사 × 요일. seq 순서 = 발주서 위 → 아래 = 배송 순서
+        -- 기사는 판매박사 직원번호(JIKWON_COUNT)로 저장(2026-12-13, 전에는 이름). 예전 표는 CourseRepository.SyncDrivers가 옮김
         CREATE TABLE IF NOT EXISTS course_store (
-            driver     TEXT    NOT NULL,        -- 배송기사 이름 (판매박사 담당)
+            driver_id  INTEGER NOT NULL,        -- 판매박사 직원번호 JIKWON_COUNT (0 = 담당 없음)
+            driver     TEXT    NOT NULL DEFAULT '',  -- 그 직원 이름(판매박사 자료를 읽을 때마다 맞춤, 직원이 지워졌을 때 표시용)
             weekday    INTEGER NOT NULL,        -- 0 = 일 … 6 = 토 (.NET DayOfWeek)
             store_id   INTEGER NOT NULL,        -- 판매박사 GOGAEKCOUNT
             seq        INTEGER NOT NULL,
             updated_at TEXT    NOT NULL,
-            PRIMARY KEY (driver, weekday, store_id)
+            PRIMARY KEY (driver_id, weekday, store_id)
         );
 
         -- 발주서 품목 (모든 코스 공통 1벌). seq 순서 = 발주서 품목 순서
@@ -276,25 +278,27 @@ public sealed class SmileDatabase
         );
 
         -- 발주서 작성(requirement 8.6, 2026-12-11) : 배송 날짜 × 코스 기사 × 매장 × 품목의 재고·출고·반품
+        -- 코스 기사는 판매박사 직원번호(2026-12-13, 전에는 이름)
         CREATE TABLE IF NOT EXISTS order_entry (
             ship_date  TEXT    NOT NULL,      -- 배송 날짜 yyyy-MM-dd
-            driver     TEXT    NOT NULL,      -- 코스 기사 (요일은 날짜에서 나옴)
+            driver_id  INTEGER NOT NULL,      -- 코스 기사 직원번호 (요일은 날짜에서 나옴)
             store_id   INTEGER NOT NULL,      -- 판매박사 GOGAEKCOUNT
             item_name  TEXT    NOT NULL,      -- 발주서 품목 이름
             stock      INTEGER,
             out_qty    INTEGER,
             out_auto   INTEGER NOT NULL DEFAULT 0,  -- 1이면 지난 배송 수량으로 자동 채운 값(사람이 안 고침)
             ret        INTEGER,
+            stock_auto INTEGER NOT NULL DEFAULT 0,  -- 1이면 파트너포탈 재고 현황으로 자동 채운 재고
             updated_at TEXT    NOT NULL,
-            PRIMARY KEY (ship_date, driver, store_id, item_name)
+            PRIMARY KEY (ship_date, driver_id, store_id, item_name)
         );
         CREATE TABLE IF NOT EXISTS order_memo (
             ship_date  TEXT    NOT NULL,
-            driver     TEXT    NOT NULL,
+            driver_id  INTEGER NOT NULL,
             store_id   INTEGER NOT NULL,
             memo       TEXT    NOT NULL,
             updated_at TEXT    NOT NULL,
-            PRIMARY KEY (ship_date, driver, store_id)
+            PRIMARY KEY (ship_date, driver_id, store_id)
         );
 
         -- 세븐 포탈 입고 입력(requirement 5.8) : 판매박사 상품 → 세븐 상품 바코드 (예전에 프로그램에서 입력하던 표)

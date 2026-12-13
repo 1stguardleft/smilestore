@@ -38,7 +38,7 @@ public sealed class MainForm : Form
         new(NavKey.MonthClose, 0xE787, "월정산 수행", false,           // 2026-12-11 1단계 : 파트너포탈 직납 마감 내역 조회(PPOD0160)
             "월 단위 정산 : 1단계로 파트너포탈 직납 마감 내역을 보여 줘요."),
         new(NavKey.ProductBarcode, 0xE8EC, "상품 바코드", false),    // 세븐 포탈 입고 입력용 판매박사 상품 ↔ 세븐 바코드 (requirement 5.8)
-        new(NavKey.StoreCourse, 0xE719, "매장·코스 / 발주서", false), // 2차 (requirement 8장)
+        new(NavKey.StoreCourse, 0xE719, "발주서 작성", false), // 2차 (requirement 8장)
     ];
 
     // 설정은 메뉴 맨 아래(추후 기능 다음)에 둔다

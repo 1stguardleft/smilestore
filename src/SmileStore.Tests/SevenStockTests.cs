@@ -177,9 +177,9 @@ public sealed class SevenStockTests : IDisposable
         db.EnsureCreated();
         var repo = new OrderEntryRepository(db);
         var date = new DateOnly(2026, 12, 14);
-        repo.SaveCells(date, "기사A", [(10L, "바나나", new OrderEntryCell(3, null, false, null) { StockAuto = true })]);
-        repo.SaveCell(date, "기사A", 10, "딸기", new OrderEntryCell(2, null, false, null));
-        var e = repo.Get(date, "기사A");
+        repo.SaveCells(date, 1L, [(10L, "바나나", new OrderEntryCell(3, null, false, null) { StockAuto = true })]);
+        repo.SaveCell(date, 1L, 10, "딸기", new OrderEntryCell(2, null, false, null));
+        var e = repo.Get(date, 1L);
         Assert.True(e.Get(10, "바나나").StockAuto);
         Assert.False(e.Get(10, "딸기").StockAuto);
     }

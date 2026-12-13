@@ -24,6 +24,9 @@ public sealed class CourseTests : IDisposable
     private static PanStore Store(long id, string driver, string vendor = "세븐일레븐") =>
         CourseSourceReader.ToStore(id, $"매장{id}점 {10000 + id}", driver, vendor, "", "");
 
+    /// <summary>판매박사 직원 목록(직원번호 1부터 차례로).</summary>
+    private static PanDriver[] Staff(params string[] names) => names.Select((n, i) => new PanDriver(i + 1, n)).ToArray();
+
     // 2026-11-02 = 월요일
     private static readonly DateOnly Mon = new(2026, 11, 2);
 
@@ -61,12 +64,13 @@ public sealed class CourseTests : IDisposable
             slips.AddRange(Day(w, 3, "B", 4));         // 목 : B 기사
         }
 
-        var courses = CourseSuggester.Suggest(stores, slips);
+        var courses = CourseSuggester.Suggest(stores, slips, Staff("A", "B"));
 
         Assert.Equal(2, courses.Count);
         var a = courses.Single(c => c.Driver == "A");
         Assert.Equal(DayOfWeek.Monday, a.Day);
         Assert.Equal([3L, 1L, 2L], a.StoreIds);
+        Assert.Equal(1L, a.DriverId);
         var b = courses.Single(c => c.Driver == "B");
         Assert.Equal(DayOfWeek.Thursday, b.Day);
     }
@@ -81,7 +85,7 @@ public sealed class CourseTests : IDisposable
         slips.AddRange(Day(2, 0, "A", 1, 2, 3, 4, 5));
         slips.AddRange(Day(3, 0, "A", 1, 2, 4, 3, 5));   // 한 곳만 자리 바뀜
 
-        var c = Assert.Single(CourseSuggester.Suggest(stores, slips));
+        var c = Assert.Single(CourseSuggester.Suggest(stores, slips, Staff("A")));
         Assert.Equal([1L, 2L, 3L, 4L, 5L], c.StoreIds);
     }
 
@@ -95,7 +99,7 @@ public sealed class CourseTests : IDisposable
         slips.AddRange(Day(1, 0, "A", 1, 2, 3));
         slips.AddRange(Day(2, 0, "A", 4, 3, 2, 1));      // 기준(4곳), 거꾸로
 
-        var c = Assert.Single(CourseSuggester.Suggest(stores, slips));
+        var c = Assert.Single(CourseSuggester.Suggest(stores, slips, Staff("A")));
         Assert.Equal([1L, 2L, 3L, 4L], c.StoreIds);
     }
 
@@ -111,7 +115,7 @@ public sealed class CourseTests : IDisposable
         }
         slips.AddRange(Day(1, 2, "A", 2));              // 수 : 2가 한 번만 (임시 배송) → 제외
 
-        var courses = CourseSuggester.Suggest(stores, slips);
+        var courses = CourseSuggester.Suggest(stores, slips, Staff("A"));
         Assert.Equal([1L, 2L], courses.Single(c => c.Day == DayOfWeek.Monday).StoreIds);
         Assert.Equal([1L], courses.Single(c => c.Day == DayOfWeek.Thursday).StoreIds);
         Assert.DoesNotContain(courses, c => c.Day == DayOfWeek.Wednesday);
@@ -120,15 +124,19 @@ public sealed class CourseTests : IDisposable
     [Fact]
     public void 제안_세븐이_아닌_매장_빼고_기사는_지금_거래처_담당()
     {
-        var stores = new[] { Store(1, "새기사"), Store(2, "A", "거래중지점포"), Store(3, "") };
+        var stores = new[] { Store(1, "새기사"), Store(2, "A", "거래중지점포"), Store(3, ""), Store(4, "퇴사자") };
         var slips = new List<DeliverySlip>();
         for (int w = 0; w < 2; w++)
-            slips.AddRange(Day(w, 1, "옛기사", 1, 2, 3));
+            slips.AddRange(Day(w, 1, "옛기사", 1, 2, 3, 4));
 
-        var courses = CourseSuggester.Suggest(stores, slips);
+        var courses = CourseSuggester.Suggest(stores, slips, Staff("새기사", "옛기사"));
         Assert.Equal([1L], courses.Single(c => c.Driver == "새기사").StoreIds);
         // 거래처 담당이 비어 있으면 전표 담당으로
-        Assert.Equal([3L], courses.Single(c => c.Driver == "옛기사").StoreIds);
+        Assert.Equal([3L], courses.Single(c => c.DriverId == 2).StoreIds);
+        // 직원 목록에 없는 담당 이름 → (담당 없음), 직원번호 0
+        var none = courses.Single(c => c.DriverId == 0);
+        Assert.Equal([4L], none.StoreIds);
+        Assert.Equal(CourseSuggester.NoDriver, none.Driver);
         Assert.DoesNotContain(courses, c => c.StoreIds.Contains(2));
     }
 
@@ -156,6 +164,24 @@ public sealed class CourseTests : IDisposable
     }
 
     [Fact]
+    public void 판매박사_상품으로_품목_만들기()
+    {
+        var items = CourseSuggester.SuggestItemsFromProducts(
+        [
+            new PanProduct(1, "야채/과일_10(방울토마토)", 300, null),
+            new PanProduct(2, "바나나 3입", 2000, null, "8801234567890"),
+            new PanProduct(3, "야채/과일_5(방울토마토)", 10, null),        // 같은 짧은 이름 → 빠짐
+            new PanProduct(4, "깐밤", 0, null, "8800000000001"),           // 안 팔렸지만 바코드 있음 → 넣되 안 씀
+            new PanProduct(5, "옛날 상품", 0, null),                        // 안 팔리고 바코드 없음 → 빠짐
+            new PanProduct(6, "지운 상품", 50, null, InMaster: false),     // 상품 목록에 없음 → 빠짐
+            new PanProduct(7, "방울토마토(중)", 5, null),                   // 1% 미만 → 안 씀
+        ]);
+        Assert.Equal(["바나나 3입", "방울토마토", "방울토마토(중)", "깐밤"], items.Select(i => i.Name));
+        Assert.Equal(1L, items[1].PanItemId);
+        Assert.Equal([true, true, false, false], items.Select(i => i.InUse));
+    }
+
+    [Fact]
     public void 저장소_코스_품목_표시이름()
     {
         var db = new SmileDatabase(Path.Combine(_root, "app.db"));
@@ -166,18 +192,19 @@ public sealed class CourseTests : IDisposable
         Assert.False(repo.HasAnyCourse());
         repo.ReplaceAllCourses(
         [
-            new CourseEntry("B", DayOfWeek.Thursday, [7]),
-            new CourseEntry("A", DayOfWeek.Monday, [3, 1, 2]),
-            new CourseEntry("A", DayOfWeek.Thursday, [1]),
+            new CourseEntry(2, "B", DayOfWeek.Thursday, [7]),
+            new CourseEntry(1, "A", DayOfWeek.Monday, [3, 1, 2]),
+            new CourseEntry(1, "A", DayOfWeek.Thursday, [1]),
         ]);
         Assert.True(repo.HasAnyCourse());
         var all = repo.GetAllCourses();
         Assert.Equal(["A 월", "A 목", "B 목"], all.Select(c => DayText.CourseName(c.Driver, c.Day)));
-        Assert.Equal([3L, 1L, 2L], repo.GetCourse("A", DayOfWeek.Monday));
+        Assert.Equal([3L, 1L, 2L], repo.GetCourse(1, DayOfWeek.Monday));
 
-        repo.SaveCourse("A", DayOfWeek.Monday, [2, 3, 2]);   // 중복은 한 번만
-        Assert.Equal([2L, 3L], repo.GetCourse("A", DayOfWeek.Monday));
-        repo.SaveCourse("A", DayOfWeek.Thursday, []);       // 빈 목록 = 코스 지움
+        var a = new PanDriver(1, "A");
+        repo.SaveCourse(a, DayOfWeek.Monday, [2, 3, 2]);   // 중복은 한 번만
+        Assert.Equal([2L, 3L], repo.GetCourse(1, DayOfWeek.Monday));
+        repo.SaveCourse(a, DayOfWeek.Thursday, []);       // 빈 목록 = 코스 지움
         Assert.Equal(2, repo.GetAllCourses().Count);
 
         repo.SaveItems([new("바나나 3입", true, 10), new(" ", true, null), new("감귤", false, null)]);
@@ -190,6 +217,62 @@ public sealed class CourseTests : IDisposable
     }
 
     [Fact]
+    public void 예전_기사이름_자료를_직원번호로_옮김()
+    {
+        var db = new SmileDatabase(Path.Combine(_root, "old.db"));
+        db.EnsureCreated();
+        // 예전(2026-12-12까지) 모양 : 기사 이름이 키
+        using (var conn = db.OpenConnection())
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = """
+                DROP TABLE course_store; DROP TABLE order_entry; DROP TABLE order_memo;
+                CREATE TABLE course_store (driver TEXT NOT NULL, weekday INTEGER NOT NULL, store_id INTEGER NOT NULL, seq INTEGER NOT NULL,
+                    updated_at TEXT NOT NULL, PRIMARY KEY (driver, weekday, store_id));
+                CREATE TABLE order_entry (ship_date TEXT NOT NULL, driver TEXT NOT NULL, store_id INTEGER NOT NULL, item_name TEXT NOT NULL,
+                    stock INTEGER, out_qty INTEGER, out_auto INTEGER NOT NULL DEFAULT 0, ret INTEGER, updated_at TEXT NOT NULL,
+                    stock_auto INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (ship_date, driver, store_id, item_name));
+                CREATE TABLE order_memo (ship_date TEXT NOT NULL, driver TEXT NOT NULL, store_id INTEGER NOT NULL, memo TEXT NOT NULL,
+                    updated_at TEXT NOT NULL, PRIMARY KEY (ship_date, driver, store_id));
+                INSERT INTO course_store VALUES ('A', 1, 10, 1, 't'), ('A', 1, 11, 2, 't'), ('퇴사자', 2, 12, 1, 't'), ('(담당 없음)', 3, 13, 1, 't');
+                INSERT INTO order_entry VALUES ('2026-12-14', 'A', 10, '바나나', 3, 5, 1, NULL, 't', 1), ('2026-12-15', '퇴사자', 12, '감', 1, 1, 0, NULL, 't', 0);
+                INSERT INTO order_memo VALUES ('2026-12-14', 'A', 10, '전달', 't');
+                """;
+            cmd.ExecuteNonQuery();
+        }
+        db.EnsureCreated();   // 예전 표가 있어도 프로그램 시작은 그대로 됨
+        var repo = new CourseRepository(db);
+        var entries = new OrderEntryRepository(db);
+
+        var r = repo.SyncDrivers([new PanDriver(7, "A"), new PanDriver(8, "B")]);
+        Assert.Equal(["퇴사자"], r.NotMoved);
+        Assert.Equal(5, r.Moved);   // 코스 3줄(A 2 + 담당 없음 1) + 작성 값 1 + 메모 1 ('퇴사자' 줄은 남김)
+        var all = repo.GetAllCourses();
+        Assert.Equal([10L, 11L], all.Single(c => c.DriverId == 7).StoreIds);
+        Assert.Equal("A", all.Single(c => c.DriverId == 7).Driver);
+        Assert.Equal([13L], all.Single(c => c.DriverId == 0).StoreIds);
+        Assert.DoesNotContain(all, c => c.StoreIds.Contains(12));
+        var e = entries.Get(new DateOnly(2026, 12, 14), 7);
+        Assert.Equal(new OrderEntryCell(3, 5, true, null) { StockAuto = true }, e.Get(10, "바나나"));
+        Assert.Equal("전달", e.Memo(10));
+
+        // 판매박사에 '퇴사자'를 직원으로 등록하고 이름을 고친 뒤 다시 열면 : 남은 자료도 옮기고, 코스 기사 이름도 맞춤
+        r = repo.SyncDrivers([new PanDriver(7, "A2"), new PanDriver(9, "퇴사자")]);
+        Assert.Empty(r.NotMoved);
+        all = repo.GetAllCourses();
+        Assert.Equal([12L], all.Single(c => c.DriverId == 9).StoreIds);
+        Assert.Equal("A2", all.Single(c => c.DriverId == 7).Driver);
+        Assert.Equal(1, entries.Get(new DateOnly(2026, 12, 15), 9).Cells.Count);
+        using (var conn = db.OpenConnection())
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE name LIKE '%_by_name'";
+            Assert.Equal(0L, (long)cmd.ExecuteScalar()!);   // 예전 표는 다 옮긴 뒤 지움
+        }
+        Assert.Equal(0, repo.SyncDrivers([new PanDriver(7, "A2")]).Moved);   // 여러 번 불러도 그대로
+    }
+
+    [Fact]
     public void 카탈로그_표시이름_기사목록_발주서()
     {
         var stores = new[]
@@ -198,7 +281,7 @@ public sealed class CourseTests : IDisposable
             CourseSourceReader.ToStore(2, "계산시장점 18335", "A", "세븐일레븐", "", ""),
             CourseSourceReader.ToStore(3, "옛매장 11111", "C", "거래중지점포", "", ""),
         };
-        var src = new CourseSource(stores, ["A", "D"], [], [], new DateOnly(2026, 10, 6), new DateOnly(2026, 11, 30));
+        var src = new CourseSource(stores, [new PanDriver(1, "A"), new PanDriver(4, "D")], [], [], new DateOnly(2026, 10, 6), new DateOnly(2026, 11, 30));
         var cat = new CourseCatalog(src, new Dictionary<long, string> { [1] = "N/W소공점" });
 
         Assert.Equal("N/W소공점", cat.DisplayName(1));
@@ -211,10 +294,12 @@ public sealed class CourseTests : IDisposable
         cat.SetDisplayName(2, "계산시장점");                          // 기본 이름과 같으면 고친 이름 아님
         Assert.False(cat.HasCustomName(2));
 
-        // 기사 = 직원 + 세븐 매장 담당 + 코스 기사 (거래중지 매장 담당 C는 빠짐)
-        Assert.Equal(["A", "B", "D", "E"], cat.Drivers([new CourseEntry("E", DayOfWeek.Monday, [1])]));
+        // 기사 = 판매박사 직원 + 코스 기사 (직원번호 기준. 직원 목록에 없는 거래처 담당 이름 B·C는 빠짐)
+        Assert.Equal(["A", "D", "E"], cat.Drivers([new CourseEntry(5, "E", DayOfWeek.Monday, [1]), new CourseEntry(1, "A", DayOfWeek.Monday, [2])]).Select(d => d.Name));
+        Assert.Equal(1L, cat.DriverIdOf(" A "));
+        Assert.Null(cat.DriverIdOf("B"));
 
-        var sheet = cat.BuildSheet(new CourseEntry("B", DayOfWeek.Friday, [1, 2]), new DateOnly(2026, 12, 11),
+        var sheet = cat.BuildSheet(new CourseEntry(2, "B", DayOfWeek.Friday, [1, 2]), new DateOnly(2026, 12, 11),
             [new OrderItem("바나나", true, null), new OrderItem("참외", false, null), new OrderItem("감귤", true, null)]);
         Assert.Equal(["New Wave 소공점", "계산시장점"], sheet.Stores.Select(s => s.Name));
         Assert.Equal("02-1 / 010-1", sheet.Stores[0].Contact);
@@ -232,11 +317,11 @@ public sealed class CourseTests : IDisposable
             CourseSourceReader.ToStore(3, "다매장 10003", "A", "거래중지점포", "", ""), // 세븐 아님
             CourseSourceReader.ToStore(4, "라매장 10004", "B", "세븐일레븐", "", ""),   // 기사 다름
         };
-        var cat = new CourseCatalog(new CourseSource(stores, [], [], [], default, default), new Dictionary<long, string>());
+        var cat = new CourseCatalog(new CourseSource(stores, [new PanDriver(1, "A"), new PanDriver(2, "B")], [], [], default, default), new Dictionary<long, string>());
         var courses = new[]
         {
-            new CourseEntry("A", DayOfWeek.Monday, [1, 3, 4, 9]),
-            new CourseEntry("B", DayOfWeek.Tuesday, [4]),
+            new CourseEntry(1, "A", DayOfWeek.Monday, [1, 3, 4, 9]),
+            new CourseEntry(2, "B", DayOfWeek.Tuesday, [4]),
         };
 
         var n = CourseChecker.Check(cat, courses);
@@ -250,7 +335,7 @@ public sealed class CourseTests : IDisposable
     [Fact]
     public void 다음_배송일은_내일부터_코스가_있는_요일()
     {
-        var courses = new[] { new CourseEntry("A", DayOfWeek.Monday, [1]), new CourseEntry("A", DayOfWeek.Friday, [1]) };
+        var courses = new[] { new CourseEntry(1, "A", DayOfWeek.Monday, [1]), new CourseEntry(1, "A", DayOfWeek.Friday, [1]) };
         Assert.Equal(new DateOnly(2026, 12, 11), CourseChecker.NextDeliveryDate(new DateOnly(2026, 12, 8), courses));   // 화 → 금
         Assert.Equal(new DateOnly(2026, 12, 14), CourseChecker.NextDeliveryDate(new DateOnly(2026, 12, 11), courses));  // 금 → 월
         Assert.Equal(new DateOnly(2026, 12, 9), CourseChecker.NextDeliveryDate(new DateOnly(2026, 12, 8), []));          // 코스 없음 → 내일

@@ -7,7 +7,7 @@ using SmileStore.Core.Storage;
 namespace SmileStore.App.Views;
 
 /// <summary>
-/// 매장·코스 / 발주서 화면 (requirement 8장, plan 6.4). [코스] [품목] 탭.
+/// 발주서 작성 화면 (메뉴명 2026-12-13 변경, 예전 "매장·코스 / 발주서") (requirement 8장, plan 6.4). [코스] [품목] 탭.
 /// 매장 정보는 이 PC의 판매박사 DB에서 읽고(읽기만), 필요하면 메인 PC에서 최신 DB를 가져온다.
 /// 코스·품목·표시 이름은 고칠 때마다 바로 프로그램 DB에 저장한다.
 /// </summary>
@@ -55,7 +55,7 @@ public sealed class StoreCourseView : UserControl
         head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));          // 가져오기 버튼 + 그 아래 자료 상태
         var titleBox = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Anchor = AnchorStyles.Left, Margin = new Padding(0) };
         titleBox.Controls.Add(new Label { Text = "세븐일레븐 매장의 배송 코스와 발주서를 관리해요", AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 0, 0, 2) });
-        titleBox.Controls.Add(new Label { Text = "매장·코스 / 발주서", AutoSize = true, Font = AppStyle.PageTitle(), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0) });
+        titleBox.Controls.Add(new Label { Text = "발주서 작성", AutoSize = true, Font = AppStyle.PageTitle(), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0) });
         _pull.Height = 42; AppStyle.FitWidth(_pull, 44); _pull.Anchor = AnchorStyles.Right; _pull.Margin = new Padding(0, 0, 0, 4);
         _pull.Click += async (_, _) => await LoadSourceAsync(pullFirst: true);
         head.Controls.Add(titleBox, 0, 0);
@@ -160,7 +160,7 @@ public sealed class StoreCourseView : UserControl
                 }
                 else
                 {
-                    _host.Log.Info("매장·코스: 메인 PC 최신 DB 가져오기");
+                    _host.Log.Info("발주서 작성: 메인 PC 최신 DB 가져오기");
                     using var f = new DbPullForm(_host);
                     f.ShowDialog(this);
                     if (!f.Succeeded)
@@ -176,6 +176,7 @@ public sealed class StoreCourseView : UserControl
             var options = _host.CreatePanmaeOptions();
             var today = DateOnly.FromDateTime(DateTime.Today);
             var source = await Task.Run(() => new CourseSourceReader(options, _host.Log).Read(today));
+            SyncDrivers(source);
             _catalog = new CourseCatalog(source, _repo.GetDisplayNames());
             _coursePanel?.Dispose(); _coursePanel = null;
             _itemPanel?.Dispose(); _itemPanel = null;
@@ -207,6 +208,23 @@ public sealed class StoreCourseView : UserControl
     /// 지금 읽은 판매박사 자료가 언제 것인지 : 마지막으로 메인 PC에서 가져온 시각.
     /// (DB 파일 수정 시각은 DB를 열기만 해도 바뀌어 기준으로 쓸 수 없다)
     /// </summary>
+    /// <summary>
+    /// 코스·발주서 작성 자료의 기사를 판매박사 직원번호로 맞춘다(2026-12-13). 예전에 이름으로 저장한 자료는 이때 옮긴다.
+    /// 직원 목록에 없는 이름의 자료는 지우지 않고 남겨 두고 알린다(판매박사에 직원으로 등록하면 다음에 옮겨짐).
+    /// </summary>
+    private void SyncDrivers(CourseSource source)
+    {
+        var r = _repo.SyncDrivers(source.Drivers);
+        if (r.Moved > 0)
+            _host.Log.Info($"코스 기사 직원번호로 옮김: {r.Moved}줄 (직원 {string.Join(", ", source.Drivers.Select(d => $"{d.Name}={d.Id}"))})");
+        if (r.NotMoved.Count > 0)
+        {
+            _host.Log.Warn($"코스 기사 직원번호로 못 옮김(직원 목록에 없는 이름): {string.Join(", ", r.NotMoved)}");
+            Ui.Warn(this, $"판매박사 직원 목록에 없는 기사 이름이 있어 그 기사의 코스·발주서 자료를 옮기지 못했어요.\n\n{string.Join(", ", r.NotMoved)}\n\n" +
+                          "자료는 지우지 않고 남겨 두었어요. 판매박사에 이 이름으로 직원을 등록한 뒤 다시 열면 옮겨져요.");
+        }
+    }
+
     private string SourceTimeText()
     {
         if (_host.IsDevelopment) return "개발 모드 db 폴더 파일";

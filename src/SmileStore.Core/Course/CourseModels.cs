@@ -28,21 +28,56 @@ public sealed record DeliverySlip(long SlipNo, long StoreId, DateOnly Date, stri
 /// <summary>판매박사 상품(JAEPUM)과 최근 판매 줄 수(품목 제안용).</summary>
 public sealed record PanItem(long Id, string Name, int LineCount);
 
-/// <summary>코스 제안·관리에 쓰는 판매박사 자료 묶음.</summary>
+/// <summary>판매박사 직원(JIKWON) 1명 = 배송기사. Id = 직원번호 JIKWON_COUNT (코스 저장 키, 2026-12-13).</summary>
+public sealed record PanDriver(long Id, string Name)
+{
+    /// <summary>담당 기사가 없는(또는 직원 목록에 없는 기사의) 매장을 모으는 코스.</summary>
+    public static readonly PanDriver None = new(0, "(담당 없음)");
+}
+
+/// <summary>코스 제안·관리에 쓰는 판매박사 자료 묶음. Drivers = 판매박사 직원(이름 있는 사람).</summary>
 public sealed record CourseSource(
     IReadOnlyList<PanStore> Stores,
-    IReadOnlyList<string> Drivers,
+    IReadOnlyList<PanDriver> Drivers,
     IReadOnlyList<DeliverySlip> Slips,
     IReadOnlyList<PanItem> Items,
     DateOnly From,
     DateOnly To);
 
-/// <summary>배송기사 × 요일 코스 1개 (requirement 8.3). 매장 순서 = 발주서 위 → 아래 = 배송 순서.</summary>
-public sealed record CourseEntry(string Driver, DayOfWeek Day, IReadOnlyList<long> StoreIds);
+/// <summary>
+/// 배송기사 × 요일 코스 1개 (requirement 8.3). 매장 순서 = 발주서 위 → 아래 = 배송 순서.
+/// DriverId = 판매박사 직원번호(코스 키, 2026-12-13), Driver = 그 직원 이름(표시용).
+/// </summary>
+public sealed record CourseEntry(long DriverId, string Driver, DayOfWeek Day, IReadOnlyList<long> StoreIds)
+{
+    public PanDriver DriverInfo => new(DriverId, Driver);
+}
 
 /// <summary>발주서 품목 1개 (모든 코스 공통, requirement 8.4). 목록 순서 = 발주서 순서.</summary>
 /// <param name="PanItemId">연결한 판매박사 상품 번호 (없으면 null)</param>
 public sealed record OrderItem(string Name, bool InUse, long? PanItemId);
+
+/// <summary>
+/// 담당 이름 → 직원번호 (2026-12-13). 판매박사 거래처(GOGAEK.DAMDANGNAME)·전표(PANMAETOP.DAMDANG_NAME)는 담당을 이름으로만 적으므로
+/// 직원(JIKWON) 이름으로 직원번호를 찾는다. 같은 이름 직원이 둘 이상이면 번호가 작은 쪽.
+/// </summary>
+public static class DriverMap
+{
+    public static Dictionary<string, long> Build(IEnumerable<PanDriver> drivers) =>
+        drivers.Where(d => d.Name.Trim().Length > 0)
+               .GroupBy(d => d.Name.Trim())
+               .ToDictionary(g => g.Key, g => g.Min(d => d.Id));
+
+    public static long? IdOf(IEnumerable<PanDriver> drivers, string? name)
+    {
+        var n = (name ?? "").Trim();
+        if (n.Length == 0) return null;
+        long? best = null;
+        foreach (var d in drivers)
+            if (d.Name.Trim() == n && (best is null || d.Id < best)) best = d.Id;
+        return best;
+    }
+}
 
 /// <summary>요일 한글 표시.</summary>
 public static class DayText

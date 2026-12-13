@@ -9,11 +9,15 @@ internal sealed class MoveCourseForm : Form
     private readonly AntdUI.Select _driver = AntdKit.Select(220, 11f);
     private readonly AntdUI.Select _day = AntdKit.Select(220, 11f);
 
-    public string Driver => (string)_driver.SelectedValue!;
+    private readonly IReadOnlyList<PanDriver> _drivers;
+
+    /// <summary>고른 기사(판매박사 직원번호 기준, 2026-12-13).</summary>
+    public PanDriver Driver => _drivers[_driver.SelectedIndex];
     public DayOfWeek Day => DayText.Week[_day.SelectedIndex];
 
-    public MoveCourseForm(string storeName, IReadOnlyList<string> drivers, string currentDriver, DayOfWeek currentDay)
+    public MoveCourseForm(string storeName, IReadOnlyList<PanDriver> drivers, PanDriver currentDriver, DayOfWeek currentDay)
     {
+        _drivers = drivers;
         Text = Ui.Title + " - 다른 코스로 옮기기";
         if (AppStyle.AppIcon is { } icon) Icon = icon;
         StartPosition = FormStartPosition.CenterParent;
@@ -24,9 +28,9 @@ internal sealed class MoveCourseForm : Form
         ClientSize = new Size(500, 250);
         Padding = new Padding(24, 18, 24, 16);
 
-        foreach (var d in drivers) _driver.Items.Add(d);
-        _driver.SelectedValue = currentDriver;
-        if (_driver.SelectedIndex < 0 && _driver.Items.Count > 0) _driver.SelectedIndex = 0;
+        foreach (var d in drivers) _driver.Items.Add(d.Name);
+        var cur = drivers.ToList().FindIndex(d => d.Id == currentDriver.Id);
+        _driver.SelectedIndex = cur >= 0 ? cur : 0;
         foreach (var d in DayText.Week) _day.Items.Add(DayText.Short(d) + "요일");
         _day.SelectedIndex = Array.IndexOf(DayText.Week, currentDay);
 

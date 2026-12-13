@@ -46,10 +46,13 @@ public static class CourseChecker
                 list.Add(new CourseNotice(CourseNoticeKind.세븐아님, id, s.FullName, $"지금 구분 : {s.Vendor}", inCourses));
                 continue;
             }
-            var other = inCourses.Where(c => s.Driver.Length > 0 && c.Driver != s.Driver).ToList();
+            // 직원번호로 비교(2026-12-13). 거래처 담당 이름이 직원 목록에 없으면 어느 코스와도 다름
+            var storeDriver = catalog.DriverIdOf(s.Driver);
+            var other = inCourses.Where(c => s.Driver.Length > 0 && c.DriverId != storeDriver).ToList();
             if (other.Count > 0)
                 list.Add(new CourseNotice(CourseNoticeKind.기사다름, id, s.FullName,
-                    $"판매박사 담당 {s.Driver}, 코스 기사 {string.Join("·", other.Select(c => c.Driver).Distinct())}", other));
+                    $"판매박사 담당 {s.Driver}{(storeDriver is null ? "(직원 목록에 없음)" : "")}, " +
+                    $"코스 기사 {string.Join("·", other.Select(c => c.Driver).Distinct())}", other));
         }
 
         return list.OrderBy(n => n.Kind).ThenBy(n => n.StoreName, StringComparer.CurrentCulture).ToList();

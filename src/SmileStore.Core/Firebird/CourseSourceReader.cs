@@ -97,20 +97,21 @@ public sealed class CourseSourceReader
         return new PanStore(id, full, code, name, driver.Trim(), vendor.Trim(), tel.Trim(), mobile.Trim());
     }
 
-    private static List<string> ReadDrivers(FbConnection conn, FbTransaction tx)
+    /// <summary>판매박사 직원(JIKWON) : 직원번호 + 이름. 이름이 빈 직원은 뺀다. 이름 순.</summary>
+    private static List<PanDriver> ReadDrivers(FbConnection conn, FbTransaction tx)
     {
         using var cmd = conn.CreateCommand();
         cmd.Transaction = tx;
-        cmd.CommandText = "SELECT CAST(JIKWONNAME AS VARCHAR(50) CHARACTER SET OCTETS) FROM JIKWON";
-        var list = new List<string>();
+        cmd.CommandText = "SELECT JIKWON_COUNT, CAST(JIKWONNAME AS VARCHAR(50) CHARACTER SET OCTETS) FROM JIKWON";
+        var list = new List<PanDriver>();
         using var r = cmd.ExecuteReader();
         while (r.Read())
         {
-            var n = KoreanText.Decode(r.GetValue(0)).Trim();
-            if (n.Length > 0 && !list.Contains(n)) list.Add(n);
+            if (r.IsDBNull(0)) continue;
+            var n = KoreanText.Decode(r.GetValue(1)).Trim();
+            if (n.Length > 0) list.Add(new PanDriver(Convert.ToInt64(r.GetValue(0)), n));
         }
-        list.Sort(StringComparer.CurrentCulture);
-        return list;
+        return list.OrderBy(d => d.Name, StringComparer.CurrentCulture).ThenBy(d => d.Id).ToList();
     }
 
     /// <summary>[from, toExclusive) 판매 전표 중 금액이 0보다 큰 것(반품 전표 제외).</summary>

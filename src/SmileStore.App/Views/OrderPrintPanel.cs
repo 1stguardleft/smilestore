@@ -218,14 +218,14 @@ internal sealed class OrderPrintPanel : UserControl
 
         var notices = CourseChecker.Check(_catalog, all);
         var problemByCourse = notices.Where(n => n.Kind != CourseNoticeKind.코스없음)
-            .SelectMany(n => n.Courses.Select(c => (c.Driver, c.Day)))
+            .SelectMany(n => n.Courses.Select(c => (c.DriverId, c.Day)))
             .GroupBy(x => x).ToDictionary(g => g.Key, g => g.Count());
 
         _grid.Rows.Clear();
         foreach (var c in _dayCourses)
         {
             int pages = (c.StoreIds.Count + OrderSheetLayout.StoresPerPage - 1) / OrderSheetLayout.StoresPerPage;
-            var problem = problemByCourse.TryGetValue((c.Driver, c.Day), out var n) ? $"확인할 매장 {n}곳 (코스 탭에서 확인)" : "";
+            var problem = problemByCourse.TryGetValue((c.DriverId, c.Day), out var n) ? $"확인할 매장 {n}곳 (코스 탭에서 확인)" : "";
             int r = _grid.Rows.Add(true, $"{c.Driver} {DayText.Short(c.Day)}요일 코스", $"{c.StoreIds.Count}곳", pages, problem);
             if (problem.Length > 0) _grid.Rows[r].Cells[4].Style.ForeColor = AppStyle.CheckRedText;
         }
@@ -281,7 +281,7 @@ internal sealed class OrderPrintPanel : UserControl
         var picked = PickedCourses();
         if (picked is null) return null;
         var entries = new OrderEntryRepository(_host.Db);
-        return picked.Select(c => _catalog.BuildSheet(c, Date, _items, entries.Get(Date, c.Driver))).ToList();
+        return picked.Select(c => _catalog.BuildSheet(c, Date, _items, entries.Get(Date, c.DriverId))).ToList();
     }
 
     /// <summary>[발주서 작성하기]를 눌렀을 때 : 날짜와 고른 코스.</summary>

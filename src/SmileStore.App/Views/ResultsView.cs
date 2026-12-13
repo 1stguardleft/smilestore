@@ -9,7 +9,7 @@ namespace SmileStore.App.Views;
 
 /// <summary>
 /// 일정산 결과 화면(아티팩트 ② 기준). 셸 안에서 열리며 '일정산으로 돌아가기'로 준비 화면으로 간다.
-/// 요약 카드 4개 + 금액 줄 + 필터 탭 + 결과 표(확인 필요 상단·빨강, 확인메모 입력).
+/// 요약 카드 + 금액 + 필터 탭 + 결과 표("대사 결과"·"처리" 두 칸, 확인할 건 상단·빨강, 확인메모 입력).
 /// </summary>
 public sealed class ResultsView : UserControl
 {
@@ -24,28 +24,23 @@ public sealed class ResultsView : UserControl
 
     private readonly DataGridView _grid = new();
     private readonly Dictionary<string, (AntdUI.Button Button, RowCategory[] Set)> _filterButtons = new();
-    private const int MemoCol = 9;
-    private const int ConfirmCol = 10;     // 확인 완료 체크(확인 필요 건만)
+    // 칸 (2026-12-13 : 한 칸이던 "상태"를 "대사 결과"·"처리" 두 칸으로 나눔, requirement 5.7)
+    private const int ResultCol = 0;
+    private const int ProcessCol = 1;      // 처리 : 확인 필요 건만. 누르면 확인 완료 체크·해제
+    private const int NoteCol = 9;
+    private const int MemoCol = 10;
 
     // 요약 카드 숫자(확인 완료 체크 때 바로 다시 셈)
     private Card? _checkCard;
     private Label? _checkTag, _checkNum, _checkHint;
 
-    /// <summary>아직 확인이 남은 건 : 확인 필요 상태이면서 확인 완료 체크가 없는 건.</summary>
-    private static bool Pending(ReconcileRow r) => r.Status.NeedsCheck() && !r.Confirmed && r.PortalInputAt is null;
-
-    /// <summary>일치로 관리하는 건 : 원래 일치 + 확인 완료로 체크한 확인 필요 건.</summary>
-    private static bool AsOk(ReconcileRow r) => r.Status == ReconcileStatus.일치 || (r.Status.NeedsCheck() && r.Confirmed);
-
+    /// <summary>확인할 건 : 대사 결과가 확인 필요이면서 처리가 "확인 전"인 건.</summary>
+    private static bool Pending(ReconcileRow r) => ProcessOf(r) == RowCategory.확인전;
     private int PendingCount => _result.Rows.Count(Pending);
 
-    /// <summary>확인 완료로 체크해 일치로 넘긴 건(강제 일치).</summary>
-    private static bool ForcedOk(ReconcileRow r) => r.Status.NeedsCheck() && r.Confirmed;
-    private int ForcedCount => _result.Rows.Count(ForcedOk);
-
-    // 일치 목록 안에서 "확인 완료 건만 보기" 토글(일치 필터일 때만 보임)
-    private AntdUI.Button? _forcedToggle;
-    private int OkCount => _result.Rows.Count(AsOk);
+    /// <summary>처리한 건 : 확인 완료 + 포탈에 넣음.</summary>
+    private static bool Processed(ReconcileRow r) => ProcessOf(r) is RowCategory.확인완료 or RowCategory.포탈입력;
+    private int ProcessedCount => _result.Rows.Count(Processed);
 
     /// <summary>일정산 조회 화면 안에서 쓰는 모드(DB에 저장된 결과를 보여 줌, '돌아가기' 없음).</summary>
     private readonly bool _lookup;
@@ -57,54 +52,74 @@ public sealed class ResultsView : UserControl
     /// <summary>여러 날짜를 합쳐 볼 때 각 행이 어느 날짜 결과에서 왔는지(메모·확인 완료 저장용).</summary>
     private readonly Dictionary<ReconcileRow, DateOnly> _rowDay = new(ReferenceEqualityComparer.Instance);
 
-    /// <summary>필터 탭·토글을 사용자가 바꿨을 때(조회 화면의 상태 고르기와 맞추기용).</summary>
+    /// <summary>필터 탭을 사용자가 바꿨을 때(조회 화면의 상태 고르기와 맞추기용).</summary>
     public event Action<IReadOnlySet<RowCategory>>? FilterChanged;
 
     /// <summary>
-    /// 화면에 보이는 상태(행마다 정확히 하나). 확인 필요 건을 확인 완료로 체크하면 '일치 (확인 완료)'로 넘어간다.
-    /// 세븐 입고 이력 미존재 건을 정산 뒤 포탈에 넣었으면 '포탈에 입고 넣음'(확인 필요 건수에서 빠짐, 다음 정산 때 다시 대사).
-    /// 상태 필터는 이 중 여러 개를 골라 보는 방식이고, 표 위 탭은 자주 쓰는 묶음이다.
+    /// 고를 수 있는 항목 = 대사 결과 5개 + 처리 3개 (2026-12-13, requirement 5.7).
+    /// 대사 결과는 엔진 판정 그대로(사람이 바꾸지 않음), 처리는 사람이 한 일(확인 필요 건에만 있음).
+    /// 필터는 두 묶음을 모두 만족하는 줄 : 대사 결과가 고른 것 중 하나이고, 처리가 있는 줄은 처리도 고른 것 중 하나.
+    /// 처리를 하나도 고르지 않으면 처리와 관계없이 보여 준다.
     /// </summary>
-    public enum RowCategory { 금액불일치, 세븐없음, 판매박사없음, 포탈입력, 확인완료, 일치, 영원 }
+    public enum RowCategory { 금액불일치, 세븐없음, 판매박사없음, 일치, 영원, 확인전, 확인완료, 포탈입력 }
+
+    public static readonly RowCategory[] ResultCategories = [RowCategory.금액불일치, RowCategory.세븐없음, RowCategory.판매박사없음, RowCategory.일치, RowCategory.영원];
+    public static readonly RowCategory[] ProcessCategories = [RowCategory.확인전, RowCategory.확인완료, RowCategory.포탈입력];
+    public static readonly RowCategory[] AllCategories = Enum.GetValues<RowCategory>();
+    public static bool IsProcess(RowCategory c) => c >= RowCategory.확인전;
 
     public static string CategoryText(RowCategory c) => c switch
     {
         RowCategory.금액불일치 => "금액 불일치",
         RowCategory.세븐없음 => "세븐 입고 이력 미존재",
         RowCategory.판매박사없음 => "판매박사 판매 전표 미존재",
-        RowCategory.포탈입력 => "포탈에 입고 넣음 (다음 정산 때 확인)",
-        RowCategory.확인완료 => "일치 (확인 완료)",
         RowCategory.일치 => "일치",
-        _ => "확인 불필요 (0원)",
+        RowCategory.영원 => "확인 불필요 (0원)",
+        RowCategory.확인전 => "확인 전",
+        RowCategory.확인완료 => "확인 완료",
+        _ => "포탈에 넣음",
     };
 
-    public static RowCategory CategoryOf(ReconcileRow r) =>
-        r.Status.NeedsCheck() && r.Confirmed ? RowCategory.확인완료
-        : r.Status == ReconcileStatus.세븐에없음 && r.PortalInputAt is not null ? RowCategory.포탈입력
-        : r.Status switch
-        {
-            ReconcileStatus.금액다름 => RowCategory.금액불일치,
-            ReconcileStatus.세븐에없음 => RowCategory.세븐없음,
-            ReconcileStatus.판매박사에없음 => RowCategory.판매박사없음,
-            ReconcileStatus.확인불필요0원 => RowCategory.영원,
-            _ => RowCategory.일치,
-        };
+    /// <summary>대사 결과 (엔진 판정 그대로).</summary>
+    public static RowCategory ResultOf(ReconcileRow r) => r.Status switch
+    {
+        ReconcileStatus.금액다름 => RowCategory.금액불일치,
+        ReconcileStatus.세븐에없음 => RowCategory.세븐없음,
+        ReconcileStatus.판매박사에없음 => RowCategory.판매박사없음,
+        ReconcileStatus.확인불필요0원 => RowCategory.영원,
+        _ => RowCategory.일치,
+    };
 
-    public static readonly RowCategory[] AllCategories = Enum.GetValues<RowCategory>();
-    // 포탈에 넣은 건은 확인 필요 목록에 함께 보이되(무엇을 넣었는지 보이게) 건수에는 세지 않는다
-    private static readonly RowCategory[] CheckSet = [RowCategory.금액불일치, RowCategory.세븐없음, RowCategory.판매박사없음, RowCategory.포탈입력];
-    private static readonly RowCategory[] OkSet = [RowCategory.확인완료, RowCategory.일치];
+    /// <summary>처리 (확인 필요 건만, 아니면 null). 확인 완료 > 포탈에 넣음 > 확인 전.</summary>
+    public static RowCategory? ProcessOf(ReconcileRow r) =>
+        !r.Status.NeedsCheck() ? null
+        : r.Confirmed ? RowCategory.확인완료
+        : IsPortalInput(r) ? RowCategory.포탈입력
+        : RowCategory.확인전;
+
+    /// <summary>필터에 드는 줄인지.</summary>
+    public static bool Matches(ReconcileRow r, IReadOnlySet<RowCategory> cats)
+    {
+        if (!cats.Contains(ResultOf(r))) return false;
+        if (ProcessOf(r) is not { } p) return true;
+        return !cats.Any(IsProcess) || cats.Contains(p);
+    }
+
+    // 표 위 탭 (requirement 5.7) : 확인할 건 / 처리한 건 / 일치 / 0원 / 전체
+    private static readonly RowCategory[] CheckRes = [RowCategory.금액불일치, RowCategory.세븐없음, RowCategory.판매박사없음];
+    private static readonly RowCategory[] PendingSet = [.. CheckRes, RowCategory.확인전];
+    private static readonly RowCategory[] ProcessedSet = [.. CheckRes, RowCategory.확인완료, RowCategory.포탈입력];
+    private static readonly RowCategory[] OkSet = [RowCategory.일치];
     private static readonly RowCategory[] ZeroSet = [RowCategory.영원];
-    private static readonly RowCategory[] ForcedSet = [RowCategory.확인완료];
 
-    /// <summary>지금 보이는 상태들.</summary>
-    private HashSet<RowCategory> _cats = [.. CheckSet];
+    /// <summary>지금 보이는 항목들.</summary>
+    private HashSet<RowCategory> _cats = [.. PendingSet];
 
-    /// <summary>지금 고른 상태들(조회 화면 상태 고르기용).</summary>
+    /// <summary>지금 고른 항목들(조회 화면 상태 고르기용).</summary>
     public IReadOnlySet<RowCategory> Filter => _cats;
 
-    /// <summary>그 상태의 건수(조회 화면 상태 고르기에 표시).</summary>
-    public int CountOf(RowCategory c) => _result.Rows.Count(r => CategoryOf(r) == c);
+    /// <summary>그 항목의 건수(조회 화면 상태 고르기에 표시).</summary>
+    public int CountOf(RowCategory c) => IsProcess(c) ? _result.Rows.Count(r => ProcessOf(r) == c) : _result.Rows.Count(r => ResultOf(r) == c);
 
     /// <param name="lookupBar">조회 모드에서 상단 왼쪽에 넣을 조회 조건 막대(null이면 일정산 수행 결과 모드).</param>
     /// <param name="rangeEnd">조회 모드에서 여러 날짜를 합쳐 볼 때 끝 날짜(date ~ rangeEnd). output.Days에 날짜별 결과가 있어야 한다.</param>
@@ -136,7 +151,7 @@ public sealed class ResultsView : UserControl
         LoadPortalInputs();
 
         if (filter is not null) _cats = [.. filter];
-        else if (PendingCount == 0) _cats = [.. AllCategories];   // 남은 확인 필요 건이 없으면 기본 필터를 전체로
+        else if (PendingCount == 0) _cats = [.. AllCategories];   // 확인할 건이 없으면 기본 필터를 전체로
 
         Build();
         Load += (_, _) => FillGrid();
@@ -326,36 +341,25 @@ public sealed class ResultsView : UserControl
 
     private Control BuildFilter()
     {
-        var grid = Row(3);
+        var grid = Row(2);
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 
         var s = _result.Summary;
         var tabs = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Anchor = AnchorStyles.Left, Margin = new Padding(0) };
-        tabs.Controls.Add(FilterButton("check", $"확인 필요  {PendingCount}", CheckSet));
-        tabs.Controls.Add(FilterButton("ok", $"일치  {OkCount}", OkSet));
+        tabs.Controls.Add(FilterButton("check", $"확인할 건  {PendingCount}", PendingSet));
+        tabs.Controls.Add(FilterButton("done", $"처리한 건  {ProcessedCount}", ProcessedSet));
+        tabs.Controls.Add(FilterButton("ok", $"일치  {s.OkCount}", OkSet));
         tabs.Controls.Add(FilterButton("zero", $"0원  {s.ZeroCount}", ZeroSet));
         tabs.Controls.Add(FilterButton("all", $"전체  {s.Total}", AllCategories));
         grid.Controls.Add(tabs, 0, 0);
 
         grid.Controls.Add(new Label
         {
-            Text = "확인 완료에 체크하면 '일치'로 넘어가요.",
+            Text = "처리 칸을 누르면 '확인 완료'로 바뀌어요 (다시 누르면 풀려요).",
             Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight, AutoEllipsis = true,
-            Font = AppStyle.Font(9.5f), ForeColor = AppStyle.Faint, Margin = new Padding(0, 0, 12, 0),
+            Font = AppStyle.Font(9.5f), ForeColor = AppStyle.Faint, Margin = new Padding(0, 0, 4, 0),
         }, 1, 0);
-
-        _forcedToggle = AppStyle.SecondaryButton($"확인 완료 건만 보기  {ForcedCount}");
-        _forcedToggle.AutoSize = false; _forcedToggle.Height = 34; AppStyle.FitWidth(_forcedToggle, 40); _forcedToggle.Margin = new Padding(0);
-        _forcedToggle.Anchor = AnchorStyles.Right;
-        _forcedToggle.Click += (_, _) =>
-        {
-            bool on = !Is(ForcedSet);
-            _host.Log.Info($"결과 화면: 일치 중 확인 완료 건만 보기 {(on ? "켬" : "끔")}");
-            SetFilterFromUi(on ? ForcedSet : OkSet);
-        };
-        grid.Controls.Add(_forcedToggle, 2, 0);
         return grid;
     }
 
@@ -379,9 +383,9 @@ public sealed class ResultsView : UserControl
         _grid.EditMode = DataGridViewEditMode.EditOnEnter;
         AppStyle.StyleGrid(_grid);
 
-        string[] headers = ["상태", "점포", "구분", "출고일", "입고일", "판매박사", "세븐", "차이", "참고", "확인메모 (원인/조치)"];
-        float[] weights = [130, 200, 46, 54, 54, 85, 85, 80, 150, 200];
-        int[] minWidths = [190, 140, 52, 64, 64, 92, 92, 86, 120, 170]; // 상태: '판매박사 판매 전표 미존재'가 한 줄에 들어가게
+        string[] headers = ["대사 결과", "처리", "점포", "구분", "출고일", "입고일", "판매박사", "세븐", "차이", "참고", "확인메모 (원인/조치)"];
+        float[] weights = [130, 96, 190, 46, 54, 54, 85, 85, 80, 140, 190];
+        int[] minWidths = [190, 120, 140, 52, 64, 64, 92, 92, 86, 110, 160]; // 대사 결과: '판매박사 판매 전표 미존재'가 한 줄에 들어가게
         for (int i = 0; i < headers.Length; i++)
         {
             var col = new DataGridViewTextBoxColumn
@@ -392,35 +396,24 @@ public sealed class ResultsView : UserControl
                 ReadOnly = i != MemoCol,
                 SortMode = DataGridViewColumnSortMode.Programmatic, // 머리글 클릭은 OnHeaderClick에서 값 기준으로 정렬
             };
-            if (i is 5 or 6 or 7) col.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
-            if (i is 2 or 3 or 4) col.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
-            if (i is 8 or MemoCol) col.DefaultCellStyle.WrapMode = DataGridViewTriState.True;
+            if (i is 6 or 7 or 8) col.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
+            if (i is 3 or 4 or 5) col.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
+            if (i is NoteCol or MemoCol) col.DefaultCellStyle.WrapMode = DataGridViewTriState.True;
             _grid.Columns.Add(col);
         }
-        _grid.Columns[0].HeaderCell.Style.Alignment = DataGridViewContentAlignment.MiddleLeft;
-        _grid.Columns[1].HeaderCell.Style.Alignment = DataGridViewContentAlignment.MiddleLeft;
-        _grid.Columns[8].HeaderCell.Style.Alignment = DataGridViewContentAlignment.MiddleLeft;
-        _grid.Columns[MemoCol].HeaderCell.Style.Alignment = DataGridViewContentAlignment.MiddleLeft;
+        foreach (var i in new[] { ResultCol, ProcessCol, 2, NoteCol, MemoCol })
+            _grid.Columns[i].HeaderCell.Style.Alignment = DataGridViewContentAlignment.MiddleLeft;
 
-        // 확인 완료 : 확인 필요 건만 체크할 수 있음(다른 줄은 FillGrid에서 빈 칸으로 바꿈)
-        var confirm = new DataGridViewCheckBoxColumn
-        {
-            HeaderText = "확인 완료",
-            FillWeight = 56,
-            MinimumWidth = 84,
-            SortMode = DataGridViewColumnSortMode.Programmatic,
-        };
-        confirm.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
-        confirm.HeaderCell.Style.Alignment = DataGridViewContentAlignment.MiddleCenter;
-        _grid.Columns.Add(confirm);
-        _grid.CurrentCellDirtyStateChanged += (_, _) =>
-        {
-            // 체크는 누르는 즉시 저장(칸을 벗어날 때까지 기다리지 않음)
-            if (_grid.CurrentCell?.ColumnIndex == ConfirmCol && _grid.IsCurrentCellDirty)
-                _grid.CommitEdit(DataGridViewDataErrorContexts.Commit);
-        };
+        // 처리 칸 : 체크 표시 + 글을 직접 그리고, 누르면 확인 완료를 체크·해제(확인 필요 건만, 바로 저장)
         _grid.CellPainting += PaintStatusBadge;
-        _grid.CellValueChanged += OnConfirmChanged;
+        _grid.CellPainting += PaintProcess;
+        _grid.CellClick += OnProcessClick;
+        _grid.CellMouseEnter += (_, e) =>
+        {
+            if (e.RowIndex >= 0 && e.ColumnIndex == ProcessCol && _grid.Rows[e.RowIndex].Tag is ReconcileRow d && CanConfirm(d))
+                _grid.Cursor = Cursors.Hand;
+        };
+        _grid.CellMouseLeave += (_, _) => _grid.Cursor = Cursors.Default;
         _grid.CellEndEdit += OnMemoEdited;
         _grid.ColumnHeaderMouseClick += OnHeaderClick;
 
@@ -432,10 +425,10 @@ public sealed class ResultsView : UserControl
         var del = new ToolStripMenuItem("메모 삭제");
         del.Click += (_, _) => DeleteMemos(SelectedRows());
         menu.Items.Add(del);
-        // 상세 창 (2026-12-11) : 메모·확인 완료 칸을 뺀 칸을 두 번 누르면 품목별 상세
+        // 상세 창 (2026-12-11) : 메모·처리 칸을 뺀 칸을 두 번 누르면 품목별 상세
         _grid.CellDoubleClick += (_, e) =>
         {
-            if (e.RowIndex < 0 || e.ColumnIndex is MemoCol or ConfirmCol) return;
+            if (e.RowIndex < 0 || e.ColumnIndex is MemoCol or ProcessCol) return;
             if (_grid.Rows[e.RowIndex].Tag is ReconcileRow r) OpenDetail(e.RowIndex, r);
         };
         _grid.CellMouseDown += (_, e) =>
@@ -460,24 +453,17 @@ public sealed class ResultsView : UserControl
     private static readonly Color BadgeGreenBg = Color.FromArgb(0xD5, 0xEE, 0xDD);
     private static readonly Color BadgeBlueBg = Color.FromArgb(0xDF, 0xEC, 0xFA);
 
-    /// <summary>상태 칸을 둥근 색 배지로 그린다(글자와 색을 함께 : 확인 필요 빨강 · 일치 초록 · 0원 회색).</summary>
+    /// <summary>대사 결과 칸을 둥근 색 배지로 그린다(확인 필요 빨강 · 일치 초록 · 0원 회색). 처리와 관계없이 대사 결과 그대로.</summary>
     private void PaintStatusBadge(object? sender, DataGridViewCellPaintingEventArgs e)
     {
-        if (e.ColumnIndex != 0 || e.RowIndex < 0 || e.Graphics is null) return;
+        if (e.ColumnIndex != ResultCol || e.RowIndex < 0 || e.Graphics is null) return;
         if (_grid.Rows[e.RowIndex].Tag is not ReconcileRow d) return;
         e.PaintBackground(e.CellBounds, true);
 
-        var cat = CategoryOf(d);
-        var (fore, fill) = cat switch
+        var (fore, fill) = ResultOf(d) switch
         {
             RowCategory.금액불일치 or RowCategory.세븐없음 or RowCategory.판매박사없음 => (AppStyle.CheckRedText, BadgeRedBg),
-            RowCategory.확인완료 or RowCategory.일치 => (AppStyle.OkGreenText, BadgeGreenBg),
-            RowCategory.포탈입력 => PortalMatch(d) switch
-            {
-                true => (AppStyle.OkGreenText, BadgeGreenBg),
-                false => (AppStyle.Attn, AppStyle.AttnBadgeBg),
-                null => (AppStyle.Info, BadgeBlueBg),
-            },
+            RowCategory.일치 => (AppStyle.OkGreenText, BadgeGreenBg),
             _ => (AppStyle.TextSecondary, AppStyle.Subtle),
         };
         var text = Convert.ToString(e.Value) ?? "";
@@ -495,6 +481,72 @@ public sealed class ResultsView : UserControl
         TextRenderer.DrawText(g, text, font, r, fore,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
         e.Handled = true;
+    }
+
+    /// <summary>확인 완료를 체크할 수 있는 줄 : 확인 필요 건이면서 같은 건 키가 있는 줄(예전 하루치 결과는 안 됨).</summary>
+    private static bool CanConfirm(ReconcileRow d) => d.Status.NeedsCheck() && (d.PanDate is not null || d.SevDate is not null);
+
+    /// <summary>처리 칸 글 : 확인 전 / 확인 완료 / 포탈에 넣음 M/D · 금액 일치·다름 (포탈 N원). 확인 필요가 아니면 빈 칸.</summary>
+    private static string ProcessText(ReconcileRow d) => ProcessOf(d) switch
+    {
+        RowCategory.확인전 => "확인 전",
+        RowCategory.확인완료 => "확인 완료",
+        RowCategory.포탈입력 => $"포탈에 넣음 {d.PortalInputAt:M/d}" + (PortalMatch(d) switch
+        {
+            true => $" · 금액 일치 (포탈 {d.PortalAmount:N0}원)",
+            false => $" · 금액 다름 (포탈 {d.PortalAmount:N0}원)",
+            null => "",
+        }),
+        _ => "",
+    };
+
+    private static Color ProcessColor(ReconcileRow d) => ProcessOf(d) switch
+    {
+        RowCategory.확인전 => AppStyle.CheckRedText,
+        RowCategory.확인완료 => AppStyle.OkGreenText,
+        RowCategory.포탈입력 => PortalMatch(d) is false ? AppStyle.Attn : AppStyle.Info,
+        _ => AppStyle.TextSecondary,
+    };
+
+    /// <summary>처리 칸 : 체크 칸(확인 완료면 체크됨) + 글. 확인 필요가 아닌 줄은 빈 칸.</summary>
+    private void PaintProcess(object? sender, DataGridViewCellPaintingEventArgs e)
+    {
+        if (e.ColumnIndex != ProcessCol || e.RowIndex < 0 || e.Graphics is null) return;
+        if (_grid.Rows[e.RowIndex].Tag is not ReconcileRow d) return;
+        e.PaintBackground(e.CellBounds, true);
+        e.Handled = true;
+        if (ProcessOf(d) is null) return;
+
+        var g = e.Graphics;
+        int x = e.CellBounds.X + 8;
+        if (CanConfirm(d))
+        {
+            var state = d.Confirmed ? System.Windows.Forms.VisualStyles.CheckBoxState.CheckedNormal
+                                    : System.Windows.Forms.VisualStyles.CheckBoxState.UncheckedNormal;
+            var box = CheckBoxRenderer.GetGlyphSize(g, state);
+            CheckBoxRenderer.DrawCheckBox(g, new Point(x, e.CellBounds.Y + (e.CellBounds.Height - box.Height) / 2), state);
+            x += box.Width + 6;
+        }
+        var r = new Rectangle(x, e.CellBounds.Y, e.CellBounds.Right - x - 4, e.CellBounds.Height);
+        TextRenderer.DrawText(g, ProcessText(d), AppStyle.Font(9.5f, true), r, ProcessColor(d),
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis);
+    }
+
+    /// <summary>처리 칸을 누르면 확인 완료를 체크·해제하고 바로 저장한다.</summary>
+    private void OnProcessClick(object? sender, DataGridViewCellEventArgs e)
+    {
+        if (e.ColumnIndex != ProcessCol || e.RowIndex < 0) return;
+        if (_grid.Rows[e.RowIndex].Tag is not ReconcileRow d || !CanConfirm(d)) return;
+        _grid.EndEdit();
+        bool on = !d.Confirmed;
+        Ui.RunSafe(this, _host.Log, "확인 완료 저장", () =>
+        {
+            _repo.SetConfirmed(RowDay(d), d, on);
+            _host.Log.Info($"확인 완료 {(on ? "체크" : "해제")}: {d.StoreName}({d.StoreCode}) {d.Kind} " +
+                           $"출고 {d.PanDate?.ToString("M/d") ?? "-"} 입고 {d.SevDate?.ToString("M/d") ?? "-"}");
+        });
+        // 건수·색을 다시 맞추고, 확인할 건 목록이면 그 줄은 처리한 건으로 넘어가 빠진다(이벤트 안에서 표를 바로 다시 채우지 않게 미룸)
+        BeginInvoke(() => { RefreshCounts(); FillGrid(keepScroll: true); });
     }
 
     /// <summary>선택한 칸들이 속한 결과 행(중복 없이).</summary>
@@ -549,23 +601,27 @@ public sealed class ResultsView : UserControl
     /// <summary>열별 정렬 기준 값(화면 글자가 아니라 실제 값 : 금액은 숫자, 날짜는 날짜).</summary>
     private IComparable? SortKey(ReconcileRow r, int col) => col switch
     {
-        0 => AsOk(r) ? (int)ReconcileStatus.일치 : r.PortalInputAt is not null && r.Status == ReconcileStatus.세븐에없음 ? 7 : r.Rank,
-        1 => string.IsNullOrEmpty(r.StoreName) ? r.StoreCode : r.StoreName,
-        2 => r.Kind.ToString(),
-        3 => r.PanDate,
-        4 => ShownSevDate(r),
-        5 => r.PanAmount,
-        6 => ShownSevAmount(r),
-        7 => ShownDiff(r),
-        8 => NoteText(r),
+        ResultCol => r.Rank,
+        ProcessCol => ProcessOf(r) is { } p ? (int)p : null,
+        2 => string.IsNullOrEmpty(r.StoreName) ? r.StoreCode : r.StoreName,
+        3 => r.Kind.ToString(),
+        4 => r.PanDate,
+        5 => r.SevDate,
+        6 => r.PanAmount,
+        7 => r.SevAmount,
+        8 => r.Diff,
+        NoteCol => NoteText(r),
         MemoCol => r.Memo,
-        ConfirmCol => r.Status.NeedsCheck() ? (r.Confirmed ? 1 : 0) : null,
         _ => null,
     };
 
+    /// <summary>기본 순서의 묶음 : 확인할 건 → 처리한 건 → 일치 → 0원 (묶음 안은 엔진 순서 그대로).</summary>
+    private static int Group(ReconcileRow r) =>
+        Pending(r) ? 0 : Processed(r) ? 1 : r.Status == ReconcileStatus.일치 ? 2 : 3;
+
     private IEnumerable<ReconcileRow> Sorted(IEnumerable<ReconcileRow> rows)
     {
-        if (_sortCol < 0) return rows;
+        if (_sortCol < 0) return rows.OrderBy(Group);   // OrderBy는 안정 정렬이라 묶음 안 순서는 그대로
         int col = _sortCol;
         // 빈 값은 오름·내림 모두 아래로
         var withValue = rows.Where(r => SortKey(r, col) is not (null or ""));
@@ -578,9 +634,9 @@ public sealed class ResultsView : UserControl
         return ordered.Concat(empty);
     }
 
-    /// <summary>고른 상태들에 드는 행(화면에 보이는 상태 기준 : 확인 완료로 넘긴 건은 '일치 (확인 완료)').</summary>
+    /// <summary>고른 항목에 드는 행(대사 결과와 처리 두 묶음을 모두 만족).</summary>
     private IEnumerable<ReconcileRow> Filtered() =>
-        Sorted(_result.Rows.Where(r => _cats.Contains(CategoryOf(r))));
+        Sorted(_result.Rows.Where(r => Matches(r, _cats)));
 
     private void FillGrid() => FillGrid(keepScroll: false);
 
@@ -588,12 +644,6 @@ public sealed class ResultsView : UserControl
     {
         int top = keepScroll ? _grid.FirstDisplayedScrollingRowIndex : -1;
         foreach (var (b, set) in _filterButtons.Values) AppStyle.SetToggle(b, Is(set));
-        if (_forcedToggle is not null)
-        {
-            _forcedToggle.Visible = Is(OkSet) || Is(ForcedSet);   // 일치 목록에서만 쓰는 토글
-            AppStyle.SetToggle(_forcedToggle, Is(ForcedSet));
-        }
-        _filling = true;
 
         foreach (DataGridViewColumn c in _grid.Columns)
             c.HeaderCell.SortGlyphDirection = c.Index != _sortCol ? SortOrder.None
@@ -603,50 +653,29 @@ public sealed class ResultsView : UserControl
         foreach (var d in Filtered())
         {
             int idx = _grid.Rows.Add(
-                StatusText(d),
+                d.Status.ToDisplay(),
+                ProcessText(d),
                 string.IsNullOrEmpty(d.StoreName) ? d.StoreCode : $"{d.StoreName} ({d.StoreCode})",
                 d.Kind.ToString(),
                 d.PanDate?.ToString("M/d") ?? "",
-                ShownSevDate(d)?.ToString("M/d") ?? "",
+                d.SevDate?.ToString("M/d") ?? "",
                 d.PanAmount?.ToString("N0") ?? "",
-                ShownSevAmount(d)?.ToString("N0") ?? "",
-                ShownDiff(d).ToString("N0"),
+                d.SevAmount?.ToString("N0") ?? "",
+                d.Diff.ToString("N0"),
                 NoteText(d),
-                d.Memo,
-                d.Confirmed);
+                d.Memo);
             var row = _grid.Rows[idx];
             row.Tag = d;
-            bool canConfirm = d.Status.NeedsCheck() && (d.PanDate is not null || d.SevDate is not null);
-            if (!canConfirm)
-                row.Cells[ConfirmCol] = new DataGridViewTextBoxCell { Value = "" }; // 체크할 일 없는 줄은 빈 칸
-            row.Cells[ConfirmCol].ReadOnly = !canConfirm;
-            if (d.Status.NeedsCheck() && d.Confirmed)
+            if (CanConfirm(d))
+                row.Cells[ProcessCol].ToolTipText = d.Confirmed ? "누르면 확인 완료가 풀려요" : "누르면 '확인 완료'로 바뀌어요";
+            if (ProcessOf(d) == RowCategory.포탈입력)
+                row.Cells[ProcessCol].ToolTipText = $"{d.PortalInputAt:M/d HH:mm} 포탈에 입고를 넣었어요. 다음 일정산에서 다시 맞춰 봐요." +
+                    (d.PortalAmount is null ? " (넣은 뒤 금액을 받지 못했어요 : 상세 → [다시 받기])" : "") + "\n누르면 '확인 완료'로 바뀌어요";
+
+            if (Pending(d))
             {
-                // 확인 완료 = 일치로 관리. 원래 상태는 칸에 마우스를 올리면 보인다
-                row.DefaultCellStyle.BackColor = AppStyle.OkGreenBg;
-                row.Cells[0].Style.ForeColor = AppStyle.OkGreenText;
-                row.Cells[0].Style.Font = AppStyle.Font(10f, true);
-                row.Cells[0].ToolTipText = $"원래 상태 : {d.Status.ToDisplay()}";
-            }
-            else if (d.PortalInputAt is { } pin && d.Status == ReconcileStatus.세븐에없음)
-            {
-                // 포탈에 넣은 건 : 빨간 바탕 대신 그대로, 입고일·세븐·차이는 넣은 뒤 받은 포탈 금액(파란 글씨) (다음 정산에서 다시 맞춰 봄)
-                row.Cells[0].Style.Font = AppStyle.Font(10f, true);
-                row.Cells[0].ToolTipText = $"원래 상태 : {d.Status.ToDisplay()} · {pin:M/d HH:mm} 포탈에 입고 넣음 (다음 일정산에서 다시 맞춰 봐요)";
-                foreach (var c in new[] { 4, 6, 7 })
-                {
-                    row.Cells[c].Style.ForeColor = AppStyle.Info;
-                    row.Cells[c].ToolTipText = d.PortalAmount is null
-                        ? "포탈에 넣은 뒤 금액을 받지 못했어요 (상세 → [다시 받기])"
-                        : $"포탈에 넣은 뒤 받은 금액이에요 ({pin:M/d HH:mm}). 정산 결과는 다음 일정산 때 바뀌어요";
-                }
-                if (PortalMatch(d) is false) row.Cells[7].Style.ForeColor = AppStyle.Attn;
-            }
-            else if (d.Status.NeedsCheck())
-            {
+                // 빨간 강조는 확인할 건(확인 필요 + 처리 확인 전)에만
                 row.DefaultCellStyle.BackColor = AppStyle.CheckRedBg;
-                row.Cells[0].Style.ForeColor = AppStyle.CheckRedText;
-                row.Cells[0].Style.Font = AppStyle.Font(10f, true);
                 row.Cells[MemoCol].Style.BackColor = AppStyle.MemoYellow;
             }
             else if (d.Status == ReconcileStatus.확인불필요0원)
@@ -654,49 +683,30 @@ public sealed class ResultsView : UserControl
                 row.DefaultCellStyle.ForeColor = AppStyle.Faint;
             }
         }
-        _filling = false;
         if (top >= 0 && _grid.Rows.Count > 0)
             _grid.FirstDisplayedScrollingRowIndex = Math.Min(top, _grid.Rows.Count - 1); // 체크한 뒤에도 보던 자리 그대로
     }
 
-    private bool _filling; // 표를 채우는 동안에는 체크 변경 이벤트를 무시
-
-    private void OnConfirmChanged(object? sender, DataGridViewCellEventArgs e)
-    {
-        if (_filling || e.ColumnIndex != ConfirmCol || e.RowIndex < 0) return;
-        var row = _grid.Rows[e.RowIndex];
-        if (row.Tag is not ReconcileRow d || !d.Status.NeedsCheck()) return;
-        bool on = row.Cells[ConfirmCol].Value is true;
-        if (on == d.Confirmed) return;
-        Ui.RunSafe(this, _host.Log, "확인 완료 저장", () =>
-        {
-            _repo.SetConfirmed(RowDay(d), d, on);
-            _host.Log.Info($"확인 완료 {(on ? "체크" : "해제")}: {d.StoreName}({d.StoreCode}) {d.Kind} " +
-                           $"출고 {d.PanDate?.ToString("M/d") ?? "-"} 입고 {d.SevDate?.ToString("M/d") ?? "-"}");
-        });
-        // 건수·색을 다시 맞추고, 확인 필요 목록이면 그 줄은 일치로 넘어가 빠진다(이벤트 안에서 표를 바로 다시 채우지 않게 미룸)
-        BeginInvoke(() => { RefreshCounts(); FillGrid(keepScroll: true); });
-    }
-
-    /// <summary>확인 필요·일치 건수(요약 카드, 필터 버튼)를 지금 확인 완료 상태로 다시 센다.</summary>
+    /// <summary>확인할 건·처리한 건 건수(요약 카드, 필터 버튼)를 지금 처리 상태로 다시 센다.</summary>
     private void RefreshCounts()
     {
-        int pending = PendingCount, ok = OkCount;
+        int pending = PendingCount, done = ProcessedCount;
         if (_checkCard is not null && _checkNum is not null && _checkTag is not null && _checkHint is not null)
         {
             bool any = pending > 0;
+            int check = _result.Summary.CheckCount;
             _checkCard.FillColor = any ? AppStyle.CheckRedBg : AppStyle.OkGreenBg;
             _checkCard.EdgeColor = _checkCard.FillColor;
-            _checkTag.Text = "확인 필요";
+            _checkTag.Text = check > 0 ? $"확인 필요 {check:N0}건 중" : "확인 필요";
             _checkTag.ForeColor = any ? AppStyle.CheckRedText : AppStyle.OkGreenText;
             _checkNum.Text = any ? $"확인할 건이 {pending:N0}건 있어요" : "확인할 건이 없어요";
             _checkNum.ForeColor = any ? AppStyle.CheckRedText : AppStyle.OkGreenText;
-            _checkHint.Text = any ? "빨간 줄을 확인하고 메모를 남기거나 '확인 완료'에 체크하세요. 줄을 두 번 누르면 품목별로 자세히 볼 수 있어요." : "모든 건이 일치하거나 확인을 마쳤어요.";
+            _checkHint.Text = any ? "빨간 줄을 확인하고 메모를 남기거나 처리 칸을 눌러 '확인 완료'로 바꾸세요. 줄을 두 번 누르면 품목별로 자세히 볼 수 있어요."
+                                  : "모든 건이 일치하거나 처리를 마쳤어요.";
             _checkCard.Invalidate(true);
         }
-        if (_filterButtons.TryGetValue("check", out var cb)) { cb.Button.Text = $"확인 필요  {pending}"; AppStyle.FitWidth(cb.Button, 32, 80); }
-        if (_filterButtons.TryGetValue("ok", out var ob)) { ob.Button.Text = $"일치  {ok}"; AppStyle.FitWidth(ob.Button, 32, 80); }
-        if (_forcedToggle is not null) { _forcedToggle.Text = $"확인 완료 건만 보기  {ForcedCount}"; AppStyle.FitWidth(_forcedToggle, 40); }
+        if (_filterButtons.TryGetValue("check", out var cb)) { cb.Button.Text = $"확인할 건  {pending}"; AppStyle.FitWidth(cb.Button, 32, 80); }
+        if (_filterButtons.TryGetValue("done", out var db)) { db.Button.Text = $"처리한 건  {done}"; AppStyle.FitWidth(db.Button, 32, 80); }
     }
 
     /// <summary>품목별 상세 창을 연다. 창에서 메모를 고치면 표에도 넣고 저장한다.</summary>
@@ -741,25 +751,13 @@ public sealed class ResultsView : UserControl
         });
     }
 
-    // ---- 포탈에 넣은 건의 화면 값 (2026-12-13) : 저장된 정산 결과 대신 넣은 뒤 받은 포탈 금액으로 보여 줌 ----
+    // ---- 포탈에 넣은 건 (2026-12-13) : 금액 칸은 늘 정산 값, 넣은 뒤 받은 포탈 금액은 처리 칸 글에만 ----
 
     private static bool IsPortalInput(ReconcileRow r) => r.PortalInputAt is not null && r.Status == ReconcileStatus.세븐에없음;
 
     /// <summary>포탈 금액이 판매박사와 같은지 (금액을 못 받았으면 null).</summary>
     private static bool? PortalMatch(ReconcileRow r) =>
         !IsPortalInput(r) || r.PortalAmount is not { } a || r.PanAmount is not { } p ? null : a == (long)Math.Round(p, MidpointRounding.AwayFromZero);
-
-    private static DateOnly? ShownSevDate(ReconcileRow r) => IsPortalInput(r) ? r.SevDate ?? r.PanDate : r.SevDate;
-    private static decimal? ShownSevAmount(ReconcileRow r) => IsPortalInput(r) && r.PortalAmount is { } a ? a : r.SevAmount;
-    private static decimal ShownDiff(ReconcileRow r) =>
-        IsPortalInput(r) && r.PortalAmount is { } a ? a - (r.PanAmount ?? 0) : r.Diff;
-
-    private static string StatusText(ReconcileRow r) => CategoryOf(r) != RowCategory.포탈입력 ? CategoryText(CategoryOf(r)) : PortalMatch(r) switch
-    {
-        true => "포탈에 넣음 · 금액 일치",
-        false => "포탈에 넣음 · 금액 다름",
-        null => CategoryText(RowCategory.포탈입력),
-    };
 
     /// <summary>결과 행들의 출고일 범위에서 포탈에 입고를 넣은 기록을 읽는다. 못 읽어도 화면은 그대로 연다.</summary>
     private void LoadPortalInputs()
@@ -775,7 +773,7 @@ public sealed class ResultsView : UserControl
     }
 
     /// <summary>
-    /// 그 결과를 정산한 뒤에 포탈에 넣은 세븐 입고 이력 미존재 입고 건이면 '포탈에 입고 넣음'으로 표시한다.
+    /// 그 결과를 정산한 뒤에 포탈에 넣은 세븐 입고 이력 미존재 입고 건이면 처리를 '포탈에 넣음'으로 표시한다.
     /// 넣은 뒤 다시 정산한 결과에는 붙이지 않는다(그 정산이 포탈 자료를 새로 받아 다시 맞춰 봤으므로).
     /// </summary>
     private void MarkPortalInput(ReconcileRow r)
@@ -815,7 +813,7 @@ public sealed class ResultsView : UserControl
             _portalInputs[key] = new PortalInputRepository.InputMark(at0, d.PortalAmount);   // [다시 받기]로 금액만 새로 받음
         else return;
         MarkPortalInput(d);
-        _host.Log.Info($"결과 목록 갱신 : {d.StoreName}({d.StoreCode}) 출고 {p:M/d} → {StatusText(d)}" +
+        _host.Log.Info($"결과 목록 갱신 : {d.StoreName}({d.StoreCode}) 출고 {p:M/d} → 처리 {ProcessText(d)}" +
                        (d.PortalAmount is { } a ? $", 포탈 {a:N0}원" : ""));
         RefreshCounts();
         FillGrid(keepScroll: true);

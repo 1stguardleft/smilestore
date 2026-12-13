@@ -53,8 +53,8 @@ public sealed class OrderFillTests : IDisposable
         db.EnsureCreated();
         var repo = new OrderEntryRepository(db);
         var d = new DateOnly(2026, 12, 7);
-        repo.SaveCell(d, "김기사", 1, "바나나", new OrderEntryCell(8, 15, true, 2));
-        repo.SaveCell(d, "김기사", 2, "바나나", new OrderEntryCell(3, null, false, null));
+        repo.SaveCell(d, 1L, 1, "바나나", new OrderEntryCell(8, 15, true, 2));
+        repo.SaveCell(d, 1L, 2, "바나나", new OrderEntryCell(3, null, false, null));
         var got = repo.GetCells([(d, 1L), (d.AddDays(-7), 1L)]);
         Assert.Single(got);
         Assert.Equal(8, got[(d, 1L, "바나나")].Stock);
@@ -111,12 +111,12 @@ public sealed class OrderFillTests : IDisposable
         var repo = new OrderEntryRepository(db);
         var date = new DateOnly(2026, 12, 14);
 
-        repo.SaveCell(date, "기사A", 10, "바나나", new OrderEntryCell(3, 5, true, null));
-        repo.SaveCells(date, "기사A", [(11L, "사과", new OrderEntryCell(null, 2, false, 1))]);
-        repo.SaveMemo(date, "기사A", 10, " 전달 ");
-        repo.SaveCell(date, "기사B", 10, "바나나", new OrderEntryCell(9, null, false, null));   // 다른 코스
+        repo.SaveCell(date, 1L, 10, "바나나", new OrderEntryCell(3, 5, true, null));
+        repo.SaveCells(date, 1L, [(11L, "사과", new OrderEntryCell(null, 2, false, 1))]);
+        repo.SaveMemo(date, 1L, 10, " 전달 ");
+        repo.SaveCell(date, 2L, 10, "바나나", new OrderEntryCell(9, null, false, null));   // 다른 코스
 
-        var e = repo.Get(date, "기사A");
+        var e = repo.Get(date, 1L);
         Assert.Equal(new OrderEntryCell(3, 5, true, null), e.Get(10, "바나나"));
         Assert.Equal(new OrderEntryCell(null, 2, false, 1), e.Get(11, "사과"));
         Assert.Equal("전달", e.Memo(10));
@@ -124,12 +124,12 @@ public sealed class OrderFillTests : IDisposable
         Assert.True(e.HasReturn(11));
         Assert.Equal(2, e.Cells.Count);
 
-        repo.SaveCell(date, "기사A", 10, "바나나", OrderEntryCell.Empty);
-        repo.SaveMemo(date, "기사A", 10, "");
-        e = repo.Get(date, "기사A");
+        repo.SaveCell(date, 1L, 10, "바나나", OrderEntryCell.Empty);
+        repo.SaveMemo(date, 1L, 10, "");
+        e = repo.Get(date, 1L);
         Assert.Equal(OrderEntryCell.Empty, e.Get(10, "바나나"));
         Assert.Equal("", e.Memo(10));
-        Assert.Empty(repo.Get(date.AddDays(7), "기사A").Cells);
+        Assert.Empty(repo.Get(date.AddDays(7), 1L).Cells);
     }
 
     [Fact]
@@ -138,9 +138,9 @@ public sealed class OrderFillTests : IDisposable
         var source = new CourseSource(
             [new PanStore(10, "가게 100", "100", "가게", "기사A", "세븐일레븐", "02-1", ""),
              new PanStore(11, "나게 101", "101", "나게", "기사A", "세븐일레븐", "", "")],
-            ["기사A"], [], [], new DateOnly(2026, 10, 1), new DateOnly(2026, 12, 13));
+            [new PanDriver(1, "기사A")], [], [], new DateOnly(2026, 10, 1), new DateOnly(2026, 12, 13));
         var catalog = new CourseCatalog(source, new Dictionary<long, string>());
-        var course = new CourseEntry("기사A", DayOfWeek.Monday, [10, 11]);
+        var course = new CourseEntry(1, "기사A", DayOfWeek.Monday, [10, 11]);
         var items = new List<OrderItem> { new("바나나", true, 1), new("감", false, 2), new("사과", true, 3) };
         var entry = new OrderEntrySheet();
         entry.Set(10, "바나나", new OrderEntryCell(2, 6, true, null));

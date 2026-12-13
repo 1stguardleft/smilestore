@@ -1,6 +1,7 @@
 using ClosedXML.Excel;
 using SmileStore.Core;
 using SmileStore.Core.Excel;
+using SmileStore.Core.Portal;
 using SmileStore.Core.Reconcile;
 using SmileStore.Core.Storage;
 using Xunit;
@@ -104,6 +105,33 @@ public sealed class CloseTests : IDisposable
         repo.ApplyMemos(again.CloseDate, again.Rows);
         Assert.Equal("", again.Rows.Single().Memo);
         Assert.Equal(1, repo.GetMonthStatuses(2026, 12)[new DateOnly(2026, 12, 2)].CheckCount);
+    }
+
+    [Fact]
+    public void 정산_뒤_포탈에_입고를_넣으면_달력에서_확인필요에서_빠진다()
+    {
+        var repo = new CloseRepository(_db);
+        var engine = new MatchReconcileEngine();
+        var pan = new[] { new PanRow("A 0100", 10000, new DateOnly(2026, 12, 2), "세븐일레븐") };
+        var sev = new[] { new SevRow("200", "B점", new DateOnly(2026, 12, 2), "입고", 1, 5000, null) };
+        var result = engine.Run(pan, sev, new ClosePeriod(new DateOnly(2026, 12, 3), new DateOnly(2026, 12, 2)));
+        repo.SaveResult(result, null);
+        Assert.Equal(ReconcileStatus.세븐에없음, result.Rows.Single(r => r.StoreCode == "100").Status);
+        var day = new DateOnly(2026, 12, 2);
+        Assert.Equal(2, repo.GetMonthStatuses(2026, 12)[day].CheckCount);   // 100 세븐 미존재 + 200 판매박사 미존재
+
+        var inputs = new PortalInputRepository(_db);
+        var q = WarhQuery.ForDate("100", "A점", day, new DateOnly(2026, 12, 3));
+        WarhChange[] changes = [new(0, "1171360100613", "091530", "스마일)바나나3입", 0, 4)];
+        // 정산보다 앞서 넣은 기록은 그 정산이 이미 반영한 것이므로 빼지 않음
+        inputs.Record(DateTime.Now.AddHours(-1), q, changes, true, null, false);
+        Assert.Equal(2, repo.GetMonthStatuses(2026, 12)[day].CheckCount);
+        // 실패한 입력도 빼지 않음
+        inputs.Record(DateTime.Now.AddMinutes(1), q, changes, false, "오류", false);
+        Assert.Equal(2, repo.GetMonthStatuses(2026, 12)[day].CheckCount);
+        // 정산 뒤 성공 → 처리한 것
+        inputs.Record(DateTime.Now.AddMinutes(2), q, changes, true, null, false);
+        Assert.Equal(1, repo.GetMonthStatuses(2026, 12)[day].CheckCount);
     }
 
     [Fact]

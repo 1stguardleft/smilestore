@@ -43,16 +43,19 @@ public sealed class CourseCatalog
     }
 
     /// <summary>
-    /// 코스 기사 목록 : 판매박사 직원 + 세븐 매장 담당 기사 + 저장된 코스의 기사 (이름 순, 빈 이름 제외).
+    /// 코스 기사 목록 : 판매박사 직원 + 저장된 코스의 기사 (직원번호로 겹침 없이, 이름 순). 2026-12-13부터 직원번호 기준이라
+    /// 직원 목록에 없는 거래처 담당 이름은 기사로 고를 수 없음(판매박사에 직원으로 등록하면 나옴).
     /// </summary>
-    public IReadOnlyList<string> Drivers(IEnumerable<CourseEntry> courses) =>
+    public IReadOnlyList<PanDriver> Drivers(IEnumerable<CourseEntry> courses) =>
         Source.Drivers
-              .Concat(SevenStores.Select(s => s.Driver))
-              .Concat(courses.Select(c => c.Driver))
-              .Where(d => !string.IsNullOrWhiteSpace(d))
-              .Distinct()
-              .OrderBy(d => d, StringComparer.CurrentCulture)
+              .Concat(courses.Select(c => c.DriverInfo))
+              .GroupBy(d => d.Id)
+              .Select(g => g.First())
+              .OrderBy(d => d.Name, StringComparer.CurrentCulture).ThenBy(d => d.Id)
               .ToList();
+
+    /// <summary>거래처·전표의 담당 이름 → 직원번호 (직원 목록에 없으면 null).</summary>
+    public long? DriverIdOf(string? name) => DriverMap.IdOf(Source.Drivers, name);
 
     /// <summary>코스 1개의 발주서 (date = 배송 날짜, items = 쓰는 품목만 순서대로).</summary>
     public OrderSheet BuildSheet(CourseEntry course, DateOnly date, IReadOnlyList<OrderItem> items) =>

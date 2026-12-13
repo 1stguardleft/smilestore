@@ -26,6 +26,12 @@ internal static class Ui
         var cfg = Config(form, msg, AntdUI.TType.Info);
         cfg.OkText = "예";
         cfg.CancelText = "아니요";
+        // [예] [아니요] 버튼 너비를 같게 (글자 길이대로 늘어나지 않게)
+        cfg.OnButtonStyle = (id, btn) =>
+        {
+            btn.AutoSizeMode = AntdUI.TAutoSize.None;
+            btn.Width = btn.LogicalToDeviceUnits(110);   // 화면 배율이 커도 글자가 잘리지 않게
+        };
         return AntdUI.Modal.open(cfg) == DialogResult.OK;
     }
 
