@@ -125,6 +125,13 @@ internal static class AppStyle
         return new() { Text = text, Type = AntdUI.TTypeMini.Primary, Font = Font(11.5f, true), Height = 46, Radius = 10, WaveSize = 0 };
     }
 
+    /// <summary>지우기처럼 되돌리기 어려운 일 버튼(빨간 바탕 + 흰 글씨).</summary>
+    public static AntdUI.Button DangerButton(string text)
+    {
+        Controls.AntdKit.EnsureTheme();
+        return new() { Text = text, Type = AntdUI.TTypeMini.Error, Font = Font(10.5f, true), Height = 36, Radius = 8, WaveSize = 0, ForeColor = Color.White };
+    }
+
     /// <summary>흰 바탕 + 옅은 테두리 버튼.</summary>
     public static AntdUI.Button SecondaryButton(string text)
     {

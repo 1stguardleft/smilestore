@@ -17,8 +17,8 @@ public sealed record PanStore(long Id, string FullName, string Code, string Name
     /// <summary>코스 대상(업체구분 세븐일레븐)인지.</summary>
     public bool IsSeven => Vendor.Replace(" ", "") == "세븐일레븐";
 
-    /// <summary>발주서 연락처 줄 (전화 / 휴대폰 중 있는 것).</summary>
-    public string Contact => string.Join(" / ", new[] { Tel, Mobile }.Where(s => !string.IsNullOrWhiteSpace(s)).Distinct());
+    /// <summary>발주서 연락처 = 판매박사 휴대폰(HANDPHON) 1개만 (2026-12-13 사용자 요청, 전화 TEL1은 쓰지 않음). 없으면 빈 값.</summary>
+    public string Contact => Mobile.Trim();
 }
 
 /// <summary>판매 전표 1장(배송 순서 제안용). 반품만 있는 전표는 넣지 않는다.</summary>

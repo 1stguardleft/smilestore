@@ -77,7 +77,8 @@ public sealed class CourseCatalog
             {
                 Stock = cells.Select(c => Q(c.Stock)).ToList(),
                 Out = cells.Select(c => Q(c.Out)).ToList(),
-                Memo = OrderFill.PrintMemo(names.Zip(cells, (n, c) => (n, c.Return ?? 0)), entry.Memo(id)),
+                Return = cells.Select(c => c.Return is > 0 ? Q(c.Return) : "").ToList(),   // 반품은 반품 열에 (2026-12-13)
+                Memo = OrderFill.PrintMemo([], entry.Memo(id)),
             };
         }).ToList();
         return sheet with { Stores = stores };

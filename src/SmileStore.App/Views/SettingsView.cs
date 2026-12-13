@@ -19,6 +19,7 @@ public sealed class SettingsView : UserControl
     private readonly Dictionary<AntdUI.Input, AntdUI.Button> _browse = new();   // 경로 칸 → [찾아보기]
     // 판매박사 서버 접속 (2026-12-13)
     private readonly AntdUI.Switch _useServer = new() { Size = new Size(52, 28), Margin = new Padding(0, 2, 12, 0) };
+    private readonly AntdUI.Switch _slipWrite = new() { Size = new Size(52, 28), Margin = new Padding(0, 2, 12, 0) };
     private readonly AntdUI.Input _svHost = Tb("예: 100.x.x.x (Tailscale IP) 또는 PC 이름");
     private readonly AntdUI.Input _svPort = Tb("3050");
     private readonly AntdUI.Input _svDb = Tb("서버 PC 기준 경로, 예: C:\\한국데이터베이스\\...\\SALE_ACE_DATA.FDB");
@@ -74,6 +75,8 @@ public sealed class SettingsView : UserControl
             ("비밀번호", _svPw, "저장돼 있으면 비워 두세요"));
         AddSwitch(server, _useServer, "판매박사 서버에 바로 접속하기",
             "켜면 일정산 때 메인 PC DB를 가져오지 않고 위 서버에서 바로 읽어요. [접속 시험]으로 먼저 확인하세요.");
+        AddSwitch(server, _slipWrite, "발주서에서 판매박사에 전표 넣기 (시험 중)",
+            "켜면 [판매박사 전표 미리 보기]에서 위 서버 DB에 전표를 넣을 수 있어요. 지금은 시험용 복사본 DB를 가리킬 때만 켜세요.");
         AddTestRow(server);
         root.Controls.Add(server);
         root.Controls.Add(Section("자료 폴더", "일정산 결과 엑셀을 두는 완료 폴더가 만들어지는 위치입니다. 바꾸면 다음 실행부터 적용돼요.",
@@ -251,6 +254,7 @@ public sealed class SettingsView : UserControl
         _useLocalOnFail.Checked = s.Get(SettingsRepository.KeyUseLocalDbOnPullFail) == "1";
         _dataRoot.Text = s.Get(SettingsRepository.KeyDataRootDir) ?? _host.DataRootDir;
         _useServer.Checked = _host.UsesPanmaeServer;
+        _slipWrite.Checked = s.Get(SettingsRepository.KeyPanmaeSlipWrite) == "1";
         _svHost.Text = s.Get(SettingsRepository.KeyPanmaeServerHost) ?? "";
         _svPort.Text = s.Get(SettingsRepository.KeyPanmaeServerPort) ?? "3050";
         _svDb.Text = s.Get(SettingsRepository.KeyPanmaeServerDb) ?? "";
@@ -300,6 +304,7 @@ public sealed class SettingsView : UserControl
                 new(SettingsRepository.KeyDataRootDir, _dataRoot.Text.Trim()),
                 new(SettingsRepository.KeyPortalId, _portalId.Text.Trim()),
                 new(SettingsRepository.KeyPanmaeConnMode, _useServer.Checked ? "server" : "file"),
+                new(SettingsRepository.KeyPanmaeSlipWrite, _slipWrite.Checked ? "1" : "0"),
                 new(SettingsRepository.KeyPanmaeServerHost, _svHost.Text.Trim()),
                 new(SettingsRepository.KeyPanmaeServerPort,
                     int.TryParse(_svPort.Text.Trim(), out var port) && port is > 0 and < 65536 ? port.ToString() : "3050"),
@@ -323,6 +328,8 @@ public sealed class SettingsView : UserControl
             }
             if (_useServer.Checked && (_svHost.Text.Trim().Length == 0 || _svDb.Text.Trim().Length == 0))
                 Ui.Warn(this, "판매박사 서버 접속을 켰는데 서버 주소나 DB 경로가 비어 있어요.\n채운 뒤 다시 저장해 주세요.");
+            else if (_slipWrite.Checked && !_useServer.Checked)
+                Ui.Warn(this, "'판매박사에 전표 넣기'는 판매박사 서버 접속을 켰을 때만 쓸 수 있어요.\n(이 PC로 가져온 DB에 넣으면 메인 PC 판매박사에는 전표가 생기지 않아요)");
             if (!string.IsNullOrEmpty(_portalPw.Text))
             {
                 s.SetPortalPassword(_portalPw.Text);

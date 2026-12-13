@@ -408,6 +408,16 @@
         > 전표 번호 순서 = 입력 순서 = 배송 순서로 씀(코스 자동 제안 7.3). 넣을 때도 코스 순서대로 넣어야 함
         > 미확인 : T32LOGI 뜻, JAE_CHULGO_DATE가 출고일인지 입력일인지, 거래명세서 인쇄가 다른 칸을 쓰는지
           → 넣은 전표를 판매박사 화면·거래명세서로 열어 확인해야 함(시험용 DB 복사본으로)
+        > 표 구조 추가 확인 (2026-12-13, 개발 DB 복사본 조회 + 스크래치 복사본에 넣어 보기)
+            * PANMAETOP·PANMAE 모든 칸의 최근 200건 모양(NULL·고정값)을 확인해 넣기 칸을 정함
+              - PANMAETOP : T32LOGI "Ok"(비어 있는 것은 반품 전표 일부뿐), TOP_MAESAEGE_CHECK "False", 나머지 기타 칸은 NULL
+              - PANMAE : GITAPAY1 = 거래처 번호(2,000줄 모두), GITAPAY3 = 단가, GITAPAY4 = 금액, GITANAME2 "매출",
+                TOPGITAS2 = 상품 분류(JAEPUM.JAEGUBUNK1), PANMAE_NO = 전표 안 순서
+            * 넣은 전표를 같은 거래처 실제 전표와 칸마다 비교 : NULL 여부·고정값이 모두 같음
+            * 한글 쓰기 : 연결 문자셋 NONE·KSC_5601로 문자열을 넘기면 "?"로 바뀜 → CP949 바이트를 CAST(.. AS VARCHAR(n) CHARACTER SET OCTETS)로 넘김
+            * MAX_TABLE_DB 키는 TABLE_COUNT, YEAR_DATE 0. 마지막 번호는 MAX_TABLE_DB와 표 최대 번호 중 큰 것을 씀
+            * GOGAEK.TOTALMISUPAY = 전표 MISUPAY 합 + GICHO_TOP_PAY (최근 거래 176곳 모두), TATALPANMAEPAY·TOTALIBGUMPAY는 비어 있음(쓰지 않음)
+            * JAEPUM.PANMAEPAY1~6·JAEGOJASAN은 모두 0(쓰지 않음). JAE_CHULGO_DATE는 마지막 판매일과 같음 6 · 하루 뒤 6 · 그 밖 2 → 여전히 미확인(넣는 날로 씀)
 
     5.8 판매박사 Firebird 서버 방식 시험 (2026-12-13, 사용자가 판매박사 폴더 복사본으로 시험 PC에서 확인)
         > 판매박사 폴더에는 fbembed.dll만 있음(fbclient.dll 없음), 판매박사 화면·설정 파일·레지스트리·DB(LAN_CON1)에 서버 주소 설정 없음

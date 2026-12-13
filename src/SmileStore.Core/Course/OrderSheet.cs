@@ -11,11 +11,18 @@ public sealed record OrderSheetStore(string Name, string Contact)
     /// <summary>품목 순서(Items)대로 출고 칸에 찍을 값.</summary>
     public IReadOnlyList<string> Out { get; init; } = [];
 
-    /// <summary>메모 칸에 찍을 글 (반품 + 매장 메모, 2026-12-11).</summary>
+    /// <summary>품목 순서(Items)대로 반품 칸에 찍을 값 (2026-12-13, 발주서 화면처럼 반품 열을 따로 둠).</summary>
+    public IReadOnlyList<string> Return { get; init; } = [];
+
+    /// <summary>메모 칸에 찍을 글 (매장 메모. 반품은 2026-12-13부터 반품 열에).</summary>
     public string Memo { get; init; } = "";
 
     public string StockAt(int i) => i < Stock.Count ? Stock[i] : "";
     public string OutAt(int i) => i < Out.Count ? Out[i] : "";
+    public string ReturnAt(int i) => i < Return.Count ? Return[i] : "";
+
+    /// <summary>k번째 수량 열(1 = 재고, 2 = 출고, 3 = 반품)의 i번째 품목 값.</summary>
+    public string QtyAt(int k, int i) => k switch { 1 => StockAt(i), 2 => OutAt(i), 3 => ReturnAt(i), _ => "" };
 }
 
 /// <summary>
@@ -42,8 +49,8 @@ public sealed record OrderSheet(string Driver, DayOfWeek Day, DateOnly Date,
 
 /// <summary>
 /// 기존 발주서(document/김광수월요일코스.xlsx, analysis 7.1) 배치. 높이는 포인트(pt).
-/// 1쪽 = 제목 줄 + 블록 3개, 블록 = 매장 6곳 × 3열(품목·재고·출고).
-/// 블록 행 : 매장 이름 → 연락처 → "품목/재고/출고" → 품목 행들 → 메모 2행(병합).
+/// 1쪽 = 제목 줄 + 블록 3개, 블록 = 매장 6곳 × 4열(품목·재고·출고·반품, 반품 열은 2026-12-13 추가).
+/// 블록 행 : 매장 이름 → 연락처 → "품목/재고/출고/반품" → 품목 행들 → 메모 2행(병합).
 /// </summary>
 public static class OrderSheetLayout
 {
@@ -51,15 +58,20 @@ public static class OrderSheetLayout
     public const int BlocksPerPage = 3;
     public const int StoresPerPage = StoresPerRow * BlocksPerPage;
     public const int MinItemRows = 16;
-    public const int Columns = StoresPerRow * 3;
+    /// <summary>매장 칸 1개의 열 수 (품목·재고·출고·반품).</summary>
+    public const int ColumnsPerStore = 4;
+    public const int Columns = StoresPerRow * ColumnsPerStore;
+
+    /// <summary>머리글 (발주서 화면과 같은 순서).</summary>
+    public static readonly string[] Heads = ["품목", "재고", "출고", "반품"];
 
     /// <summary>
-    /// 엑셀 열 너비(글자 수). 기존 양식은 18열 모두 11.04였으나 품목 이름이 작게 찍혀
-    /// 매장 칸 전체 너비(3 × 11.04)는 그대로 두고 품목 열을 넓히고 재고·출고 열을 줄임(2026-12-08).
+    /// 엑셀 열 너비(글자 수). 기존 양식은 매장 칸 3열 모두 11.04(합 33.12)였고, 품목 이름이 작게 찍혀
+    /// 품목 열을 넓혔음(2026-12-08). 반품 열을 더하면서(2026-12-13) 매장 칸 전체 너비는 그대로 두고 수량 열 3개로 나눔.
     /// </summary>
-    public const double ItemColumnWidth = 15, QtyColumnWidth = 9.06;
+    public const double ItemColumnWidth = 13.2, QtyColumnWidth = 6.64;
 
-    /// <summary>매장 칸 안 k번째 열(0 = 품목, 1 = 재고, 2 = 출고)의 엑셀 너비.</summary>
+    /// <summary>매장 칸 안 k번째 열(0 = 품목, 1 = 재고, 2 = 출고, 3 = 반품)의 엑셀 너비.</summary>
     public static double ColumnWidth(int k) => k == 0 ? ItemColumnWidth : QtyColumnWidth;
 
     /// <summary>엑셀 열 너비(글자 수) → 포인트 (맑은 고딕 11 기준 글자당 7픽셀 + 여백 5픽셀, 96dpi).</summary>

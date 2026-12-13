@@ -23,6 +23,29 @@ public static class KoreanText
         }
     }
 
+    /// <summary>
+    /// 판매박사 DB에 쓸 한글 → CP949 바이트 (2026-12-13 전표 넣기). 칸 길이(바이트)를 넘으면 글자 중간이 잘리지 않게 앞에서부터 자른다.
+    /// 쓸 때는 SQL에서 CAST(@값 AS VARCHAR(n) CHARACTER SET OCTETS)로 넘긴다(문자열로 넘기면 한글이 ?로 바뀜, 복사본에서 확인).
+    /// </summary>
+    public static byte[] Encode(string text, int maxBytes)
+    {
+        var bytes = Cp949.GetBytes(text);
+        if (bytes.Length <= maxBytes) return bytes;
+        var sb = new StringBuilder();
+        int used = 0;
+        foreach (var ch in text)
+        {
+            int n = Cp949.GetByteCount(ch.ToString());
+            if (used + n > maxBytes) break;
+            sb.Append(ch);
+            used += n;
+        }
+        return Cp949.GetBytes(sb.ToString());
+    }
+
+    /// <summary>CP949로 몇 바이트인지.</summary>
+    public static int ByteCount(string text) => Cp949.GetByteCount(text);
+
     /// <summary>Charset=NONE으로 읽은 값을 한글 문자열로 복원한다.</summary>
     public static string Decode(object? value)
     {

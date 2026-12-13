@@ -41,10 +41,21 @@ internal sealed class OrderFillPanel : UserControl
     private readonly Label _progress = new() { AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0) };
     private readonly AntdUI.Button _autoFill = AppStyle.PineButton("출고 채우기 (판매량 계산)");
     private readonly AntdUI.Button _stockFill = AppStyle.PineButton("재고 채우기 (파트너포탈)");
-    private readonly AntdUI.Button _clear = AppStyle.SecondaryButton("모두 지우기");
+    private readonly AntdUI.Button _clear = AppStyle.DangerButton("모두 지우기");
 
     /// <summary>자동 재고 칸 테두리(파랑). 자동 출고는 초록, 반품은 빨강.</summary>
     private static readonly Color StockEdge = Color.FromArgb(0xA9, 0xC4, 0xF5);
+    /// <summary>재고 확인 필요 칸(노랑) 테두리 : [재고 채우기]에서 계산 재고가 음수라 0으로 채운 칸과 그 출고 (2026-12-13).</summary>
+    private static readonly Color CheckEdge = Color.FromArgb(0xE0, 0xA8, 0x2E);
+
+    /// <summary>
+    /// 재고 확인 필요 칸 : 코스(기사 직원번호) → (매장, 품목). 마지막 [재고 채우기] 결과로 바꾸고, 그 칸 재고를 다른 값으로 고치면 빠진다.
+    /// 프로그램 DB에는 저장하지 않음(다시 열면 [재고 채우기]를 다시 하면 보임).
+    /// </summary>
+    private readonly Dictionary<long, HashSet<(long Store, string Item)>> _stockCheck = new();
+
+    private bool IsStockCheck(long storeId, string item) =>
+        _stockCheck.TryGetValue(Course.DriverId, out var set) && set.Contains((storeId, item));
     private readonly Label _sumHead = new() { AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Anchor = AnchorStyles.Left, Margin = new Padding(12, 0, 0, 0) };
     private readonly AntdUI.Button _sumToggle = AppStyle.SecondaryButton("▸  품목별 합계 펼쳐 보기");
     private readonly AntdUI.Button _scopeCourse = AppStyle.SecondaryButton("이 코스");
@@ -174,6 +185,7 @@ internal sealed class OrderFillPanel : UserControl
         legend.Controls.Add(Legend(AppStyle.AccentSoft, StockEdge, "자동 재고 (포탈)"));
         legend.Controls.Add(Legend(Color.White, AppStyle.InputBorder, "직접 입력"));
         legend.Controls.Add(Legend(AppStyle.CheckRedBg, AppStyle.CheckRedBorder, "반품"));
+        legend.Controls.Add(Legend(AppStyle.AttnBadgeBg, CheckEdge, "재고 확인 필요"));
 
         _autoFill.Height = 44; AppStyle.FitWidth(_autoFill, 40); _autoFill.Anchor = AnchorStyles.Right; _autoFill.Margin = new Padding(0, 0, 10, 0);
         _autoFill.Click += (_, _) => AutoFill();
@@ -185,9 +197,7 @@ internal sealed class OrderFillPanel : UserControl
         tip.SetToolTip(_stockFill, "파트너포탈 기말재고를 가져와요 (조회만, 고칠 수 있어요).");
         t.Controls.Add(_stockFill, 2, 0);
         // 모두 지우기 : 재고·출고·반품을 비움 (이 코스 / 이 날짜 모든 코스, 메모는 남김)
-        _clear.Height = 44; AppStyle.FitWidth(_clear, 40); _clear.Anchor = AnchorStyles.Right; _clear.Margin = new Padding(10, 0, 0, 0);
-        _clear.ForeColor = AppStyle.CheckRedText;
-        _clear.Click += (_, _) => Ui.RunSafe(this, _host.Log, "발주서 모두 지우기", ClearAll);
+        _clear.Height = 44; AppStyle.FitWidth(_clear, 40); _clear.Anchor = AnchorStyles.Right; _clear.Margin = new Padding(10, 0, 0, 0);        _clear.Click += (_, _) => Ui.RunSafe(this, _host.Log, "발주서 모두 지우기", ClearAll);
         tip.SetToolTip(_clear, "이 날짜 발주서에 적은 재고·출고·반품을 모두 비워요 (메모는 남아요).");
         t.Controls.Add(_clear, 3, 0);
 
@@ -386,6 +396,10 @@ internal sealed class OrderFillPanel : UserControl
     private void OnCellEdited(long storeId, string item, OrderEntryCell cell)
     {
         if (_filling) return;
+        // 노란 칸(재고 음수 → 0)의 재고를 사람이 다른 값으로 고치면 노란 표시를 뗀다
+        // (그 줄은 StoreBlock이 저장 뒤 다시 그림)
+        if (Entry.Get(storeId, item).Stock != cell.Stock && _stockCheck.TryGetValue(Course.DriverId, out var set))
+            set.Remove((storeId, item));
         Entry.Set(storeId, item, cell);
         _repo.SaveCell(_date, Course.DriverId, storeId, item, cell);
         MarkSaved();
@@ -639,6 +653,10 @@ internal sealed class OrderFillPanel : UserControl
                 var fill = OrderStockFill.Fill(Entry, c.StoreIds, links, stocks);
                 foreach (var (id, item, cell) in fill.Changes) Entry.Set(id, item, cell);
                 _repo.SaveCells(_date, c.DriverId, fill.Changes);
+                // 계산 재고가 음수라 0으로 채운 칸(값이 이상해 비운 칸 포함)은 노랗게 : 조회한 매장은 이번 결과로 바꿈
+                var check = _stockCheck.TryGetValue(c.DriverId, out var prev) ? prev : _stockCheck[c.DriverId] = [];
+                check.RemoveWhere(k => stocks.ContainsKey(k.Store));
+                foreach (var o in fill.Odd) check.Add((o.StoreId, o.Item));
                 Refill();
                 MarkSaved();
 
@@ -744,7 +762,8 @@ internal sealed class OrderFillPanel : UserControl
             var dbText = options.IsServer
                 ? $"판매박사 서버 자료 ({options.SourceTime():M월 d일 HH:mm} 읽음)"
                 : $"이 PC의 판매박사 자료 ({(File.Exists(options.SourceDbPath) ? File.GetLastWriteTime(options.SourceDbPath).ToString("M월 d일 HH:mm") + " 저장본" : "")})";
-            using var f = new PanSlipPreviewForm(plan, DayText.CourseName(c.Driver, c.Day), dbText);
+            var courseName = DayText.CourseName(c.Driver, c.Day);
+            using var f = new PanSlipPreviewForm(plan, courseName, dbText, SlipActions(options, plan, c, courseName, productIds));
             f.ShowDialog(FindForm());
         }
         catch (PanmaeReadException ex)
@@ -762,6 +781,86 @@ internal sealed class OrderFillPanel : UserControl
             UseWaitCursor = false;
             button.Enabled = true;
         }
+    }
+
+    /// <summary>
+    /// 미리 보기 창의 [판매박사에 넣기]·[넣은 전표 지우기] (requirement 8.7 2단계, 2026-12-13).
+    /// 서버 접속 + 설정 '전표 넣기'일 때만 넣는다. 넣기 전 서버 PC에 백업 → 판매박사를 다시 읽어 미리 보기와 같을 때만 한 번에 넣음 → 기록.
+    /// </summary>
+    private PanSlipActions SlipActions(PanmaeDbOptions options, PanSlipPlan plan, CourseEntry c, string courseName, List<long> productIds)
+    {
+        var repo = new PanSlipInsertRepository(_host.Db);
+        var target = options.SourceDbPath;
+        string? why = !_host.UsesPanmaeServer
+            ? "넣으려면 설정 › 판매박사 서버 접속을 켜고 '발주서에서 판매박사에 전표 넣기'도 켜 주세요."
+            : !_host.CanWritePanSlips ? "넣으려면 설정 › 판매박사 서버 접속의 '발주서에서 판매박사에 전표 넣기'를 켜 주세요." : null;
+        var active = _host.CanWritePanSlips ? repo.Active(_date, c.DriverId, target) : [];
+        var date = _date;
+        var items = _items;
+        var entry = Entry;
+
+        async Task<string?> Insert(IWin32Window owner, IProgress<string> progress)
+        {
+            var writer = new PanSlipWriter(options, _host.Log);
+            var at = DateTime.Now;
+            _host.Log.Info($"판매박사 전표 넣기 시작: {date:yyyy-MM-dd} {courseName} {plan.ToInsert.Count()}장 → {target}" + (_host.IsDevelopment ? " (개발 모드)" : ""));
+            string? backup = null;
+            try
+            {
+                progress.Report("서버 PC에 백업 만드는 중...");
+                backup = await Task.Run(() => writer.BackupOnServer(at));
+            }
+            catch (PanSlipWriteException ex)
+            {
+                if (!Ui.Confirm(owner, ex.Message + "\n\n백업 없이 넣을까요? (시험용 복사본이 아니면 '아니요'를 눌러 주세요)"))
+                {
+                    _host.Log.Info("판매박사 전표 넣기 안 함: 백업 실패, 사용자가 멈춤");
+                    return null;
+                }
+                _host.Log.Warn("판매박사 전표 넣기: 백업 없이 계속(사용자 선택)");
+            }
+            try
+            {
+                progress.Report("판매박사에 넣는 중...");
+                var done = await Task.Run(() => writer.Insert(plan, ctx => PanSlipPlanner.Plan(date, c, items, entry, ctx), c.StoreIds, productIds,
+                                                              DateOnly.FromDateTime(DateTime.Today)));
+                try { repo.Record(at, date, c.DriverId, courseName, target, backup, done); }
+                catch (Exception ex) { _host.Log.Error("판매박사 전표 넣기 기록 저장", ex); }
+                return $"판매박사에 전표 {done.Count}장을 넣었어요 (번호 {done.Min(d => d.TopId)}~{done.Max(d => d.TopId)}, {done.Sum(d => d.Slip.Total):N0}원).\n\n" +
+                       "판매박사에서 전표·거래명세서·거래처 미수·상품 재고가 맞는지 확인해 주세요." +
+                       (backup is null ? "" : $"\n\n넣기 전 백업 : {backup} (서버 PC)");
+            }
+            catch (Exception ex) when (ex is PanSlipWriteException or PanmaeReadException)
+            {
+                _host.Log.Warn($"판매박사 전표 넣기 실패: {ex.Message.Replace('\n', ' ')}");
+                Ui.Warn(owner, ex.Message);
+                return null;
+            }
+        }
+
+        async Task<string?> Undo(IWin32Window owner)
+        {
+            if (!Ui.Confirm(owner,
+                    $"이 프로그램으로 넣은 전표 {active.Count}장({active.Sum(a => a.Total):N0}원)을 판매박사에서 지울까요?\n\n" +
+                    $"· 날짜 {date:yyyy-MM-dd} · {courseName}\n· 번호 {string.Join(", ", active.Select(a => a.SlipId))}\n\n" +
+                    "거래처 미수와 상품 재고도 되돌려요. 판매박사에서 고친 전표가 있으면 하나도 지우지 않아요."))
+                return null;
+            try
+            {
+                var writer = new PanSlipWriter(options, _host.Log);
+                var n = await Task.Run(() => writer.Undo(active.Select(a => new PanSlipUndoTarget(a.SlipId, a.StoreId, a.ShipDate, a.Total, a.LineCount)).ToList()));
+                repo.MarkUndone(active.Select(a => a.Id), DateTime.Now);
+                return $"판매박사에서 전표 {n}장을 지웠어요." + (n < active.Count ? $"\n({active.Count - n}장은 판매박사에 이미 없었어요)" : "");
+            }
+            catch (Exception ex) when (ex is PanSlipWriteException or PanmaeReadException)
+            {
+                _host.Log.Warn($"판매박사 전표 지우기 실패: {ex.Message.Replace('\n', ' ')}");
+                Ui.Warn(owner, ex.Message);
+                return null;
+            }
+        }
+
+        return new PanSlipActions(_host.CanWritePanSlips, why, target, active.Count, active.Sum(a => a.Total), Insert, Undo);
     }
 
     // ------------------------------------------------------------------ 인쇄·엑셀
@@ -974,7 +1073,10 @@ internal sealed class OrderFillPanel : UserControl
             var c = _entry.Get(_storeId, _items[e.RowIndex]);
             Color fill = Color.White, edge = AppStyle.InputBorder, text = AppStyle.TextPrimary;
             var font = AppStyle.Font(10.5f);
-            if (e.ColumnIndex == ColOut && c.Out is not null && c.OutAuto)
+            bool check = _owner.IsStockCheck(_storeId, _items[e.RowIndex]);
+            if (check && (e.ColumnIndex == ColStock || (e.ColumnIndex == ColOut && c.Out is not null)))
+            { fill = AppStyle.AttnBadgeBg; edge = CheckEdge; text = AppStyle.Attn; font = AppStyle.Font(10.5f, true); }   // 재고 음수 → 0으로 본 칸과 그 출고 = 노랑
+            else if (e.ColumnIndex == ColOut && c.Out is not null && c.OutAuto)
             { fill = AppStyle.PineSoft; edge = Color.FromArgb(0x9C, 0xC9, 0xB2); text = AppStyle.SidebarSelectedText; font = AppStyle.Font(10.5f, true); }
             else if (e.ColumnIndex == ColStock && c.Stock is not null && c.StockAuto)   // 포탈에서 가져온 재고 = 파랑
             { fill = AppStyle.AccentSoft; edge = StockEdge; text = AppStyle.Accent; font = AppStyle.Font(10.5f, true); }

@@ -1,9 +1,9 @@
-namespace SmileStore.Core.Course;
+﻿namespace SmileStore.Core.Course;
 
-// 발주서 → 판매박사 판매 전표 (requirement 8.7, analysis 5.7). 2026-12-13 1단계 : 미리 보기만(판매박사 DB에 쓰지 않음).
+// 발주서 → 판매박사 판매 전표 (requirement 8.7, analysis 5.7). 계획(미리 보기)은 여기, 넣기는 Firebird.PanSlipWriter.
 
-/// <summary>판매박사 상품(JAEPUM) 중 전표에 쓰는 값. Price = 출고 단가(MAECHULDANGA), Consumer = GUGAEK(소비자가로 보임).</summary>
-public sealed record PanProductInfo(long Id, string Name, decimal Price, string Consumer, string Unit);
+/// <summary>판매박사 상품(JAEPUM) 중 전표에 쓰는 값. Price = 출고 단가(MAECHULDANGA), Consumer = GUGAEK(소비자가로 보임), Category = 분류(JAEGUBUNK1).</summary>
+public sealed record PanProductInfo(long Id, string Name, decimal Price, string Consumer, string Unit, string Category = "");
 
 /// <summary>판매박사 거래처(GOGAEK) 중 전표에 쓰는 값. Misu = 지금 미수 합계(TOTALMISUPAY).</summary>
 public sealed record PanStoreInfo(long Id, string Name, string Driver, string Gubun, decimal Misu);
@@ -23,7 +23,7 @@ public enum PanSlipKind { 입고, 반품 }
 
 /// <summary>넣을 품목 줄 1개. Qty는 반품이면 음수. ExpectedId = 넣을 때 받을 것으로 보이는 번호(막힌 전표는 0).</summary>
 public sealed record PanPlannedLine(int No, long ExpectedId, long ProductId, string ProductName, string OrderItem,
-                                    int Qty, decimal Price, string Consumer, string Unit)
+                                    int Qty, decimal Price, string Consumer, string Unit, string Category = "")
 {
     public decimal Amount => Qty * Price;
 }
@@ -53,6 +53,14 @@ public sealed record PanSlipNote(string Store, string Item, string Message);
 public sealed record PanSlipPlan(DateOnly Date, IReadOnlyList<PanPlannedSlip> Slips, IReadOnlyList<PanSlipNote> Notes)
 {
     public IEnumerable<PanPlannedSlip> ToInsert => Slips.Where(s => !s.Blocked);
+
+    /// <summary>
+    /// 넣을 내용 요약 글 : 넣기 직전 판매박사를 다시 읽어 만든 계획이 미리 보기와 같은지 비교한다(번호·미수 잔액·품목·수량·단가·막힘).
+    /// 다르면 그사이 판매박사 자료가 바뀐 것이라 넣지 않고 다시 미리 보게 한다.
+    /// </summary>
+    public string Signature() => string.Join("\n", Slips.Select(s =>
+        $"{s.StoreId}|{s.Kind}|{s.ExpectedId}|{s.BalanceBefore}|{s.Blocked}|" +
+        string.Join(";", s.Lines.Select(l => $"{l.ExpectedId},{l.ProductId},{l.Qty},{l.Price}"))));
 }
 
 /// <summary>
@@ -115,7 +123,7 @@ public static class PanSlipPlanner
                     : $"판매박사에 이 날 {kind} 전표가 이미 있어요 (번호 {string.Join(", ", already.Select(a => a.Id))}, {already.Sum(a => a.Pay):N0}원)";
                 long topId = blocker is null ? ++nextTop : 0;
                 var planned = src.Select((x, i) => new PanPlannedLine(i + 1, blocker is null ? ++nextLine : 0, x.P.Id, x.P.Name, x.Item.Name,
-                                                                      x.Qty, x.P.Price, x.P.Consumer, x.P.Unit)).ToList();
+                                                                      x.Qty, x.P.Price, x.P.Consumer, x.P.Unit, x.P.Category)).ToList();
                 var slip = new PanPlannedSlip(storeId, store.Name, store.Driver, store.Gubun, kind, topId, planned, balance, blocker);
                 slips.Add(slip);
                 if (blocker is null) balance = slip.BalanceAfter;
@@ -158,11 +166,18 @@ public static class PanSlipPlanner
 
     public const string JunpuGubun = "판 매";
     public const string LoginName = "관리자";
+    public const string T32Logi = "Ok";              // 최근 전표 대부분 "Ok"(반품 일부만 비어 있음, 뜻 미확인)
+    public const string MessageCheck = "False";      // TOP_MAESAEGE_CHECK : 최근 전표 모두 "False"
+    public const string LineKind = "매출";           // PANMAE.GITANAME2 : 최근 품목 줄 모두 "매출"
+    public const string VatKind = "면세";            // PANMAE.VAT_GUBUN
+    public const string TopVat = "부가세없음";       // PANMAETOP.TOPGITAS3
 
     /// <summary>전표 머리(PANMAETOP)에 넣을 칸과 값.</summary>
     public static IReadOnlyList<(string Column, string Value)> HeaderColumns(PanPlannedSlip s, DateOnly date) =>
     [
         ("JAEPUMPANMAETOPCOUNT", s.ExpectedId == 0 ? "(넣지 않음)" : $"{s.ExpectedId} (예상)"),
+        ("T32LOGI", T32Logi),
+        ("TOP_MAESAEGE_CHECK", MessageCheck),
         ("GOGAEKCOUNT", s.StoreId.ToString()),
         ("PANMAEDATE", date.ToString("yyyy-MM-dd")),
         ("PANMAENAME", s.Name),
@@ -189,14 +204,19 @@ public static class PanSlipPlanner
     ];
 
     /// <summary>함께 고칠 값 (판매박사 프로그램이 전표를 넣을 때 고치는 것).</summary>
-    public static IReadOnlyList<(string Column, string Value)> SideEffects(PanPlannedSlip s, DateOnly today) =>
-    [
-        ("MAX_TABLE_DB PANMAETOP", "+1"),
-        ("MAX_TABLE_DB PANMAE", $"+{s.Lines.Count}"),
-        ("GOGAEK.TOTALMISUPAY", $"{N(s.BalanceBefore)} → {N(s.BalanceAfter)}"),
-        .. s.Lines.Select(l => ($"JAEPUM.HEUNJAEGO ({l.ProductName})", $"{(l.Qty > 0 ? "−" : "+")}{Math.Abs(l.Qty)}")),
-        ("JAEPUM.JAE_CHULGO_DATE", $"{today:yyyy-MM-dd} (넣는 날, 확인 필요)"),
-    ];
+    public static IReadOnlyList<(string Column, string Value)> SideEffects(PanPlannedSlip s, DateOnly today)
+    {
+        var list = new List<(string, string)>
+        {
+            ("MAX_TABLE_DB PANMAETOP", "+1"),
+            ("MAX_TABLE_DB PANMAE", $"+{s.Lines.Count}"),
+            ("GOGAEK.TOTALMISUPAY", $"{N(s.BalanceBefore)} → {N(s.BalanceAfter)}"),
+        };
+        list.AddRange(s.Lines.Select(l => ($"JAEPUM.HEUNJAEGO ({l.ProductName})", $"{(l.Qty > 0 ? "−" : "+")}{Math.Abs(l.Qty)}")));
+        // 마지막 출고일은 출고(입고 전표)만 고침 : 출고일인지 입력일인지 미확인(analysis 5.7), 넣는 날로 씀
+        if (s.Kind == PanSlipKind.입고) list.Add(("JAEPUM.JAE_CHULGO_DATE", $"{today:yyyy-MM-dd} (넣는 날, 확인 필요)"));
+        return list;
+    }
 
     private static string N(decimal v) => v.ToString("#,0");
 }

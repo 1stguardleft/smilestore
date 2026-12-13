@@ -7,7 +7,7 @@ namespace SmileStore.Core.Excel;
 
 /// <summary>
 /// 발주서 엑셀 만들기 (requirement 8.5, plan 6.5). 기존 발주서와 같은 양식, 코스 1개 = 파일 1개,
-/// 매장 18곳마다 시트(= A4 1쪽) 1개. 재고·출고 칸은 비워 둔다.
+/// 매장 18곳마다 시트(= A4 1쪽) 1개. 재고·출고·반품 칸은 발주서 작성 화면 값(없으면 빈 칸).
 /// </summary>
 public static class OrderSheetExcelWriter
 {
@@ -51,16 +51,16 @@ public static class OrderSheetExcelWriter
         int blockRows = L.BlockRows(itemRows);
         int lastRow = 1 + blockRows * L.BlocksPerPage;
 
-        for (int c = 1; c <= L.Columns; c++) ws.Column(c).Width = L.ColumnWidth((c - 1) % 3);
+        for (int c = 1; c <= L.Columns; c++) ws.Column(c).Width = L.ColumnWidth((c - 1) % L.ColumnsPerStore);
 
-        // 제목 줄 : 코스 이름(A~D 병합), 날짜(M~R 병합)
+        // 제목 줄 : 코스 이름(A~E 병합), 날짜(오른쪽 매장 2곳 너비 병합)
         ws.Row(1).Height = L.TitleHeight;
-        var t = ws.Range(1, 1, 1, 4).Merge();
+        var t = ws.Range(1, 1, 1, 5).Merge();
         t.Value = title;
         t.Style.Font.SetFontSize(L.TitleFont).Font.SetBold();
         Center(t);
         t.Style.Border.BottomBorder = XLBorderStyleValues.Medium;
-        var d = ws.Range(1, 13, 1, 18).Merge();
+        var d = ws.Range(1, L.Columns - 2 * L.ColumnsPerStore + 1, 1, L.Columns).Merge();
         d.Value = sheet.DateText;
         d.Style.Font.SetFontSize(L.DateFont);
         Center(d);
@@ -79,31 +79,31 @@ public static class OrderSheetExcelWriter
 
             for (int s = 0; s < L.StoresPerRow; s++)
             {
-                int c0 = 1 + s * 3;
+                int c0 = 1 + s * L.ColumnsPerStore;
+                int cEnd = c0 + L.ColumnsPerStore - 1;
                 int index = b * L.StoresPerRow + s;
                 var store = index < stores.Count ? stores[index] : null;
 
-                // 매장 이름 (3열 병합, 연한 파랑)
-                var name = ws.Range(rName, c0, rName, c0 + 2).Merge();
+                // 매장 이름 (4열 병합, 연한 파랑)
+                var name = ws.Range(rName, c0, rName, cEnd).Merge();
                 if (store is not null) name.Value = store.Name;
                 name.Style.Font.SetFontSize(L.StoreNameFont).Font.SetBold();
                 name.Style.Fill.BackgroundColor = XLColor.FromHtml(L.StoreFillHex);
                 name.Style.Alignment.ShrinkToFit = true;
                 Center(name);
 
-                // 연락처 (3열 병합)
-                var contact = ws.Range(rContact, c0, rContact, c0 + 2).Merge();
+                // 연락처 (4열 병합)
+                var contact = ws.Range(rContact, c0, rContact, cEnd).Merge();
                 if (store is not null && store.Contact.Length > 0) contact.Value = store.Contact;
                 contact.Style.Font.SetFontSize(L.ContactFont);
                 contact.Style.Alignment.ShrinkToFit = true;
                 Center(contact);
 
-                // 품목 / 재고 / 출고
-                string[] heads = ["품목", "재고", "출고"];
-                for (int k = 0; k < 3; k++)
+                // 품목 / 재고 / 출고 / 반품
+                for (int k = 0; k < L.ColumnsPerStore; k++)
                 {
                     var h = ws.Cell(rHeader, c0 + k);
-                    h.Value = heads[k];
+                    h.Value = L.Heads[k];
                     h.Style.Font.SetFontSize(L.HeaderFont);
                     Center(h.AsRange());
                 }
@@ -116,11 +116,11 @@ public static class OrderSheetExcelWriter
                     item.Style.Font.SetFontSize(L.ItemFont);
                     item.Style.Alignment.SetVertical(XLAlignmentVerticalValues.Center);
                     item.Style.Alignment.ShrinkToFit = true;
-                    // 발주서 작성 화면에서 채운 재고·출고 (2026-12-11, 없으면 빈 칸)
-                    for (int k = 1; k <= 2; k++)
+                    // 발주서 작성 화면에서 채운 재고·출고·반품 (2026-12-11, 반품 2026-12-13, 없으면 빈 칸)
+                    for (int k = 1; k < L.ColumnsPerStore; k++)
                     {
                         var q = ws.Cell(rItem + i, c0 + k);
-                        var text = store is null ? "" : k == 1 ? store.StockAt(i) : store.OutAt(i);
+                        var text = store is null ? "" : store.QtyAt(k, i);
                         if (int.TryParse(text, out var n)) q.Value = n;
                         q.Style.Font.SetFontSize(L.ItemFont);
                         if (k == 2) q.Style.Font.SetBold();
@@ -129,18 +129,18 @@ public static class OrderSheetExcelWriter
                 }
 
                 // 안쪽 가는 선, 매장 칸 바깥 굵은 선
-                var inner = ws.Range(rName, c0, rMemo - 1, c0 + 2);
+                var inner = ws.Range(rName, c0, rMemo - 1, cEnd);
                 inner.Style.Border.InsideBorder = XLBorderStyleValues.Thin;
                 inner.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
 
-                // 메모 (3열 × 2행 병합)
-                var memo = ws.Range(rMemo, c0, rMemo + 1, c0 + 2).Merge();
+                // 메모 (4열 × 2행 병합)
+                var memo = ws.Range(rMemo, c0, rMemo + 1, cEnd).Merge();
                 memo.Style.Font.SetFontSize(L.ContactFont);
                 memo.Style.Alignment.WrapText = true;
                 memo.Style.Alignment.SetVertical(XLAlignmentVerticalValues.Center);
                 if (store is not null && store.Memo.Length > 0) memo.Value = store.Memo;
 
-                var box = ws.Range(rName, c0, rMemo + 1, c0 + 2);
+                var box = ws.Range(rName, c0, rMemo + 1, cEnd);
                 box.Style.Border.OutsideBorder = XLBorderStyleValues.Medium;
             }
         }

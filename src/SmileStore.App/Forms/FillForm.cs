@@ -242,7 +242,13 @@ internal static class StockFillReport
         int check = s.Odd.Count;
         var issues = new List<FillIssue>();
         foreach (var o in s.Odd)
-            issues.Add(new("확인 필요", o.Store, o.Item, $"포탈 기말재고 {o.Value:0.##} (음수)", "재고 칸을 비워 두었어요. 매장에 확인해 직접 적어 주세요", FillTone.Red, 0));
+            issues.Add(o.Value < 0
+                ? new("확인 필요", o.Store, o.Item,
+                      $"이번 달 판매가 들어온 수량보다 {-o.Value:0.##}개 많아요 (계산 재고 {o.Value:0.##}). 이번 달 입고가 포탈에 빠졌을 수 있어요",
+                      "재고를 0으로 채우고 노랗게 표시했어요(출고도 0 재고로 계산). 일정산 결과에서 이 매장 '세븐 입고 이력 미존재'를 확인해 주세요",
+                      FillTone.Red, 0)
+                : new("확인 필요", o.Store, o.Item, $"포탈 재고 값이 이상해요 ({o.Value:0.##})",
+                      "재고 칸을 비우고 노랗게 표시했어요. 매장에 확인해 직접 적어 주세요", FillTone.Red, 0));
         foreach (var o in s.BasicZeroed)
             issues.Add(new("기초 0으로 계산", o.Store, o.Item, $"지난달 기초재고 {o.Basic:0.##} → 0으로 보고 계산", "점주에게 재고조정을 요청해 주세요", FillTone.Attn, 1));
         foreach (var st in s.FailedStores)
@@ -259,7 +265,7 @@ internal static class StockFillReport
                 new("채운 칸", s.Filled, FillTone.Accent),
                 new("0으로 넣음", s.Zero, FillTone.Normal, "이번 달 기록 없음"),
                 new("그대로 둠", s.Kept, FillTone.Normal, "직접 적은 칸"),
-                new("확인 필요", check, check > 0 ? FillTone.Red : FillTone.Normal, "포탈 재고가 음수"),
+                new("확인 필요", check, check > 0 ? FillTone.Red : FillTone.Normal, "0으로 채운 노란 칸"),
             ],
             issues);
     }

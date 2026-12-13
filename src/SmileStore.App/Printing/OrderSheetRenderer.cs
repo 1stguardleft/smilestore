@@ -10,12 +10,12 @@ namespace SmileStore.App.Printing;
 /// </summary>
 internal static class OrderSheetRenderer
 {
-    /// <summary>품목·재고(출고) 열 너비(pt). 엑셀 열 너비와 같게 맞춘다.</summary>
+    /// <summary>품목·수량(재고·출고·반품) 열 너비(pt). 엑셀 열 너비와 같게 맞춘다.</summary>
     private static readonly float ItemPt = (float)L.WidthToPoints(L.ItemColumnWidth);
     private static readonly float QtyPt = (float)L.WidthToPoints(L.QtyColumnWidth);
 
     /// <summary>매장 칸 1개 너비(pt).</summary>
-    private static float StorePt => ItemPt + QtyPt * 2;
+    private static float StorePt => ItemPt + QtyPt * (L.ColumnsPerStore - 1);
 
     /// <summary>실제 선 굵기(pt). 축소해서 그려도 이 굵기로 보이도록 배율로 나눠 쓴다.</summary>
     private const float ThinPt = 0.5f, MediumPt = 1.5f;
@@ -49,7 +49,7 @@ internal static class OrderSheetRenderer
         // 제목 줄
         float y = 0;
         var title = pages.Count == 1 ? sheet.Title : $"{sheet.Title} ({pageIndex + 1}/{pages.Count})";
-        var titleRect = new RectangleF(0, y, StorePt * 4 / 3, (float)L.TitleHeight);
+        var titleRect = new RectangleF(0, y, ItemPt * 2 + QtyPt * 3, (float)L.TitleHeight);   // 엑셀 A~E
         DrawText(g, title, titleRect, (float)L.TitleFont, FontStyle.Bold, center: true);
         g.DrawLine(medium, titleRect.Left, titleRect.Bottom, titleRect.Right, titleRect.Bottom);
         var dateRect = new RectangleF(StorePt * 4, y, StorePt * 2, (float)L.TitleHeight);
@@ -75,8 +75,9 @@ internal static class OrderSheetRenderer
                                   float x, float top, Pen thin, Pen medium, Brush fill)
     {
         float w = StorePt;
-        float[] colX = [x, x + ItemPt, x + ItemPt + QtyPt];
-        float[] colW = [ItemPt, QtyPt, QtyPt];
+        int n = L.ColumnsPerStore;
+        var colX = Enumerable.Range(0, n).Select(k => k == 0 ? x : x + ItemPt + QtyPt * (k - 1)).ToArray();
+        var colW = Enumerable.Range(0, n).Select(k => k == 0 ? ItemPt : QtyPt).ToArray();
         float y = top;
 
         // 매장 이름
@@ -93,11 +94,10 @@ internal static class OrderSheetRenderer
         y += contactRect.Height;
         g.DrawLine(thin, x, y, x + w, y);
 
-        // 품목 / 재고 / 출고 + 품목 행
-        string[] heads = ["품목", "재고", "출고"];
+        // 품목 / 재고 / 출고 / 반품 + 품목 행
         float gridTop = y;
-        for (int k = 0; k < 3; k++)
-            DrawText(g, heads[k], new RectangleF(colX[k], y, colW[k], (float)L.HeaderHeight),
+        for (int k = 0; k < n; k++)
+            DrawText(g, L.Heads[k], new RectangleF(colX[k], y, colW[k], (float)L.HeaderHeight),
                      (float)L.HeaderFont, FontStyle.Regular, center: true);
         y += (float)L.HeaderHeight;
         g.DrawLine(thin, x, y, x + w, y);
@@ -108,16 +108,16 @@ internal static class OrderSheetRenderer
                          (float)L.ItemFont, FontStyle.Regular, center: false);
             if (store is not null)
             {
-                DrawText(g, store.StockAt(i), new RectangleF(colX[1], y, colW[1], (float)L.ItemHeight), (float)L.ItemFont, FontStyle.Regular, center: true);
-                DrawText(g, store.OutAt(i), new RectangleF(colX[2], y, colW[2], (float)L.ItemHeight), (float)L.ItemFont, FontStyle.Bold, center: true);
+                for (int k = 1; k < n; k++)
+                    DrawText(g, store.QtyAt(k, i), new RectangleF(colX[k], y, colW[k], (float)L.ItemHeight), (float)L.ItemFont,
+                             k == 2 ? FontStyle.Bold : FontStyle.Regular, center: true);
             }
             y += (float)L.ItemHeight;
             g.DrawLine(thin, x, y, x + w, y);
         }
-        g.DrawLine(thin, colX[1], gridTop, colX[1], y);
-        g.DrawLine(thin, colX[2], gridTop, colX[2], y);
+        for (int k = 1; k < n; k++) g.DrawLine(thin, colX[k], gridTop, colX[k], y);
 
-        // 메모 칸 (반품·메모, 없으면 빈 칸) + 매장 칸 바깥 굵은 선
+        // 메모 칸 (매장 메모, 없으면 빈 칸) + 매장 칸 바깥 굵은 선
         var memoRect = new RectangleF(x + 2, y, w - 4, (float)(L.Memo1Height + L.Memo2Height));
         if (store is not null && store.Memo.Length > 0)
             DrawText(g, store.Memo, memoRect, (float)L.ContactFont, FontStyle.Regular, center: false);

@@ -175,7 +175,8 @@ public sealed class OrderFillTests : IDisposable
         Assert.Equal(["바나나", "사과"], sheet.Items);
         Assert.Equal(["2", ""], sheet.Stores[0].Stock);
         Assert.Equal(["6", "3"], sheet.Stores[0].Out);
-        Assert.Equal("반품 : 사과 1", sheet.Stores[0].Memo);
+        Assert.Equal(["", "1"], sheet.Stores[0].Return);              // 반품은 반품 열에 (2026-12-13)
+        Assert.Equal("", sheet.Stores[0].Memo);
         Assert.Equal(["", ""], sheet.Stores[1].Out);
         Assert.Equal("전달", sheet.Stores[1].Memo);
 
@@ -183,14 +184,16 @@ public sealed class OrderFillTests : IDisposable
         OrderSheetExcelWriter.Save(sheet, path);
         using var wb = new XLWorkbook(path);
         var ws = wb.Worksheet(1);
-        // 블록 1 : 5행부터 품목, A~C = 매장1(품목·재고·출고), 21행 메모
+        // 블록 1 : 5행부터 품목, A~D = 매장1(품목·재고·출고·반품), 21행 메모
         Assert.Equal("바나나", ws.Cell("A5").GetString());
         Assert.Equal(2, ws.Cell("B5").GetValue<int>());
         Assert.Equal(6, ws.Cell("C5").GetValue<int>());
         Assert.True(ws.Cell("B6").IsEmpty());
         Assert.Equal(3, ws.Cell("C6").GetValue<int>());
-        Assert.Equal("반품 : 사과 1", ws.Cell("A21").GetString());
-        Assert.Equal("전달", ws.Cell("D21").GetString());
-        Assert.True(ws.Cell("E5").IsEmpty());
+        Assert.True(ws.Cell("D5").IsEmpty());
+        Assert.Equal(1, ws.Cell("D6").GetValue<int>());              // 반품
+        Assert.True(ws.Cell("A21").IsEmpty());
+        Assert.Equal("전달", ws.Cell("E21").GetString());
+        Assert.True(ws.Cell("F5").IsEmpty());
     }
 }

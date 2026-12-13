@@ -130,6 +130,12 @@ public sealed class AppHost
     /// </summary>
     public bool UsesPanmaeServer => Settings.Get(SettingsRepository.KeyPanmaeConnMode) == "server";
 
+    /// <summary>
+    /// 발주서에서 판매박사 전표를 넣을 수 있는지 (requirement 8.7 2단계, 2026-12-13) : 서버 접속 + 설정 '전표 넣기' 켜짐일 때만.
+    /// 파일 방식(가져온 복사본)에 넣으면 메인 PC 판매박사에 전표가 생기지 않으므로 넣지 않는다.
+    /// </summary>
+    public bool CanWritePanSlips => UsesPanmaeServer && Settings.Get(SettingsRepository.KeyPanmaeSlipWrite) == "1";
+
     /// <summary>설정에 저장된 서버 접속 정보 (비밀번호는 복호화, 없으면 빈 값).</summary>
     public PanmaeServer PanmaeServerFromSettings() => new(
         (Settings.Get(SettingsRepository.KeyPanmaeServerHost) ?? "").Trim(),

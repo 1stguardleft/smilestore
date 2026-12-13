@@ -112,7 +112,7 @@ public sealed class SevenStockTests : IDisposable
     }
 
     [Fact]
-    public void 재고_채우기_기말재고_없으면0_음수는_비움_직접적은값은_그대로()
+    public void 재고_채우기_기말재고_없으면0_음수는_0으로_알림_직접적은값은_그대로()
     {
         var links = OrderStockFill.Link(
             [new("바나나", true, 1), new("딸기", true, 2), new("사과", true, 7)],
@@ -133,14 +133,14 @@ public sealed class SevenStockTests : IDisposable
         var r = OrderStockFill.Fill(entry, [10, 11, 12], links, stocks);
         var ch = r.Changes.ToDictionary(c => (c.StoreId, c.Item), c => c.Cell);
         Assert.Equal(new OrderEntryCell(3, null, false, null) { StockAuto = true }, ch[(10, "바나나")]);
-        Assert.False(ch.ContainsKey((10, "딸기")));                                  // 음수는 비움(바뀔 것 없음)
+        Assert.Equal(new OrderEntryCell(0, null, false, null) { StockAuto = true }, ch[(10, "딸기")]);   // 음수는 0으로 채우고 알림
         Assert.Single(r.Odd); Assert.Equal((10L, "딸기", -2m), r.Odd[0]);
         Assert.False(ch.ContainsKey((10, "사과")));                                  // 직접 적은 값
         Assert.Equal(new OrderEntryCell(1, 4, true, null) { StockAuto = true }, ch[(11, "바나나")]);
         Assert.Equal(new OrderEntryCell(0, null, false, null) { StockAuto = true }, ch[(11, "딸기")]);   // 행 없음 = 0
         Assert.Equal(0, ch[(11, "사과")].Stock);
         Assert.DoesNotContain(ch.Keys, k => k.StoreId == 12);
-        Assert.Equal((4, 1, 2), (r.Filled, r.Kept, r.Zero));
+        Assert.Equal((5, 1, 2), (r.Filled, r.Kept, r.Zero));
     }
 
     [Fact]
@@ -156,14 +156,14 @@ public sealed class SevenStockTests : IDisposable
             [10] = new(StockQuery.ForToday("100", "x", new DateOnly(2026, 12, 13)),
             [
                 new("091530", "x", -8, 3, 2, 0, 0, 0, 0, -7),   // 지난달 −8 → 0 + 3 − 2 = 1
-                new("094804", "x", -1, 0, 1, 0, 0, 0, 0, -2),   // 0으로 봐도 −1 → 비움
+                new("094804", "x", -1, 0, 1, 0, 0, 0, 0, -2),   // 0으로 봐도 −1 → 0으로 채우고 알림
                 new("090660", "x", -3, 0, 0, 0, 0, 0, 0, -3),   // 직접 적은 칸 : 그대로지만 알림
             ]),
         };
         var r = OrderStockFill.Fill(entry, [10], links, stocks);
         var ch = r.Changes.ToDictionary(c => (c.StoreId, c.Item), c => c.Cell);
         Assert.Equal(1, ch[(10, "바나나")].Stock);
-        Assert.False(ch.ContainsKey((10, "딸기")));
+        Assert.Equal(0, ch[(10, "딸기")].Stock);
         Assert.Equal((10L, "딸기", -1m), Assert.Single(r.Odd));
         Assert.False(ch.ContainsKey((10, "사과")));
         Assert.Equal([(10L, "바나나", -8m), (10L, "딸기", -1m), (10L, "사과", -3m)], r.BasicZeroed);

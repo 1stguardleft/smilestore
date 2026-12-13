@@ -35,6 +35,55 @@ public sealed class PanSlipPlanTests
 
     private static readonly OrderItem[] Items = [new("바나나", true, 1), new("감귤", true, 2), new("참외", true, null)];
 
+    // ---- 2단계 넣기 (2026-12-13) ----
+
+    private static PanSlipPlan SamplePlan(PanSlipContext ctx)
+    {
+        var entry = new OrderEntrySheet();
+        entry.Set(10, "바나나", new OrderEntryCell(null, 10, false, 1));
+        return PanSlipPlanner.Plan(new DateOnly(2026, 12, 14), new CourseEntry(1, "기사A", DayOfWeek.Monday, [10]), Items, entry, ctx);
+    }
+
+    [Fact]
+    public void 넣기_직전_다시_읽은_자료가_같으면_같은_요약_다르면_다른_요약()
+    {
+        var shown = SamplePlan(Context());
+        Assert.Equal(shown.Signature(), SamplePlan(Context()).Signature());
+        // 그사이 다른 전표가 들어가 번호가 바뀜
+        Assert.NotEqual(shown.Signature(), SamplePlan(Context() with { MaxTop = 901 }).Signature());
+        // 거래처 미수가 바뀜
+        var ctx = Context();
+        var stores = new Dictionary<long, PanStoreInfo>(ctx.Stores) { [10] = ctx.Stores[10] with { Misu = 100500 } };
+        Assert.NotEqual(shown.Signature(), SamplePlan(ctx with { Stores = stores }).Signature());
+        // 그날 같은 종류 전표가 생김
+        Assert.NotEqual(shown.Signature(), SamplePlan(Context(new PanExistingSlip(950, 10, 5000, "x"))).Signature());
+    }
+
+    [Fact]
+    public void 반품_전표는_마지막_출고일을_고치지_않음()
+    {
+        var entry = new OrderEntrySheet();
+        entry.Set(10, "바나나", new OrderEntryCell(null, 2, false, 1));
+        var plan = PanSlipPlanner.Plan(new DateOnly(2026, 12, 14), new CourseEntry(1, "기사A", DayOfWeek.Monday, [10]), Items, entry, Context());
+        var today = new DateOnly(2026, 12, 14);
+        Assert.Contains(PanSlipPlanner.SideEffects(plan.Slips[0], today), x => x.Column == "JAEPUM.JAE_CHULGO_DATE");
+        Assert.DoesNotContain(PanSlipPlanner.SideEffects(plan.Slips[1], today), x => x.Column == "JAEPUM.JAE_CHULGO_DATE");
+    }
+
+    [Fact]
+    public void 한글은_CP949_바이트로_칸_길이에_맞춰_글자_단위로_자름()
+    {
+        SmileStore.Core.CoreBootstrap.Initialize();
+        Assert.Equal(6, SmileStore.Core.Firebird.KoreanText.Encode("바나나", 40).Length);
+        Assert.Equal(4, SmileStore.Core.Firebird.KoreanText.Encode("바나나", 5).Length);   // 글자 중간에서 자르지 않음
+        // 전표 이름 40바이트 : 상품 이름을 줄여 " 외 N건"을 남김
+        var line = new PanPlannedLine(1, 1, 1, new string('가', 30), "x", 1, 100, "", "Ea");
+        var slip = new PanPlannedSlip(10, "s", "d", "g", PanSlipKind.입고, 1, [line, line with { No = 2 }], 0, null);
+        var name = SmileStore.Core.Firebird.PanSlipWriter.SlipName(slip);
+        Assert.EndsWith(" 외 1건", name);
+        Assert.True(SmileStore.Core.Firebird.KoreanText.ByteCount(name) <= 40);
+    }
+
     [Fact]
     public void 매장마다_입고_반품_전표를_코스순서로_만들고_번호와_잔액을_이어서_계산()
     {

@@ -555,6 +555,19 @@ public sealed class DailyCloseView : UserControl
         return false;
     }
 
+    /// <summary>
+    /// 결과 화면의 [지금 자료로 다시 맞춰 보기] (2026-12-13) : 그 기준 출고일로 날짜를 맞추고 일정산을 바로 다시 실행한다.
+    /// 같은 기준 출고일 결과는 새 결과로 바뀌고 확인메모는 남는다(requirement 5.2).
+    /// </summary>
+    public void RunAgain(DateOnly baseDate)
+    {
+        if (_running) return;
+        _date.Value = _lastDate = baseDate.ToDateTime(TimeOnly.MinValue);
+        UpdateHero();
+        RefreshState();
+        OnRun(this, EventArgs.Empty);
+    }
+
     private async void OnRun(object? sender, EventArgs e)
     {
         var target = DateOnly.FromDateTime(SelectedDate);

@@ -285,6 +285,15 @@ public sealed class MainForm : Form
         _ => ComingSoon(key),
     };
 
+    /// <summary>결과 화면의 [지금 자료로 다시 맞춰 보기] : 일정산 수행 화면으로 가서 그 기준 출고일로 다시 실행한다(끝나면 결과 화면으로 돌아옴).</summary>
+    public void RerunDailyClose(DateOnly baseDate)
+    {
+        _host.Log.Info($"결과 화면에서 다시 맞춰 보기: 기준 출고일 {baseDate:yyyy-MM-dd}");
+        NavigateTo(NavKey.DailyClose);
+        if (_views.TryGetValue(NavKey.DailyClose, out var v) && v is DailyCloseView dc)
+            BeginInvoke(() => dc.RunAgain(baseDate));   // 화면이 그려진 뒤 실행
+    }
+
     /// <summary>일정산 실행 후 결과 화면을 셸 안에 띄운다('일정산 수행으로 돌아가기'로 준비 화면 복귀).</summary>
     public void ShowDailyCloseResult(DateOnly date, DailyCloseOutput output)
     {

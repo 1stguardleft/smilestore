@@ -46,7 +46,7 @@ public sealed class CourseTests : IDisposable
         Assert.Equal("New Wave 소공점", s.Name);
         Assert.Equal("기사A", s.Driver);
         Assert.True(s.IsSeven);
-        Assert.Equal("02-0000-0000", s.Contact);
+        Assert.Equal("", s.Contact);                                   // 연락처 = 휴대폰만(전화는 안 씀)
 
         var noCode = CourseSourceReader.ToStore(2, "본사 창고", "", "거래중지점포", "", "");
         Assert.Equal("", noCode.Code);
@@ -302,7 +302,7 @@ public sealed class CourseTests : IDisposable
         var sheet = cat.BuildSheet(new CourseEntry(2, "B", DayOfWeek.Friday, [1, 2]), new DateOnly(2026, 12, 11),
             [new OrderItem("바나나", true, null), new OrderItem("참외", false, null), new OrderItem("감귤", true, null)]);
         Assert.Equal(["New Wave 소공점", "계산시장점"], sheet.Stores.Select(s => s.Name));
-        Assert.Equal("02-1 / 010-1", sheet.Stores[0].Contact);
+        Assert.Equal("010-1", sheet.Stores[0].Contact);              // 판매박사 휴대폰 1개만
         Assert.Equal(["바나나", "감귤"], sheet.Items);                // 쓰지 않는 품목은 빠짐
         Assert.Equal("B 금요일 코스", sheet.Title);
     }

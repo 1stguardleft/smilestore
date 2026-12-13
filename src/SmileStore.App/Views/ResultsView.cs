@@ -227,9 +227,33 @@ public sealed class ResultsView : UserControl
         var excel = AppStyle.PineButton("엑셀로 저장");
         excel.AutoSize = false; excel.Height = 36; excel.Font = AppStyle.Font(10f, true); AppStyle.FitWidth(excel, 44); excel.Margin = new Padding(0);
         excel.Click += (_, _) => Ui.RunSafe(this, _host.Log, "결과 엑셀 저장", SaveExcel);
+        // 조치한 뒤 지금 자료로 다시 맞춰 보기 (2026-12-13) : 같은 기준 출고일로 일정산을 다시 실행. 여러 날짜를 합쳐 볼 때는 없음
+        if (_rangeEnd is null)
+        {
+            var again = AppStyle.SecondaryButton("지금 자료로 다시 맞춰 보기");
+            again.AutoSize = false; again.Height = 36; again.Font = AppStyle.Font(10f, true); AppStyle.FitWidth(again, 44);
+            again.Margin = new Padding(0, 0, 8, 0);
+            again.Click += (_, _) => RerunClose();
+            buttons.Controls.Add(again);
+        }
         buttons.Controls.Add(excel);
         bar.Controls.Add(buttons, 1, 0);
         return bar;
+    }
+
+    /// <summary>
+    /// [지금 자료로 다시 맞춰 보기] : 판매박사 전표나 포탈을 고친 뒤 같은 기준 출고일로 일정산을 다시 실행해 결과를 새로 본다.
+    /// 확인메모·확인 완료는 남는다.
+    /// </summary>
+    private void RerunClose()
+    {
+        _grid.EndEdit();   // 적던 메모를 먼저 저장
+        if (!Ui.Confirm(this,
+                $"기준 출고일 {DateText(_date)}로 일정산을 다시 실행할까요?\n\n" +
+                "판매박사 전표와 세븐 포탈 자료를 지금 값으로 다시 받아 맞춰 봐요.\n" +
+                "고친 건은 결과가 바뀌고, 적어 둔 확인메모는 그대로 남아요."))
+            return;
+        _shell.RerunDailyClose(_date);
     }
 
     /// <summary>

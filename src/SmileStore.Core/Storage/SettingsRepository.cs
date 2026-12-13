@@ -27,6 +27,7 @@ public sealed class SettingsRepository
     public const string KeyPanmaeServerDb = "panmae_server_db";       // 서버 PC 기준 DB 경로 또는 별칭
     public const string KeyPanmaeServerUser = "panmae_server_user";   // Firebird 사용자(기본 SYSDBA)
     public const string KeyPanmaeServerPassword = "panmae_server_password_enc"; // 암호화된 Firebird 비밀번호
+    public const string KeyPanmaeSlipWrite = "panmae_slip_write";     // "1"이면 발주서 → 판매박사 전표 넣기 허용(서버 접속일 때만, 기본 꺼짐, 2026-12-13)
     public const string KeyDataRootDir = "data_root_dir";          // 넣는곳/완료 상위 폴더
     public const string KeyPortalId = "portal_id";                 // 파트너포탈 아이디
     public const string KeyPortalPassword = "portal_password_enc"; // 암호화된 포탈 비밀번호

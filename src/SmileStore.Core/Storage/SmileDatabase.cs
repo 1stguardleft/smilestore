@@ -385,5 +385,27 @@ public sealed class SmileDatabase
             portal_amount INTEGER                -- 넣은 뒤 [조회] 탭 합계로 다시 받은 포탈 입고 금액
         );
         CREATE INDEX IF NOT EXISTS ix_portal_warh_input_day ON portal_warh_input (store_code, warh_date);
+
+        -- 판매박사 전표 넣기 기록 (requirement 8.7 2단계, 2026-12-13). 전표 1장에 한 줄. 지우기(되돌리기)도 여기로 찾음
+        CREATE TABLE IF NOT EXISTS pan_slip_insert (
+            id            INTEGER PRIMARY KEY AUTOINCREMENT,
+            insert_at     TEXT    NOT NULL,      -- yyyy-MM-dd HH:mm:ss
+            ship_date     TEXT    NOT NULL,      -- 판매박사 전표 날짜(출고일)
+            driver_id     INTEGER NOT NULL,      -- 코스(기사)
+            course_name   TEXT,
+            store_id      INTEGER NOT NULL,      -- 판매박사 거래처 번호
+            store_name    TEXT,
+            kind          TEXT    NOT NULL,      -- 입고 / 반품
+            slip_id       INTEGER NOT NULL,      -- 판매박사 전표 번호 (PANMAETOP)
+            line_from     INTEGER NOT NULL,      -- 품목 줄 번호 범위 (PANMAE)
+            line_to       INTEGER NOT NULL,
+            line_count    INTEGER NOT NULL,
+            total_qty     INTEGER NOT NULL,
+            total_amount  INTEGER NOT NULL,
+            target        TEXT    NOT NULL,      -- 넣은 판매박사 DB (서버 주소:경로)
+            backup_file   TEXT,                  -- 넣기 전 백업 파일 (서버 PC 기준)
+            undone_at     TEXT                   -- 지운(되돌린) 시각
+        );
+        CREATE INDEX IF NOT EXISTS ix_pan_slip_insert_day ON pan_slip_insert (ship_date, driver_id);
         """;
 }
