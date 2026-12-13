@@ -52,7 +52,8 @@ public sealed class PanSlipWriter
     {
         var src = _opt.Check();
         var toInsert = shown.ToInsert.ToList();
-        if (toInsert.Count == 0) return [];
+        if (toInsert.Count == 0) { _log?.Info("판매박사 전표 넣기: 넣을 전표 없음"); return []; }
+        _log?.Info($"판매박사 전표 넣기 접속: {src.FullName} {shown.Date:yyyy-MM-dd} {toInsert.Count}장 {toInsert.Sum(s => s.Total):N0}원 (거래처 {storeIds.Count}곳, 상품 {productIds.Count}개)");
         try
         {
             using var conn = new FbConnection(PanmaeConnection.BuildConnectionString(_opt));
@@ -64,6 +65,7 @@ public sealed class PanSlipWriter
 
             // 2) 지금 판매박사로 계획을 다시 만들어 미리 보기와 비교
             var ctx = PanSlipReader.ReadContext(conn, tx, shown.Date, storeIds, productIds);
+            _log?.Info($"판매박사 전표 넣기: 번호 잠금, 다시 읽음 - 그날 기존 전표 {ctx.Existing.Count}장, 마지막 번호 전표 {ctx.MaxTop} 품목 {ctx.MaxLine}");
             var fresh = replan(ctx);
             if (fresh.Signature() != shown.Signature())
             {
@@ -73,6 +75,8 @@ public sealed class PanSlipWriter
                     "미리 보기를 연 뒤 판매박사 자료가 바뀌어 넣지 않았어요.\n" +
                     "(다른 곳에서 전표를 넣었거나 거래처 미수·상품이 바뀜)\n\n미리 보기를 닫고 다시 열어 확인한 뒤 넣어 주세요.");
             }
+
+            _log?.Info("판매박사 전표 넣기: 다시 읽은 자료가 미리 보기와 같음 → 넣기 시작");
 
             // 3) 넣기 (코스 순서 = 미리 보기 순서)
             var done = new List<PanSlipInserted>();
@@ -92,6 +96,7 @@ public sealed class PanSlipWriter
                         Exec(conn, tx, "UPDATE JAEPUM SET HEUNJAEGO = COALESCE(HEUNJAEGO, 0) - @q WHERE JAEPUMCOUNT = @id",
                              ("@q", (double)l.Qty), ("@id", l.ProductId));
                 }
+                _log?.Info($"  전표 {s.ExpectedId}: {s.StoreName}({s.StoreId}) {s.Kind} {s.Total:N0}원 줄 {s.Lines.Count}개 · 미수 {s.BalanceBefore:N0}→{s.BalanceAfter:N0}");
                 lastTop = Math.Max(lastTop, s.ExpectedId);
                 lastLine = Math.Max(lastLine, s.Lines.Max(l => l.ExpectedId));
                 done.Add(new PanSlipInserted(s, s.ExpectedId, s.Lines.Min(l => l.ExpectedId), s.Lines.Max(l => l.ExpectedId)));
@@ -100,6 +105,7 @@ public sealed class PanSlipWriter
             // 4) 마지막 번호
             Exec(conn, tx, "UPDATE MAX_TABLE_DB SET MAX_COUNT = @v WHERE TRIM(TABLE_NAME) = 'PANMAETOP'", ("@v", lastTop));
             Exec(conn, tx, "UPDATE MAX_TABLE_DB SET MAX_COUNT = @v WHERE TRIM(TABLE_NAME) = 'PANMAE'", ("@v", lastLine));
+            _log?.Info($"판매박사 전표 넣기: 마지막 번호 전표 {ctx.MaxTop}→{lastTop}, 품목 {ctx.MaxLine}→{lastLine} · 커밋");
             tx.Commit();
             _log?.Info($"판매박사 전표 넣음: {src.FullName} {shown.Date:yyyy-MM-dd} {done.Count}장 " +
                        string.Join(", ", done.Select(d => $"{d.TopId}({d.Slip.StoreName} {d.Slip.Kind} {d.Slip.Total:N0}원, 줄 {d.FirstLineId}~{d.LastLineId})")));

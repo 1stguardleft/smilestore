@@ -252,7 +252,10 @@ public sealed class ResultsView : UserControl
                 $"기준 출고일 {DateText(_date)}로 일정산을 다시 실행할까요?\n\n" +
                 "판매박사 전표와 세븐 포탈 자료를 지금 값으로 다시 받아 맞춰 봐요.\n" +
                 "고친 건은 결과가 바뀌고, 적어 둔 확인메모는 그대로 남아요."))
+        {
+            _host.Log.Info($"다시 맞춰 보기 취소: 기준 출고일 {_date:yyyy-MM-dd}");
             return;
+        }
         _shell.RerunDailyClose(_date);
     }
 

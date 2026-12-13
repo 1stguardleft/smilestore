@@ -561,7 +561,7 @@ public sealed class DailyCloseView : UserControl
     /// </summary>
     public void RunAgain(DateOnly baseDate)
     {
-        if (_running) return;
+        if (_running) { _host.Log.Warn($"다시 맞춰 보기 안 함: 일정산이 이미 실행 중 (기준 출고일 {baseDate:yyyy-MM-dd})"); return; }
         _date.Value = _lastDate = baseDate.ToDateTime(TimeOnly.MinValue);
         UpdateHero();
         RefreshState();

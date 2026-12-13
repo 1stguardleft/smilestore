@@ -10,7 +10,8 @@ namespace SmileStore.App.Forms;
 /// </summary>
 internal sealed record PanSlipActions(
     bool CanInsert, string? DisabledReason, string Target, int Inserted, decimal InsertedTotal, int Gone,
-    Func<IWin32Window, IProgress<string>, Task<string?>> InsertAsync);
+    Func<IWin32Window, IProgress<string>, Task<string?>> InsertAsync,
+    SmileStore.Core.Logging.AppLog Log);
 
 /// <summary>
 /// 판매박사 전표 미리 보기·넣기 (requirement 8.7) : 발주서 출고·반품으로 만들 판매 전표를 보여 주고, 허용된 경우 판매박사에 넣는다.
@@ -163,7 +164,11 @@ internal sealed class PanSlipPreviewForm : Form
                 $"· 넣을 곳 : {_actions.Target}\n\n" +
                 "넣기 전에 서버 PC에 백업을 만들고, 판매박사를 다시 읽어 미리 보기와 같을 때만 넣어요.\n" +
                 "넣는 동안 판매박사에서 전표를 입력하지 마세요."))
+        {
+            _actions.Log.Info($"판매박사 전표 넣기 확인 창 : 사용자가 넣지 않음 ({_plan.Date:yyyy-MM-dd} {list.Count}장)");
             return Task.FromResult<string?>(null);
+        }
+        _actions.Log.Info($"판매박사 전표 넣기 확인 창 : 사용자가 넣기로 함 ({_plan.Date:yyyy-MM-dd} 입고 {ins} · 반품 {ret} · {list.Sum(s => s.Total):N0}원 → {_actions.Target})");
         var progress = new Progress<string>(s => button.Text = s);
         return _actions.InsertAsync(this, progress);
     }
@@ -189,6 +194,7 @@ internal sealed class PanSlipPreviewForm : Form
         catch (Exception ex)
         {
             UseWaitCursor = false;
+            _actions.Log.Error("판매박사 전표 미리 보기 창 작업", ex);
             Ui.Error(this, $"판매박사 전표 작업 중 문제가 발생했습니다.\n\n{ex.Message}\n\n문제가 계속되면 개발자에게 logs 폴더의 기록을 전달해 주세요.");
         }
         finally

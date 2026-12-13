@@ -396,13 +396,30 @@ internal sealed class OrderFillPanel : UserControl
     private void OnCellEdited(long storeId, string item, OrderEntryCell cell)
     {
         if (_filling) return;
+        var before = Entry.Get(storeId, item);
         // 노란 칸(재고 음수 → 0)의 재고를 사람이 다른 값으로 고치면 노란 표시를 뗀다
         // (그 줄은 StoreBlock이 저장 뒤 다시 그림)
-        if (Entry.Get(storeId, item).Stock != cell.Stock && _stockCheck.TryGetValue(Course.DriverId, out var set))
-            set.Remove((storeId, item));
+        bool unmarked = before.Stock != cell.Stock && _stockCheck.TryGetValue(Course.DriverId, out var set) && set.Remove((storeId, item));
         Entry.Set(storeId, item, cell);
         _repo.SaveCell(_date, Course.DriverId, storeId, item, cell);
+        var diff = CellDiff(before, cell);
+        if (diff.Length > 0)
+            _host.Log.Info($"발주서 칸 고침(직접): {_date:yyyy-MM-dd} {CourseLabel} {_catalog.DisplayName(storeId)}({storeId}) {item} {diff}" +
+                           (unmarked ? " · 재고 확인 노란 표시 뗌" : ""));
         MarkSaved();
+    }
+
+    private string CourseLabel => DayText.CourseName(Course.Driver, Course.Day);
+
+    /// <summary>로그용 : 바뀐 칸만 "재고 3→5, 출고 빈칸→7" 모양으로.</summary>
+    private static string CellDiff(OrderEntryCell a, OrderEntryCell b)
+    {
+        static string Q(int? v) => v?.ToString() ?? "빈칸";
+        var parts = new List<string>();
+        if (a.Stock != b.Stock) parts.Add($"재고 {Q(a.Stock)}→{Q(b.Stock)}");
+        if (a.Out != b.Out) parts.Add($"출고 {Q(a.Out)}→{Q(b.Out)}");
+        if (a.Return != b.Return) parts.Add($"반품 {Q(a.Return)}→{Q(b.Return)}");
+        return string.Join(", ", parts);
     }
 
     private void OnMemoEdited(long storeId, string memo)
@@ -411,6 +428,7 @@ internal sealed class OrderFillPanel : UserControl
         if (Entry.Memo(storeId) == memo.Trim()) return;
         if (string.IsNullOrWhiteSpace(memo)) Entry.Memos.Remove(storeId); else Entry.Memos[storeId] = memo.Trim();
         _repo.SaveMemo(_date, Course.DriverId, storeId, memo);
+        _host.Log.Info($"발주서 매장 메모 {(string.IsNullOrWhiteSpace(memo) ? "지움" : $"고침({memo.Trim().Length}자)")}: {_date:yyyy-MM-dd} {CourseLabel} {_catalog.DisplayName(storeId)}({storeId})");
         MarkSaved();
     }
 
@@ -435,10 +453,12 @@ internal sealed class OrderFillPanel : UserControl
         var linked = _items.Where(i => i.PanItemId is not null).ToList();
         if (linked.Count == 0)
         {
+            _host.Log.Warn($"발주서 출고 채우기 안 함: {_date:yyyy-MM-dd} {CourseLabel} 판매박사 상품과 연결된 품목 없음");
             Ui.Warn(this, "판매박사 품목과 연결된 발주서 품목이 없어 채울 수 없어요.\n[품목] 탭에서 [판매박사 상품으로 만들기]로 만들면 연결돼요.");
             return;
         }
         var recent = OrderFill.RecentSameWeekdaySlips(_catalog.Source.Slips, c.StoreIds, _date, 2);
+        _host.Log.Info($"===== 발주서 출고 채우기: {_date:yyyy-MM-dd} {CourseLabel} 매장 {c.StoreIds.Count}곳, 연결 품목 {linked.Count}개, 같은 요일 전표 있는 매장 {recent.Count}곳 =====");
 
         // 진행·결과는 재고 채우기와 같은 모양의 창에 (2026-12-13 사용자 요청)
         async Task<FillReport> Work(IProgress<StockFillStep> step)
@@ -468,10 +488,11 @@ internal sealed class OrderFillPanel : UserControl
                     step.Report(new StockFillStep($"출고 계산 중  {done + 1} / {c.StoreIds.Count}  ·  {_catalog.DisplayName(id)}", done, c.StoreIds.Count));
                     done++;
                     if (!recent.TryGetValue(id, out var days)) continue;
+                    var storeLog = new List<string>();
                     foreach (var it in linked)
                     {
                         var cur = Entry.Get(id, it.Name);
-                        if (cur.Out is not null && !cur.OutAuto) { kept++; continue; }   // 사람이 적은 출고는 그대로 둔다
+                        if (cur.Out is not null && !cur.OutAuto) { kept++; storeLog.Add($"{it.Name} {cur.Out}(직접)"); continue; }   // 사람이 적은 출고는 그대로 둔다
                         var w1 = days[0];
                         var p1 = past.GetValueOrDefault((w1.Date, id, it.Name));
                         OutHistory h;
@@ -483,6 +504,7 @@ internal sealed class OrderFillPanel : UserControl
                         }
                         else h = new(Delivered(w1.Slips, it.PanItemId!.Value), p1?.Stock, p1?.Return, null, null);
                         var est = OrderFill.EstimateOut(cur.Stock, cur.Return, h, safety);
+                        if (est.Qty is not null) storeLog.Add($"{it.Name} {est.Qty}({BasisText(est.Basis)})");
                         var next = cur with { Out = est.Qty, OutAuto = est.Qty is not null };
                         if (est.Qty is not null)
                         {
@@ -498,6 +520,8 @@ internal sealed class OrderFillPanel : UserControl
                         Entry.Set(id, it.Name, next);
                         changes.Add((id, it.Name, next));
                     }
+                    _host.Log.Info($"  출고 {_catalog.DisplayName(id)}({id}) 기준 {string.Join("·", days.Select(d => d.Date.ToString("M/d")))}: " +
+                                   (storeLog.Count == 0 ? "채운 칸 없음" : string.Join(", ", storeLog)));
                 }
                 step.Report(new StockFillStep("출고 칸에 넣는 중...", c.StoreIds.Count, c.StoreIds.Count));
                 _repo.SaveCells(_date, c.DriverId, changes);
@@ -509,6 +533,8 @@ internal sealed class OrderFillPanel : UserControl
                 int calc = basisCount.GetValueOrDefault(OutBasis.TwoWeeks) + basisCount.GetValueOrDefault(OutBasis.OneWeek);
                 int plain = basisCount.GetValueOrDefault(OutBasis.LastDelivery);
                 _host.Log.Info($"발주서 출고 채우기: {_date:yyyy-MM-dd} {c.Driver} 채움 {filled}(계산 {calc}, 배송 수량 {plain}), 그대로 {kept}, 전표 없음 {noSlip.Count}곳, 안전재고 {safety}");
+                if (noSlip.Count > 0) _host.Log.Info($"  같은 요일 지난 배송 없음: {string.Join(", ", noSlip.Select(id => $"{_catalog.DisplayName(id)}({id})"))}");
+                if (unlinked.Count > 0) _host.Log.Info($"  판매박사 상품 연결 안 된 품목: {string.Join(", ", unlinked.Select(i => i.Name))}");
 
                 var issues = new List<FillIssue>();
                 foreach (var (id, list) in plainByStore)
@@ -559,6 +585,15 @@ internal sealed class OrderFillPanel : UserControl
         }
     }
 
+    /// <summary>로그용 짧은 출고 기준 : 2주 = 2주 판매량, 1주 = 지난주 판매량, 배송 = 지난주 배송 수량 그대로.</summary>
+    private static string BasisText(OutBasis b) => b switch
+    {
+        OutBasis.TwoWeeks => "2주",
+        OutBasis.OneWeek => "1주",
+        OutBasis.LastDelivery => "배송",
+        _ => "-",
+    };
+
     // ------------------------------------------------------------------ 재고 자동 채우기 (파트너포탈)
 
     /// <summary>
@@ -577,13 +612,14 @@ internal sealed class OrderFillPanel : UserControl
         }
         catch (PanmaeReadException ex)
         {
-            _host.Log.Warn($"재고 채우기: 판매박사 품목코드(바코드) 읽기 실패 - {ex.Message.Replace('\n', ' ')}");
+            _host.Log.Warn($"재고 채우기: {_date:yyyy-MM-dd} {CourseLabel} 판매박사 품목코드(바코드) 읽기 실패 - {ex.Message.Replace('\n', ' ')}");
             Ui.Warn(this, ex.Message);
             return;
         }
         var (portalItems, _) = barcodeRepo.GetPortalItems();
         if (!_items.Any(i => i.PanItemId is { } id && barcodes.ContainsKey(id)))
         {
+            _host.Log.Warn($"재고 채우기 안 함: {_date:yyyy-MM-dd} {CourseLabel} 발주서 품목에 세븐 바코드 없음 (판매박사 품목코드 {barcodes.Count}개 읽음)");
             Ui.Warn(this, "발주서 품목에 세븐 바코드가 하나도 없어 재고를 채울 수 없어요.\n" +
                           "[발주서 품목]에서 판매박사 품목을 연결하고, 판매박사 상품의 품목코드 칸에 세븐 바코드를 넣어 주세요.");
             return;
@@ -592,6 +628,7 @@ internal sealed class OrderFillPanel : UserControl
         var targets = stores.Where(s => s.Store is { Code.Length: > 0 }).ToList();
         if (targets.Count == 0)
         {
+            _host.Log.Warn($"재고 채우기 안 함: {_date:yyyy-MM-dd} {CourseLabel} 세븐 점포코드 있는 매장 없음");
             Ui.Warn(this, "이 코스 매장에 세븐 점포코드가 없어 재고를 조회할 수 없어요.");
             return;
         }
@@ -664,6 +701,16 @@ internal sealed class OrderFillPanel : UserControl
                 var skipped = links.Where(l => l.ItemCode is null).ToList();
                 _host.Log.Info($"발주서 재고 채우기: {_date:yyyy-MM-dd} {c.Driver} 채움 {fill.Filled}(0 {fill.Zero}), 그대로 {fill.Kept}, 음수 {fill.Odd.Count}, 기초 음수→0 {fill.BasicZeroed.Count}, " +
                                $"조회 실패 {failed.Count}곳, 점포코드 없음 {noCode.Count}곳, 못 채운 품목 {skipped.Count}개");
+                _host.Log.Info($"  품목 짝(포탈 상품): {string.Join(", ", links.Where(l => l.ItemCode is not null).Select(l => $"{l.ItemName}={l.ItemCode}"))}");
+                foreach (var g in fill.Changes.GroupBy(x => x.StoreId))
+                    _host.Log.Info($"  재고 {_catalog.DisplayName(g.Key)}({g.Key}): {string.Join(", ", g.Select(x => $"{x.Item} {x.Cell.Stock?.ToString() ?? "빈칸"}"))}");
+                if (fill.Odd.Count > 0)
+                    _host.Log.Warn($"  재고 확인 필요(노란 칸, 음수는 0으로·이상한 값은 비움): {string.Join(", ", fill.Odd.Select(o => $"{_catalog.DisplayName(o.StoreId)} {o.Item} {o.Value:0.##}"))}");
+                if (fill.BasicZeroed.Count > 0)
+                    _host.Log.Info($"  지난달 기초재고 음수 → 0으로 봄: {string.Join(", ", fill.BasicZeroed.Select(o => $"{_catalog.DisplayName(o.StoreId)} {o.Item} {o.Basic:0.##}"))}");
+                if (failed.Count > 0) _host.Log.Warn($"  재고 조회 실패 매장: {string.Join(", ", failed)}");
+                if (noCode.Count > 0) _host.Log.Info($"  세븐 점포코드 없는 매장: {string.Join(", ", noCode)}");
+                if (skipped.Count > 0) _host.Log.Info($"  못 채운 품목: {string.Join(", ", skipped.Select(l => $"{l.ItemName}({l.Reason})"))}");
                 return new StockFillSummary(stocks.Count, fill.Filled, fill.Zero, fill.Kept,
                     fill.Odd.Select(o => (_catalog.DisplayName(o.StoreId), o.Item, o.Value)).ToList(),
                     failed, noCode, skipped.Select(l => (l.ItemName, l.Reason ?? "")).ToList(),
@@ -708,6 +755,7 @@ internal sealed class OrderFillPanel : UserControl
         int mine = counts.GetValueOrDefault(Course.DriverId), all = counts.Values.Sum();
         if (all == 0)
         {
+            _host.Log.Info($"발주서 모두 지우기: {_date:yyyy-MM-dd} 지울 칸 없음");
             Ui.Info(this, $"{_date:M월 d일} 발주서에는 지울 재고·출고·반품이 없어요.");
             return;
         }
@@ -717,7 +765,7 @@ internal sealed class OrderFillPanel : UserControl
                   $"· 이 코스({courseName}) : {mine}칸\n" +
                   $"· 이 날짜 모든 코스 {counts.Count}개 : {all}칸";
         int pick = Ui.Choose(this, msg, "이 코스만", "이 날짜 모든 코스", "취소");
-        if (pick < 0) return;
+        if (pick < 0) { _host.Log.Info($"발주서 모두 지우기 취소: {_date:yyyy-MM-dd} (이 코스 {mine}칸, 모든 코스 {all}칸)"); return; }
         if (pick == 0 && mine == 0)
         {
             Ui.Info(this, "이 코스에는 지울 칸이 없어요.");
@@ -752,7 +800,13 @@ internal sealed class OrderFillPanel : UserControl
             var plan = PanSlipPlanner.Plan(_date, c, _items, Entry, ctx);
             var ins = plan.ToInsert.ToList();
             _host.Log.Info($"판매박사 전표 미리 보기: {_date:yyyy-MM-dd} {c.Driver} 넣을 전표 {ins.Count}장(입고 {ins.Count(s => s.Kind == PanSlipKind.입고)}, " +
-                           $"반품 {ins.Count(s => s.Kind == PanSlipKind.반품)}, 합계 {ins.Sum(s => s.Total):N0}원), 넣지 않음 {plan.Slips.Count(s => s.Blocked)}, 확인할 것 {plan.Notes.Count}");
+                           $"반품 {ins.Count(s => s.Kind == PanSlipKind.반품)}, 합계 {ins.Sum(s => s.Total):N0}원), 넣지 않음 {plan.Slips.Count(s => s.Blocked)}, 확인할 것 {plan.Notes.Count}" +
+                           $" · 읽은 곳 {(options.IsServer ? "서버" : "이 PC 파일")} {options.SourceDbPath}");
+            foreach (var s in plan.Slips)
+                _host.Log.Info($"  {(s.Blocked ? "넣지 않음" : "넣을 전표")}: {s.StoreName}({s.StoreId}) {s.Kind} " +
+                               (s.Blocked ? $"- {s.Blocker} " : $"예상 번호 {s.ExpectedId} 미수 {s.BalanceBefore:N0}→{s.BalanceAfter:N0} ") +
+                               $"{s.Total:N0}원 · " + string.Join(", ", s.Lines.Select(l => $"{l.ProductName} {l.Qty}")));
+            foreach (var n in plan.Notes) _host.Log.Info($"  확인할 것: {n.Store} {n.Item} - {n.Message}");
             UseWaitCursor = false;
             if (plan.Slips.Count == 0 && plan.Notes.Count == 0)
             {
@@ -812,6 +866,8 @@ internal sealed class OrderFillPanel : UserControl
         var date = _date;
         var items = _items;
         var entry = Entry;
+        _host.Log.Info($"판매박사 넣기 버튼: {(_host.CanWritePanSlips ? "켜짐" : $"꺼짐 ({why})")} · 넣을 곳 {target} · 이 프로그램으로 넣어 판매박사에 있는 전표 {active.Count}장" +
+                       (active.Count > 0 ? $" ({string.Join(", ", active.Select(a => $"{a.SlipId} {a.StoreName} {a.Kind}"))})" : ""));
 
         async Task<string?> Insert(IWin32Window owner, IProgress<string> progress)
         {
@@ -838,6 +894,7 @@ internal sealed class OrderFillPanel : UserControl
                 progress.Report("판매박사에 넣는 중...");
                 var done = await Task.Run(() => writer.Insert(plan, ctx => PanSlipPlanner.Plan(date, c, items, entry, ctx), c.StoreIds, productIds,
                                                               DateOnly.FromDateTime(DateTime.Today)));
+                _host.Log.Info($"판매박사 전표 넣기 끝: {date:yyyy-MM-dd} {courseName} {done.Count}장 {done.Sum(d => d.Slip.Total):N0}원, 백업 {backup ?? "없음"}");
                 try { repo.Record(at, date, c.DriverId, courseName, target, backup, done); }
                 catch (Exception ex) { _host.Log.Error("판매박사 전표 넣기 기록 저장", ex); }
                 return $"판매박사에 전표 {done.Count}장을 넣었어요 (번호 {done.Min(d => d.TopId)}~{done.Max(d => d.TopId)}, {done.Sum(d => d.Slip.Total):N0}원).\n\n" +
@@ -852,7 +909,7 @@ internal sealed class OrderFillPanel : UserControl
             }
         }
 
-        return new PanSlipActions(_host.CanWritePanSlips, why, target, active.Count, active.Sum(a => a.Total), gone.Count, Insert);
+        return new PanSlipActions(_host.CanWritePanSlips, why, target, active.Count, active.Sum(a => a.Total), gone.Count, Insert, _host.Log);
     }
 
     // ------------------------------------------------------------------ 인쇄·엑셀
