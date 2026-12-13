@@ -839,7 +839,7 @@ internal sealed class OrderFillPanel : UserControl
 
     /// <summary>
     /// 미리 보기 창의 [판매박사에 넣기] (requirement 8.7 2단계, 2026-12-13. [넣은 전표 지우기]는 뺌 : 전표 정리는 판매박사에서).
-    /// 서버 접속 + 설정 '전표 넣기'일 때만 넣는다. 넣기 전 서버 PC에 백업 → 판매박사를 다시 읽어 미리 보기와 같을 때만 한 번에 넣음 → 기록.
+    /// 서버 접속 + 설정 '전표 넣기'일 때만 넣는다(넣기 전 백업은 2026-12-13에 뺌 : 파일이 너무 큼). 판매박사를 다시 읽어 미리 보기와 같을 때만 한 번에 넣음 → 기록.
     /// </summary>
     private PanSlipActions SlipActions(PanmaeDbOptions options, PanSlipPlan plan, CourseEntry c, string courseName, List<long> productIds)
     {
@@ -869,48 +869,50 @@ internal sealed class OrderFillPanel : UserControl
         _host.Log.Info($"판매박사 넣기 버튼: {(_host.CanWritePanSlips ? "켜짐" : $"꺼짐 ({why})")} · 넣을 곳 {target} · 이 프로그램으로 넣어 판매박사에 있는 전표 {active.Count}장" +
                        (active.Count > 0 ? $" ({string.Join(", ", active.Select(a => $"{a.SlipId} {a.StoreName} {a.Kind}"))})" : ""));
 
+        var toInsert = plan.ToInsert.ToList();
+
+        // 넣기 시도 기록 (2026-12-13) : 성공·실패·취소·자료 바뀜 모두 pan_slip_attempt에 남긴다. 기록 실패는 로그만
+        void Attempt(DateTime at, string result, IEnumerable<long>? ids, string? message)
+        {
+            try { repo.RecordAttempt(at, date, c.DriverId, courseName, target, toInsert.Count, toInsert.Sum(s => s.Total), result, ids, message, _host.IsDevelopment); }
+            catch (Exception ex) { _host.Log.Error("판매박사 전표 넣기 시도 기록 저장", ex); }
+        }
+
         async Task<string?> Insert(IWin32Window owner, IProgress<string> progress)
         {
             var writer = new PanSlipWriter(options, _host.Log);
             var at = DateTime.Now;
-            _host.Log.Info($"판매박사 전표 넣기 시작: {date:yyyy-MM-dd} {courseName} {plan.ToInsert.Count()}장 → {target}" + (_host.IsDevelopment ? " (개발 모드)" : ""));
-            string? backup = null;
-            try
-            {
-                progress.Report("서버 PC에 백업 만드는 중...");
-                backup = await Task.Run(() => writer.BackupOnServer(at));
-            }
-            catch (PanSlipWriteException ex)
-            {
-                if (!Ui.Confirm(owner, ex.Message + "\n\n백업 없이 넣을까요? (시험용 복사본이 아니면 '아니요'를 눌러 주세요)"))
-                {
-                    _host.Log.Info("판매박사 전표 넣기 안 함: 백업 실패, 사용자가 멈춤");
-                    return null;
-                }
-                _host.Log.Warn("판매박사 전표 넣기: 백업 없이 계속(사용자 선택)");
-            }
+            _host.Log.Info($"판매박사 전표 넣기 시작: {date:yyyy-MM-dd} {courseName} {toInsert.Count}장 → {target}" + (_host.IsDevelopment ? " (개발 모드)" : ""));
             try
             {
                 progress.Report("판매박사에 넣는 중...");
                 var memo = PanSlipPlanner.Memo(at, courseName);
                 var done = await Task.Run(() => writer.Insert(plan, ctx => PanSlipPlanner.Plan(date, c, items, entry, ctx), c.StoreIds, productIds,
                                                               DateOnly.FromDateTime(DateTime.Today), memo));
-                _host.Log.Info($"판매박사 전표 넣기 끝: {date:yyyy-MM-dd} {courseName} {done.Count}장 {done.Sum(d => d.Slip.Total):N0}원, 백업 {backup ?? "없음"}");
-                try { repo.Record(at, date, c.DriverId, courseName, target, backup, done); }
+                _host.Log.Info($"판매박사 전표 넣기 끝: {date:yyyy-MM-dd} {courseName} {done.Count}장 {done.Sum(d => d.Slip.Total):N0}원");
+                try { repo.Record(at, date, c.DriverId, courseName, target, done); }
                 catch (Exception ex) { _host.Log.Error("판매박사 전표 넣기 기록 저장", ex); }
+                Attempt(at, PanSlipInsertRepository.Success, done.Select(d => d.TopId), memo);
                 return $"판매박사에 전표 {done.Count}장을 넣었어요 (번호 {done.Min(d => d.TopId)}~{done.Max(d => d.TopId)}, {done.Sum(d => d.Slip.Total):N0}원).\n\n" +
-                       "판매박사에서 전표·거래명세서·거래처 미수·상품 재고가 맞는지 확인해 주세요." +
-                       (backup is null ? "" : $"\n\n넣기 전 백업 : {backup} (서버 PC)");
+                       "판매박사에서 전표·거래명세서·거래처 미수·상품 재고가 맞는지 확인해 주세요.";
             }
             catch (Exception ex) when (ex is PanSlipWriteException or PanmaeReadException)
             {
                 _host.Log.Warn($"판매박사 전표 넣기 실패: {ex.Message.Replace('\n', ' ')}");
+                Attempt(at, ex is PanSlipWriteException { Changed: true } ? PanSlipInsertRepository.Changed : PanSlipInsertRepository.Failed, null, ex.Message.Replace('\n', ' '));
                 Ui.Warn(owner, ex.Message);
                 return null;
             }
+            catch (Exception ex)
+            {
+                Attempt(at, PanSlipInsertRepository.Failed, null, ex.Message.Replace('\n', ' '));
+                throw;   // 미리 보기 창이 오류로 알림
+            }
         }
 
-        return new PanSlipActions(_host.CanWritePanSlips, why, target, active.Count, active.Sum(a => a.Total), gone.Count, Insert, _host.Log);
+        return new PanSlipActions(_host.CanWritePanSlips, why, target, active.Count, active.Sum(a => a.Total), gone.Count, Insert, _host.Log,
+            Cancelled: () => Attempt(DateTime.Now, PanSlipInsertRepository.Cancelled, null, "확인 창에서 넣지 않음"),
+            OpenHistory: owner => { using var h = new PanSlipHistoryForm(repo, _host.Log); h.ShowDialog(owner); });
     }
 
     // ------------------------------------------------------------------ 인쇄·엑셀

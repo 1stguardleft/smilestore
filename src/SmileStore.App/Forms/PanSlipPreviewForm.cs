@@ -11,7 +11,9 @@ namespace SmileStore.App.Forms;
 internal sealed record PanSlipActions(
     bool CanInsert, string? DisabledReason, string Target, int Inserted, decimal InsertedTotal, int Gone,
     Func<IWin32Window, IProgress<string>, Task<string?>> InsertAsync,
-    SmileStore.Core.Logging.AppLog Log);
+    SmileStore.Core.Logging.AppLog Log,
+    Action Cancelled,
+    Action<IWin32Window> OpenHistory);
 
 /// <summary>
 /// 판매박사 전표 미리 보기·넣기 (requirement 8.7) : 발주서 출고·반품으로 만들 판매 전표를 보여 주고, 허용된 경우 판매박사에 넣는다.
@@ -62,7 +64,7 @@ internal sealed class PanSlipPreviewForm : Form
             ForeColor = actions.CanInsert ? AppStyle.CheckRedText : AppStyle.Attn,
             BackColor = actions.CanInsert ? AppStyle.CheckRedBg : AppStyle.AttnBadgeBg,
             Text = actions.CanInsert
-                ? $"넣을 곳 : {actions.Target}\n넣기 전에 서버 PC에 백업을 만들어요. 넣는 동안 판매박사에서 전표를 입력하지 마세요."
+                ? $"넣을 곳 : {actions.Target}\n넣는 동안 판매박사에서 전표를 입력하지 마세요."
                 : "미리 보기만 해요. 판매박사 DB에는 아무것도 넣지 않아요." + (actions.DisabledReason is { } why ? $"\n{why}" : ""),
         });
         if (actions.Inserted > 0)
@@ -138,8 +140,12 @@ internal sealed class PanSlipPreviewForm : Form
         _insertBtn = insert;
         insert.Margin = new Padding(0, 0, 10, 0);
         insert.Click += async (_, _) => await RunAsync(insert, () => InsertAsync(insert));
+        var history = AppStyle.SecondaryButton("전송 이력 보기");
+        history.Height = 44; AppStyle.FitWidth(history, 40); history.Margin = new Padding(0, 0, 10, 0);
+        history.Click += (_, _) => _actions.OpenHistory(this);
         bar.Controls.Add(close);
         bar.Controls.Add(insert);
+        bar.Controls.Add(history);
         CancelButton = close;
         FormClosing += (_, e) => { if (_busy) e.Cancel = true; };   // 넣는 중에는 닫지 않음
 
@@ -162,10 +168,11 @@ internal sealed class PanSlipPreviewForm : Form
                 $"판매박사에 전표 {list.Count}장을 넣을까요?\n\n" +
                 $"· 날짜 {_plan.Date:yyyy-MM-dd} · 입고 {ins}장 · 반품 {ret}장 · 합계 {list.Sum(s => s.Total):N0}원\n" +
                 $"· 넣을 곳 : {_actions.Target}\n\n" +
-                "넣기 전에 서버 PC에 백업을 만들고, 판매박사를 다시 읽어 미리 보기와 같을 때만 넣어요.\n" +
+                "넣기 직전에 판매박사를 다시 읽어 미리 보기와 같을 때만 넣어요.\n" +
                 "넣는 동안 판매박사에서 전표를 입력하지 마세요."))
         {
             _actions.Log.Info($"판매박사 전표 넣기 확인 창 : 사용자가 넣지 않음 ({_plan.Date:yyyy-MM-dd} {list.Count}장)");
+            _actions.Cancelled();
             return Task.FromResult<string?>(null);
         }
         _actions.Log.Info($"판매박사 전표 넣기 확인 창 : 사용자가 넣기로 함 ({_plan.Date:yyyy-MM-dd} 입고 {ins} · 반품 {ret} · {list.Sum(s => s.Total):N0}원 → {_actions.Target})");

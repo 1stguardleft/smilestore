@@ -386,7 +386,7 @@ public sealed class SmileDatabase
         );
         CREATE INDEX IF NOT EXISTS ix_portal_warh_input_day ON portal_warh_input (store_code, warh_date);
 
-        -- 판매박사 전표 넣기 기록 (requirement 8.7 2단계, 2026-12-13). 전표 1장에 한 줄. 지우기(되돌리기)도 여기로 찾음
+        -- 판매박사 전표 넣기 기록 (requirement 8.7 2단계, 2026-12-13). 넣은 전표 1장에 한 줄. 기록은 지우지 않음
         CREATE TABLE IF NOT EXISTS pan_slip_insert (
             id            INTEGER PRIMARY KEY AUTOINCREMENT,
             insert_at     TEXT    NOT NULL,      -- yyyy-MM-dd HH:mm:ss
@@ -403,9 +403,26 @@ public sealed class SmileDatabase
             total_qty     INTEGER NOT NULL,
             total_amount  INTEGER NOT NULL,
             target        TEXT    NOT NULL,      -- 넣은 판매박사 DB (서버 주소:경로)
-            backup_file   TEXT,                  -- 넣기 전 백업 파일 (서버 PC 기준)
-            undone_at     TEXT                   -- 지운(되돌린) 시각
+            backup_file   TEXT,                  -- 넣기 전 백업 파일 (2026-12-13 백업을 뺌 : 늘 비어 있음)
+            undone_at     TEXT                   -- 판매박사에서 지워진 것을 확인한 시각 (비어 있으면 판매박사에 있음)
         );
         CREATE INDEX IF NOT EXISTS ix_pan_slip_insert_day ON pan_slip_insert (ship_date, driver_id);
+
+        -- 판매박사 전표 넣기 시도 (2026-12-13) : [판매박사에 넣기]를 누를 때마다 한 줄. 성공·실패·취소·자료 바뀜 모두 남김
+        CREATE TABLE IF NOT EXISTS pan_slip_attempt (
+            id            INTEGER PRIMARY KEY AUTOINCREMENT,
+            attempt_at    TEXT    NOT NULL,      -- yyyy-MM-dd HH:mm:ss
+            ship_date     TEXT    NOT NULL,      -- 판매박사 전표 날짜(출고일)
+            driver_id     INTEGER NOT NULL,
+            course_name   TEXT,
+            target        TEXT    NOT NULL,      -- 넣을 판매박사 DB (서버 주소:경로)
+            slip_count    INTEGER NOT NULL,      -- 넣으려 한(성공이면 넣은) 전표 수
+            total_amount  INTEGER NOT NULL,
+            result        TEXT    NOT NULL,      -- 성공 / 실패 / 취소 / 자료 바뀜
+            slip_ids      TEXT,                  -- 넣은 전표 번호들 (성공일 때)
+            message       TEXT,                  -- 실패 이유 등
+            dev_mode      INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS ix_pan_slip_attempt_at ON pan_slip_attempt (attempt_at);
         """;
 }

@@ -12,7 +12,11 @@ public sealed record PanSlipInserted(PanPlannedSlip Slip, long TopId, long First
 public sealed record PanSlipUndoTarget(long TopId, long StoreId, DateOnly Date, decimal Total, int LineCount);
 
 /// <summary>판매박사 전표 넣기·지우기 실패 (쉬운 안내). 이때 판매박사 DB는 하나도 바뀌지 않음(한 번에 되돌림).</summary>
-public sealed class PanSlipWriteException(string message, Exception? inner = null) : Exception(message, inner);
+public sealed class PanSlipWriteException(string message, Exception? inner = null, bool changed = false) : Exception(message, inner)
+{
+    /// <summary>미리 보기 뒤 판매박사 자료가 바뀌어 넣지 않은 경우 (시도 기록 "자료 바뀜").</summary>
+    public bool Changed { get; } = changed;
+}
 
 /// <summary>
 /// 판매박사 판매 전표 넣기 (requirement 8.7 2단계, analysis 5.7). 판매박사 DB를 고치는 유일한 곳.
@@ -74,7 +78,7 @@ public sealed class PanSlipWriter
                 _log?.Warn("판매박사 전표 넣기 안 함: 미리 보기 뒤 판매박사 자료가 바뀜\n[미리 보기]\n" + shown.Signature() + "\n[지금]\n" + fresh.Signature());
                 throw new PanSlipWriteException(
                     "미리 보기를 연 뒤 판매박사 자료가 바뀌어 넣지 않았어요.\n" +
-                    "(다른 곳에서 전표를 넣었거나 거래처 미수·상품이 바뀜)\n\n미리 보기를 닫고 다시 열어 확인한 뒤 넣어 주세요.");
+                    "(다른 곳에서 전표를 넣었거나 거래처 미수·상품이 바뀜)\n\n미리 보기를 닫고 다시 열어 확인한 뒤 넣어 주세요.", changed: true);
             }
 
             _log?.Info("판매박사 전표 넣기: 다시 읽은 자료가 미리 보기와 같음 → 넣기 시작");
@@ -189,32 +193,6 @@ public sealed class PanSlipWriter
         {
             _log?.Error($"판매박사 전표 지우기 실패: {src.FullName}", ex);
             throw new PanSlipWriteException(FailText("지우지", ex), ex);
-        }
-    }
-
-    /// <summary>
-    /// 넣기 전 백업 (서버 방식만) : Firebird 서비스로 서버 PC의 DB 폴더에 백업 파일(.fbk)을 만든다. 판매박사를 켜 둔 채 해도 됨.
-    /// 돌려주는 값 = 서버 PC 기준 백업 파일 경로.
-    /// </summary>
-    public string BackupOnServer(DateTime at)
-    {
-        if (_opt.Server is not { } sv) throw new PanSlipWriteException("백업은 판매박사 서버 접속일 때만 할 수 있어요.");
-        var dir = Path.GetDirectoryName(sv.Database);
-        if (string.IsNullOrWhiteSpace(dir))
-            throw new PanSlipWriteException("서버 DB 경로에 폴더가 없어 백업 위치를 정하지 못했어요.\n설정의 'DB 경로 (서버 PC 기준)'에 전체 경로를 적어 주세요.");
-        var file = Path.Combine(dir, $"{Path.GetFileNameWithoutExtension(sv.Database)}_before_slip_{at:yyyyMMdd_HHmmss}.fbk");
-        try
-        {
-            var backup = new FbBackup(PanmaeConnection.BuildConnectionString(_opt));
-            backup.BackupFiles.Add(new FbBackupFile(file));
-            backup.Execute();
-            _log?.Info($"판매박사 DB 백업(넣기 전): {sv.Host} {file}");
-            return file;
-        }
-        catch (FbException ex)
-        {
-            _log?.Error($"판매박사 DB 백업 실패: {sv.Host} {file}", ex);
-            throw new PanSlipWriteException($"넣기 전 판매박사 DB 백업을 하지 못했어요.\n({file})\n\n오류 : {ex.Message}", ex);
         }
     }
 
