@@ -181,10 +181,9 @@ internal sealed class OrderFillPanel : UserControl
         // 1줄 : 제목 + 버튼 두 개 / 2줄 : 색 설명 + 진행 (좁은 창에서도 버튼이 색 설명을 가리지 않게)
         t.Controls.Add(new Label { Text = "수량 채우기", AutoSize = true, Font = AppStyle.Section(), ForeColor = AppStyle.TextPrimary, Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 12, 0) }, 0, 0);
         var legend = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Dock = DockStyle.Left, Margin = new Padding(0), Padding = new Padding(0, 6, 8, 0) };
-        legend.Controls.Add(Legend(AppStyle.PineSoft, Color.FromArgb(0x9C, 0xC9, 0xB2), "자동 출고"));
-        legend.Controls.Add(Legend(AppStyle.AccentSoft, StockEdge, "자동 재고 (포탈)"));
-        legend.Controls.Add(Legend(Color.White, AppStyle.InputBorder, "직접 입력"));
+        legend.Controls.Add(Legend(AppStyle.AccentSoft, StockEdge, "재고"));
         legend.Controls.Add(Legend(AppStyle.CheckRedBg, AppStyle.CheckRedBorder, "반품"));
+        legend.Controls.Add(Legend(AppStyle.PineSoft, Color.FromArgb(0x9C, 0xC9, 0xB2), "출고"));
         legend.Controls.Add(Legend(AppStyle.AttnBadgeBg, CheckEdge, "재고 확인 필요"));
 
         _autoFill.Height = 44; AppStyle.FitWidth(_autoFill, 40); _autoFill.Anchor = AnchorStyles.Right; _autoFill.Margin = new Padding(0, 0, 10, 0);
@@ -1104,7 +1103,10 @@ internal sealed class OrderFillPanel : UserControl
             _grid.InvalidateRow(e.RowIndex);
         }
 
-        /// <summary>재고·반품·출고 칸을 입력칸 모양(둥근 테두리)으로 그린다. 자동 출고는 초록, 반품은 빨강.</summary>
+        /// <summary>
+        /// 재고·반품·출고 칸을 입력칸 모양(둥근 테두리)으로 그린다. 값이 있으면 직접 고쳐도 재고는 파랑, 반품은 빨강,
+        /// 출고는 초록(2026-12-13 사용자 요청). 재고 음수를 0으로 채운 칸과 그 출고만 노랑.
+        /// </summary>
         private void OnPaintCell(object? sender, DataGridViewCellPaintingEventArgs e)
         {
             if (e.Graphics is null) return;
@@ -1128,9 +1130,9 @@ internal sealed class OrderFillPanel : UserControl
             bool check = _owner.IsStockCheck(_storeId, _items[e.RowIndex]);
             if (check && (e.ColumnIndex == ColStock || (e.ColumnIndex == ColOut && c.Out is not null)))
             { fill = AppStyle.AttnBadgeBg; edge = CheckEdge; text = AppStyle.Attn; font = AppStyle.Font(10.5f, true); }   // 재고 음수 → 0으로 본 칸과 그 출고 = 노랑
-            else if (e.ColumnIndex == ColOut && c.Out is not null && c.OutAuto)
+            else if (e.ColumnIndex == ColOut && c.Out is not null)
             { fill = AppStyle.PineSoft; edge = Color.FromArgb(0x9C, 0xC9, 0xB2); text = AppStyle.SidebarSelectedText; font = AppStyle.Font(10.5f, true); }
-            else if (e.ColumnIndex == ColStock && c.Stock is not null && c.StockAuto)   // 포탈에서 가져온 재고 = 파랑
+            else if (e.ColumnIndex == ColStock && c.Stock is not null)   // 재고 = 파랑 (포탈에서 가져왔든 직접 적었든)
             { fill = AppStyle.AccentSoft; edge = StockEdge; text = AppStyle.Accent; font = AppStyle.Font(10.5f, true); }
             else if (e.ColumnIndex == ColRet && c.Return is > 0)
             { fill = AppStyle.CheckRedBg; edge = AppStyle.CheckRedBorder; text = AppStyle.CheckRedText; font = AppStyle.Font(10.5f, true); }
@@ -1154,13 +1156,13 @@ internal sealed class OrderFillPanel : UserControl
         {
             if (_entry is null || e.RowIndex < 0 || e.ColumnIndex == ColItem || e.CellStyle is null) return;
             var c = _entry.Get(_storeId, _items[e.RowIndex]);
-            if (e.ColumnIndex == ColOut && c.Out is not null && c.OutAuto)
+            if (e.ColumnIndex == ColOut && c.Out is not null)
             {
                 e.CellStyle.BackColor = AppStyle.PineSoft;
                 e.CellStyle.ForeColor = AppStyle.SidebarSelectedText;
                 e.CellStyle.Font = AppStyle.Font(11f, true);
             }
-            else if (e.ColumnIndex == ColStock && c.Stock is not null && c.StockAuto)
+            else if (e.ColumnIndex == ColStock && c.Stock is not null)
             {
                 e.CellStyle.BackColor = AppStyle.AccentSoft;
                 e.CellStyle.ForeColor = AppStyle.Accent;

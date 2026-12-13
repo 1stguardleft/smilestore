@@ -89,7 +89,8 @@ public static class OrderSheetLayout
     public const double TitleFont = 22;
     public const double DateFont = 18;
     public const double StoreNameFont = 18;
-    public const double ContactFont = 12;
+    public const double ContactFont = 16;   // 볼드 (2026-12-13 : 12 → 16, 칸 높이 27.95pt 안. 넓이를 넘으면 줄여서 맞춤)
+    public const double MemoFont = 12;
     public const double HeaderFont = 16;
     public const double ItemFont = 14;
 

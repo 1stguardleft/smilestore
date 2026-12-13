@@ -95,7 +95,7 @@ public static class OrderSheetExcelWriter
                 // 연락처 (4열 병합)
                 var contact = ws.Range(rContact, c0, rContact, cEnd).Merge();
                 if (store is not null && store.Contact.Length > 0) contact.Value = store.Contact;
-                contact.Style.Font.SetFontSize(L.ContactFont);
+                contact.Style.Font.SetFontSize(L.ContactFont).Font.SetBold();
                 contact.Style.Alignment.ShrinkToFit = true;
                 Center(contact);
 
@@ -135,7 +135,7 @@ public static class OrderSheetExcelWriter
 
                 // 메모 (4열 × 2행 병합)
                 var memo = ws.Range(rMemo, c0, rMemo + 1, cEnd).Merge();
-                memo.Style.Font.SetFontSize(L.ContactFont);
+                memo.Style.Font.SetFontSize(L.MemoFont);
                 memo.Style.Alignment.WrapText = true;
                 memo.Style.Alignment.SetVertical(XLAlignmentVerticalValues.Center);
                 if (store is not null && store.Memo.Length > 0) memo.Value = store.Memo;

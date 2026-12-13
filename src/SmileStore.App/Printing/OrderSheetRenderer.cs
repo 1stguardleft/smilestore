@@ -90,7 +90,7 @@ internal static class OrderSheetRenderer
         // 연락처
         var contactRect = new RectangleF(x, y, w, (float)L.ContactHeight);
         if (store is not null && store.Contact.Length > 0)
-            DrawText(g, store.Contact, contactRect, (float)L.ContactFont, FontStyle.Regular, center: true);
+            DrawText(g, store.Contact, contactRect, (float)L.ContactFont, FontStyle.Bold, center: true);
         y += contactRect.Height;
         g.DrawLine(thin, x, y, x + w, y);
 
@@ -120,7 +120,7 @@ internal static class OrderSheetRenderer
         // 메모 칸 (매장 메모, 없으면 빈 칸) + 매장 칸 바깥 굵은 선
         var memoRect = new RectangleF(x + 2, y, w - 4, (float)(L.Memo1Height + L.Memo2Height));
         if (store is not null && store.Memo.Length > 0)
-            DrawText(g, store.Memo, memoRect, (float)L.ContactFont, FontStyle.Regular, center: false);
+            DrawText(g, store.Memo, memoRect, (float)L.MemoFont, FontStyle.Regular, center: false);
         y += (float)(L.Memo1Height + L.Memo2Height);
         g.DrawRectangle(medium, x, top, w, y - top);
     }
