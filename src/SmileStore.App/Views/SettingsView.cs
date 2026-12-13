@@ -15,6 +15,7 @@ public sealed class SettingsView : UserControl
     private readonly AntdUI.Input _safetyStock = Tb("0");
     private readonly AntdUI.Switch _useLocalOnFail = new() { Size = new Size(52, 28), Margin = new Padding(0, 2, 12, 0) };
     private readonly AntdUI.Input _dataRoot = Tb();
+    private readonly Dictionary<AntdUI.Input, AntdUI.Button> _browse = new();   // 경로 칸 → [찾아보기]
     private readonly AntdUI.Input _portalId = Tb();
     private readonly AntdUI.Input _portalPw = Tb("새 비밀번호");
     private readonly AntdUI.Alert _pwState = new() { Height = 40, Radius = 8, Font = AppStyle.Font(9.5f) };
@@ -104,7 +105,24 @@ public sealed class SettingsView : UserControl
             layout.Controls.Add(names, 0, r);
             box.Dock = DockStyle.Fill;
             box.Margin = new Padding(0, 4, 0, 4);
-            layout.Controls.Add(box, 1, r);
+            if (BrowseFor(box) is { } browse)
+            {
+                // 경로 칸 : 직접 적지 않고 [찾아보기]로 고름 (2026-12-13 사용자 요청). 칸을 눌러도 선택 창이 열림
+                box.ReadOnly = true;
+                box.Cursor = Cursors.Hand;
+                var btn = AppStyle.SecondaryButton("찾아보기");
+                _browse[box] = btn;
+                box.Click += (_, _) => { if (btn.Enabled) browse(); };
+                btn.Height = 42; AppStyle.FitWidth(btn, 32); btn.Dock = DockStyle.Right; btn.Margin = new Padding(0);
+                btn.Click += (_, _) => browse();
+                var cell = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0, 4, 0, 4), Padding = new Padding(0) };
+                box.Margin = new Padding(0);
+                cell.Controls.Add(box);
+                cell.Controls.Add(new Panel { Dock = DockStyle.Right, Width = 8 });
+                cell.Controls.Add(btn);
+                layout.Controls.Add(cell, 1, r);
+            }
+            else layout.Controls.Add(box, 1, r);
             r++;
             if (box == _portalPw)
             {
@@ -165,6 +183,7 @@ public sealed class SettingsView : UserControl
         {
             _panmaeDb.Text = _host.ResolvePanmaeDbPath() ?? _panmaeDb.Text;
             _panmaeDb.ReadOnly = true;
+            if (_browse.TryGetValue(_panmaeDb, out var b)) { b.Enabled = false; _panmaeDb.Cursor = Cursors.Default; }   // 개발 모드는 db 폴더 고정
             _mainShare.Enabled = false;
             _process.Enabled = false;
             _useLocalOnFail.Enabled = false; // 개발 모드는 가져오기를 하지 않음
@@ -213,6 +232,46 @@ public sealed class SettingsView : UserControl
             if (FindForm() is { } form)
                 AntdUI.Message.success(form, "설정을 저장했습니다. 자료 폴더 변경은 다음 실행부터 적용됩니다.", AppStyle.Font(10.5f), 5);
         });
+    }
+
+    /// <summary>경로 칸이면 선택 창을 여는 동작, 아니면 null.</summary>
+    private Action? BrowseFor(AntdUI.Input box)
+    {
+        if (box == _panmaeDb) return () => PickFile(_panmaeDb);
+        if (box == _dataRoot) return () => PickFolder(_dataRoot, "일정산 자료를 둘 폴더를 고르세요");
+        return null;
+    }
+
+    /// <summary>판매박사 DB 파일(.FDB) 고르기. 지금 경로의 폴더에서 시작.</summary>
+    private void PickFile(AntdUI.Input box)
+    {
+        using var dlg = new OpenFileDialog
+        {
+            Title = "이 PC의 판매박사 DB 파일을 고르세요",
+            Filter = "판매박사 DB (*.fdb)|*.fdb|모든 파일 (*.*)|*.*",
+            CheckFileExists = true,
+            RestoreDirectory = true,
+        };
+        var cur = box.Text.Trim();
+        try
+        {
+            if (cur.Length > 0 && Directory.Exists(Path.GetDirectoryName(cur)))
+            {
+                dlg.InitialDirectory = Path.GetDirectoryName(cur);
+                dlg.FileName = Path.GetFileName(cur);
+            }
+        }
+        catch (ArgumentException) { }   // 잘못된 경로 글자면 기본 위치에서 시작
+        if (dlg.ShowDialog(FindForm()) == DialogResult.OK) box.Text = dlg.FileName;
+    }
+
+    /// <summary>폴더 고르기. 지금 폴더에서 시작.</summary>
+    private void PickFolder(AntdUI.Input box, string title)
+    {
+        using var dlg = new FolderBrowserDialog { Description = title, UseDescriptionForTitle = true, ShowNewFolderButton = true };
+        var cur = box.Text.Trim();
+        if (cur.Length > 0 && Directory.Exists(cur)) dlg.InitialDirectory = cur;
+        if (dlg.ShowDialog(FindForm()) == DialogResult.OK) box.Text = dlg.SelectedPath;
     }
 
     private static AntdUI.Input Tb(string? placeholder = null) => new()
