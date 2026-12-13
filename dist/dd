@@ -1,0 +1,22 @@
+2026-12-13 22:45:25  [ERROR]  판매박사 전표 미리 보기 창 작업
+    InvalidCastException: Specified cast is not valid.
+   at FirebirdSql.Data.Common.DbValue.GetBinary()
+   at FirebirdSql.Data.Client.Managed.Version10.GdsStatement.WriteRawParameter(IXdrWriter xdr, DbField field)
+   at FirebirdSql.Data.Client.Managed.Version10.GdsStatement.WriteParameters()
+   at FirebirdSql.Data.Client.Managed.Version10.GdsStatement.GetParameterData(IDescriptorFiller descriptorFiller, Int32 index)
+   at FirebirdSql.Data.Client.Managed.Version10.GdsStatement.SendExecuteToBuffer(Int32 timeout, IDescriptorFiller descriptorFiller)
+   at FirebirdSql.Data.Client.Managed.Version12.GdsStatement.Execute(Int32 timeout, IDescriptorFiller descriptorFiller)
+   at FirebirdSql.Data.FirebirdClient.FbCommand.ExecuteCommand(CommandBehavior behavior, Boolean returnsSet)
+   at FirebirdSql.Data.FirebirdClient.FbCommand.ExecuteNonQuery()
+   at SmileStore.Core.Firebird.PanSlipWriter.InsertHeader(FbConnection conn, FbTransaction tx, PanPlannedSlip s, DateOnly date, String memo)
+   at SmileStore.Core.Firebird.PanSlipWriter.Insert(PanSlipPlan shown, Func`2 replan, IReadOnlyCollection`1 storeIds, IReadOnlyCollection`1 productIds, DateOnly today, String memo)
+   at SmileStore.App.Views.OrderFillPanel.<>c__DisplayClass72_1.<SlipActions>b__12()
+   at System.Threading.Tasks.Task`1.InnerInvoke()
+   at System.Threading.ExecutionContext.RunFromThreadPoolDispatchLoop(Thread threadPoolThread, ExecutionContext executionContext, ContextCallback callback, Object state)
+--- End of stack trace from previous location ---
+   at System.Threading.ExecutionContext.RunFromThreadPoolDispatchLoop(Thread threadPoolThread, ExecutionContext executionContext, ContextCallback callback, Object state)
+   at System.Threading.Tasks.Task.ExecuteWithThreadLocal(Task& currentTaskSlot, Thread threadPoolThread)
+--- End of stack trace from previous location ---
+   at SmileStore.App.Views.OrderFillPanel.<>c__DisplayClass72_0.<<SlipActions>g__Insert|5>d.MoveNext()
+--- End of stack trace from previous location ---
+   at SmileStore.App.Forms.PanSlipPreviewForm.RunAsync(Button button, Func`1 work)
