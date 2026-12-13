@@ -33,7 +33,7 @@ public sealed record WarhInputPlan(
     PanStoreDayItems Pan,
     WarhList Portal,
     IReadOnlyList<WarhInputLine> Lines,
-    IReadOnlyList<WarhItem> AlreadyEntered,
+    IReadOnlyList<WarhItem> AlreadyEntered,   // 입고·조정이 이미 들어간 상품(반품만 있는 상품은 빼고)
     IReadOnlyList<string> Blockers,
     IReadOnlyList<string> Warnings)
 {
@@ -69,7 +69,7 @@ public sealed record WarhInputPlan(
     }
 }
 
-/// <summary>판매박사 품목 + 바코드 표 + 포탈 목록 → 입력 계획 (requirement 5.8, plan 3.7). UI 없음.</summary>
+/// <summary>판매박사 품목 + 바코드 표(판매박사 품목코드) + 포탈 목록 → 입력 계획 (requirement 5.8, plan 3.7). UI 없음.</summary>
 public static class WarhInputPlanner
 {
     public static WarhInputPlan Build(PanStoreDayItems pan, IReadOnlyDictionary<long, string> barcodes, WarhList portal)
@@ -107,7 +107,7 @@ public static class WarhInputPlanner
             else if (p.Qty <= 0) problem = "수량이 0 이하예요";
             else if (p.Qty != decimal.Truncate(p.Qty)) problem = "수량이 정수가 아니에요";
             else if (p.Id is null) problem = "판매박사 상품 번호가 없어요";
-            else if (barcode is null) problem = "바코드를 아직 넣지 않았어요";
+            else if (barcode is null) problem = "판매박사 품목코드(바코드)가 비어 있어요";
             else if (!ProductBarcodeRepository.IsValid(barcode)) problem = "바코드가 13자리 숫자가 아니에요";
 
             if (problem is null) ok.Add((barcode!, p.Name, p.Qty, p.Amount));
@@ -136,14 +136,20 @@ public static class WarhInputPlanner
             blockers.Add($"넣을 수 없는 상품이 {bad.Count}개 있어요 : " +
                          string.Join(", ", bad.Select(l => $"{string.Join("+", l.PanNames)}({l.Problem})")));
 
-        // 4) 포탈에 이미 입고·조정·반품이 들어간 상품이 있으면 사람이 확인 (점주 일부 입력·다른 날짜 짝 가능성).
-        //    조정이 들어간 상품(상태 2)은 입고수량을 바꿔도 최종수량이 바뀌지 않으므로 더더욱 넣으면 안 됨
-        var entered = portal.Items.Where(i => i.HasAnyEntry).ToList();
+        // 4) 포탈에 이미 입고·조정이 들어간 상품이 있으면 사람이 확인 (점주 일부 입력·다른 날짜 짝 가능성).
+        //    조정이 들어간 상품(상태 2)은 입고수량을 바꿔도 최종수량이 바뀌지 않으므로 더더욱 넣으면 안 됨.
+        //    반품만 있는 상품은 막지 않고 알린다(반품은 입고와 별개 기록, 2026-12-13 사용자 결정)
+        var entered = portal.Items.Where(i => i.HasInOrAdjust).ToList();
         if (entered.Count > 0)
-            blockers.Add("포탈에 이 날 이미 입고·조정·반품이 들어간 상품이 있어요 : " +
+            blockers.Add("포탈에 이 날 이미 입고·조정이 들어간 상품이 있어요 : " +
                          string.Join(", ", entered.Select(i => $"{i.ItemName} 입고 {i.WarhQty}" +
                              (i.DjsQty != 0 || i.Status == "2" ? $" 조정 {i.DjsQty}" : "") + (i.RtQty != 0 ? $" 반품 {i.RtQty}" : "") +
                              $" → 최종 {i.FinalQty}개")));
+        var returnsOnly = portal.Items.Where(i => i.RtQty != 0 && !i.HasInOrAdjust).ToList();
+        if (returnsOnly.Count > 0)
+            warnings.Add("이 날 포탈에 반품이 있어요(입고는 없음) : " +
+                         string.Join(", ", returnsOnly.Select(i => $"{i.ItemName} 반품 {i.RtQty}")) +
+                         ". 반품은 그대로 두고 입고만 넣어요. 넣은 뒤 포탈 화면에서 반품이 그대로인지 확인해 주세요.");
 
         // 5) 금액 확인 (막지는 않음)
         var panLineSum = pan.Lines.Sum(l => l.Amount);

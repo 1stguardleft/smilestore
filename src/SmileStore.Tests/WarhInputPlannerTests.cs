@@ -88,7 +88,7 @@ public sealed class WarhInputPlannerTests : IDisposable
         var plan = WarhInputPlanner.Build(pan, Barcodes, Portal(Standard));
         Assert.False(plan.CanSave);
         Assert.Empty(plan.Changes);
-        Assert.Contains(plan.Lines, l => l.Problem == "바코드를 아직 넣지 않았어요");
+        Assert.Contains(plan.Lines, l => l.Problem == "판매박사 품목코드(바코드)가 비어 있어요");
     }
 
     [Fact]
@@ -132,16 +132,41 @@ public sealed class WarhInputPlannerTests : IDisposable
     }
 
     [Theory]
-    [InlineData("0", 0, 0, 1)]   // 반품만 있음
     [InlineData("2", 0, 0, 0)]   // 조정 상태 (입고 0으로 조정됨)
     [InlineData("2", 6, 0, 0)]
-    public void 포탈에_조정_반품만_있어도_넣지_않음(string status, int djs, int warh, int rt)
+    public void 포탈에_조정만_있어도_넣지_않음(string status, int djs, int warh, int rt)
     {
         var pan = Pan(L(502114, "바나나 3입", 40, 2190));
         var row = P(1, Berry, "스마일)딸기(500g)", 12000, qty: warh) with { Status = status, DjsQty = djs, RtQty = rt };
         var plan = WarhInputPlanner.Build(pan, Barcodes, Portal(P(0, Banana, "스마일)바나나3입", 2190), row));
         Assert.False(plan.CanSave);
         Assert.Single(plan.AlreadyEntered);
+    }
+
+    [Fact]
+    public void 반품만_있으면_경고하고_넣을_수_있음()
+    {
+        var pan = Pan(L(502114, "바나나 3입", 40, 2190));
+        // 다른 상품 반품, 넣을 상품 자체의 반품 둘 다 막지 않음
+        var berry = P(1, Berry, "스마일)딸기(500g)", 12000) with { Status = "0", RtQty = 2 };
+        var banana = P(0, Banana, "스마일)바나나3입", 2190) with { Status = "0", RtQty = 1 };
+        var plan = WarhInputPlanner.Build(pan, Barcodes, Portal(banana, berry));
+        Assert.True(plan.CanSave);
+        Assert.Empty(plan.AlreadyEntered);
+        var w = Assert.Single(plan.Warnings, x => x.Contains("반품이 있어요"));
+        Assert.Contains("딸기(500g) 반품 2", w);
+        Assert.Contains("바나나3입 반품 1", w);
+        Assert.Equal(40, Assert.Single(plan.Changes).NewQty);
+
+        // 반품이 있어도 입고가 함께 있으면 막음
+        var plan2 = WarhInputPlanner.Build(pan, Barcodes, Portal(banana with { WarhQty = 3, Status = "1" }, berry));
+        Assert.False(plan2.CanSave);
+        Assert.Contains(plan2.Blockers, b => b.Contains("이미 입고"));
+
+        // 넣기 전·후 반품 비교 : 되풀이 행은 같은 값으로 보고, 바뀌거나 없어지면 알림
+        var before = Portal(banana, berry);
+        Assert.Empty(SevenWarhApi.ReturnsChanged(before, Portal(banana with { WarhQty = 40, Status = "1" }, berry, berry with { RowIndex = 2 })));
+        Assert.Equal(["스마일)딸기(500g) 반품 2→0"], SevenWarhApi.ReturnsChanged(before, Portal(banana, berry with { RtQty = 0 })));
     }
 
     [Theory]
@@ -195,19 +220,16 @@ public sealed class WarhInputPlannerTests : IDisposable
         return new ProductBarcodeRepository(db);
     }
 
-    [Fact]
-    public void 바코드_저장_고치기_지우기()
+    // 바코드는 판매박사 품목코드에서 읽는다(2026-12-12). 읽을 때 공백·하이픈을 빼고, 13자리 숫자인지는 입력 계획이 본다.
+    [Theory]
+    [InlineData(" 1171360100613 ", "1171360100613")]
+    [InlineData("1171-3601-00620", "1171360100620")]
+    [InlineData("1171360 100620", "1171360100620")]
+    [InlineData("   ", null)]
+    [InlineData(null, null)]
+    public void 품목코드_바코드_정리(string? input, string? expected)
     {
-        var repo = NewRepo();
-        repo.Set(502114, "바나나 3입", " 1171360100613 ");
-        repo.Set(502442, "야채/과일_13(청포도)", Grape13);
-        repo.Set(502479, "야채/과일_13(샤인머스캣)", Grape13);   // 같은 바코드 여러 상품 허용
-        repo.Set(502114, "바나나 3입", "1171-3601-00620");
-        var all = repo.GetAll();
-        Assert.Equal(3, all.Count);
-        Assert.Equal("1171360100620", all[502114].Barcode);
-        repo.Remove(502442);
-        Assert.False(repo.GetAll().ContainsKey(502442));
+        Assert.Equal(expected, ProductBarcodeRepository.Normalize(input));
     }
 
     [Theory]
@@ -217,7 +239,15 @@ public sealed class WarhInputPlannerTests : IDisposable
     [InlineData("")]
     public void 바코드는_숫자_13자리만(string barcode)
     {
-        Assert.Throws<ArgumentException>(() => NewRepo().Set(1, "a", barcode));
+        Assert.False(ProductBarcodeRepository.IsValid(ProductBarcodeRepository.Normalize(barcode)));
+        Assert.True(ProductBarcodeRepository.IsValid("1171360100613"));
+    }
+
+    [Fact]
+    public void 품목코드가_13자리가_아니면_넣지_않음()
+    {
+        var plan = WarhInputPlanner.Build(Pan(L(502114, "바나나 3입", 3, 2190)), new Dictionary<long, string> { [502114] = "117136010061" }, Portal(Standard));
+        Assert.Contains(plan.Lines, l => l.Problem == "바코드가 13자리 숫자가 아니에요");
     }
 
     [Fact]

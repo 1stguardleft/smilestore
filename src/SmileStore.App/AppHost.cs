@@ -25,6 +25,9 @@ public sealed class AppHost
 
     public bool IsDevelopment => Config.IsDevelopment;
 
+    /// <summary>앱 전체가 함께 쓰는 파트너포탈 로그인 세션(조회 API용).</summary>
+    internal Portal.PortalSession Portal { get; }
+
     private AppHost(AppConfig config, AppLog log, SmileDatabase db, string baseDir, string dataRoot)
     {
         Config = config;
@@ -36,6 +39,7 @@ public sealed class AppHost
         InboxDir = Path.Combine(dataRoot, "넣는곳");
         DoneDir = Path.Combine(dataRoot, "완료");
         DbBackupDir = Path.Combine(baseDir, "data", "backup");
+        Portal = new Portal.PortalSession(Settings, log);
     }
 
     /// <summary>프로그램 시작 시 1회: 설정 로드, 폴더·DB 준비, SQLite 백업.</summary>
@@ -112,4 +116,11 @@ public sealed class AppHost
                 "(logs 폴더의 기록도 함께 전달해 주세요.)");
         return new PanmaeDbOptions { SourceDbPath = dbPath, ClientLibrary = fbembed };
     }
+
+    /// <summary>
+    /// 판매박사 상품번호 → 세븐 바코드(판매박사 품목코드, requirement 5.8 · 2026-12-12 변경).
+    /// 판매박사 DB를 읽지 못하면 PanmaeReadException.
+    /// </summary>
+    public IReadOnlyDictionary<long, string> ReadPanBarcodes() =>
+        new PanmaeItemReader(CreatePanmaeOptions(), Log).ReadBarcodes();
 }

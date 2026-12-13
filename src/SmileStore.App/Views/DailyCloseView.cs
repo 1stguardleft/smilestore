@@ -780,23 +780,26 @@ public sealed class DailyCloseView : UserControl
         var got = new List<SevDayItems>();
         try
         {
-            progress.Report("파트너포탈 로그인 중...");
-            await using var client = await PortalWarhClient.OpenAsync(_host.Settings, _host.Log, new Progress<string>(s => progress.Report($"파트너포탈 · {s}...")));
-            int n = 0;
-            foreach (var (code, name, date) in targets)
+            progress.Report("파트너포탈 연결 중...");
+            await _host.Portal.UseAsync(async client =>
             {
-                progress.Report($"세븐 품목 받는 중 {++n}/{targets.Count} · {name} {date:M/d}");
-                try
+                got.Clear();   // 로그인이 끊겨 처음부터 다시 할 때
+                int n = 0;
+                foreach (var (code, name, date) in targets)
                 {
-                    var list = await client.Api.RetrieveAsync(WarhQuery.ForDate(code, name, date, today));
-                    got.Add(new SevDayItems(code, date, true, "", DateTime.Now, list.Items));
+                    progress.Report($"세븐 품목 받는 중 {++n}/{targets.Count} · {name} {date:M/d}");
+                    try
+                    {
+                        var list = await client.Api.RetrieveAsync(WarhQuery.ForDate(code, name, date, today));
+                        got.Add(new SevDayItems(code, date, true, "", DateTime.Now, list.Items));
+                    }
+                    catch (SevenDataException ex) when (ex is not SevenSessionExpiredException)
+                    {
+                        got.Add(new SevDayItems(code, date, false, FirstLine(ex.Message), DateTime.Now, []));
+                        _host.Log.Warn($"세븐 품목 받기 실패: {code} {name} {date:yyyy-MM-dd} {ex.Message.Replace('\n', ' ')}");
+                    }
                 }
-                catch (SevenDataException ex)
-                {
-                    got.Add(new SevDayItems(code, date, false, FirstLine(ex.Message), DateTime.Now, []));
-                    _host.Log.Warn($"세븐 품목 받기 실패: {code} {name} {date:yyyy-MM-dd} {ex.Message.Replace('\n', ' ')}");
-                }
-            }
+            }, new Progress<string>(s => progress.Report($"파트너포탈 · {s}...")));
         }
         catch (Exception ex)
         {

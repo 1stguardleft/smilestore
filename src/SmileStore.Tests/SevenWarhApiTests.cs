@@ -123,7 +123,7 @@ public sealed class SevenWarhApiTests
     [Fact]
     public void SSV가_아니면_로그인_끊김으로_안내()
     {
-        var ex = Assert.Throws<SevenDataException>(() =>
+        var ex = Assert.Throws<SevenSessionExpiredException>(() =>
             SevenWarhApi.ParseRetrieveResponse(new SsvHttpResult(200, "<html>login</html>"), Q));
         Assert.Contains("로그인", ex.Message);
     }

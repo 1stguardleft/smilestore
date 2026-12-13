@@ -62,7 +62,7 @@ public sealed class SevenStockTests : IDisposable
             new SsvHttpResult(200, $"SSV:UTF-8{RS}ErrorCode:int=-1{RS}ErrorMsg:string=세션 만료{RS}"), Q));
         Assert.Throws<SevenDataException>(() => SevenStockApi.ParseResponse(
             new SsvHttpResult(200, $"SSV:UTF-8{RS}ErrorCode:int=0{RS}Dataset:dsMaster{RS}_RowType_{US}strCd:string(32){RS}{RS}"), Q));
-        Assert.Throws<SevenDataException>(() => SevenStockApi.ParseResponse(new SsvHttpResult(200, "<html>login</html>"), Q));
+        Assert.Throws<SevenSessionExpiredException>(() => SevenStockApi.ParseResponse(new SsvHttpResult(200, "<html>login</html>"), Q));
         Assert.Throws<SevenDataException>(() => SevenStockApi.ParseResponse(
             new SsvHttpResult(200, Response(Row("52317", "091530", "a", "0", "0", "0", "많음"))), Q));
     }
@@ -100,6 +100,18 @@ public sealed class SevenStockTests : IDisposable
     }
 
     [Fact]
+    public void 같은_포탈상품이면_최근_팔린_품목_하나에만_재고()
+    {
+        var items = new List<OrderItem> { new("샤인", true, 3), new("청포도", true, 4) };
+        var links = OrderStockFill.Link(items, Barcodes, Portal, id => id == 3);
+        Assert.Equal("094806", links.Single(l => l.ItemName == "샤인").ItemCode);
+        Assert.Null(links.Single(l => l.ItemName == "청포도").ItemCode);
+        // 둘 다 최근 팔렸거나 둘 다 안 팔렸으면 둘 다 비움
+        Assert.All(OrderStockFill.Link(items, Barcodes, Portal, _ => true), l => Assert.Null(l.ItemCode));
+        Assert.All(OrderStockFill.Link(items, Barcodes, Portal, _ => false), l => Assert.Null(l.ItemCode));
+    }
+
+    [Fact]
     public void 재고_채우기_기말재고_없으면0_음수는_비움_직접적은값은_그대로()
     {
         var links = OrderStockFill.Link(
@@ -129,6 +141,33 @@ public sealed class SevenStockTests : IDisposable
         Assert.Equal(0, ch[(11, "사과")].Stock);
         Assert.DoesNotContain(ch.Keys, k => k.StoreId == 12);
         Assert.Equal((4, 1, 2), (r.Filled, r.Kept, r.Zero));
+    }
+
+    [Fact]
+    public void 기초재고가_음수면_0으로_보고_다시_계산()
+    {
+        var links = OrderStockFill.Link([new("바나나", true, 1), new("딸기", true, 2), new("사과", true, 7)],
+            new Dictionary<long, string>(Barcodes) { [7] = "1171360100040" }, Portal);
+        var entry = new OrderEntrySheet();
+        entry.Set(10, "사과", new OrderEntryCell(5, null, false, null));             // 사람이 적은 재고
+        // 기초, 매입, 판매, 점입, 점출, 반품, 조정, 기말
+        var stocks = new Dictionary<long, StockList>
+        {
+            [10] = new(StockQuery.ForToday("100", "x", new DateOnly(2026, 12, 13)),
+            [
+                new("091530", "x", -8, 3, 2, 0, 0, 0, 0, -7),   // 지난달 −8 → 0 + 3 − 2 = 1
+                new("094804", "x", -1, 0, 1, 0, 0, 0, 0, -2),   // 0으로 봐도 −1 → 비움
+                new("090660", "x", -3, 0, 0, 0, 0, 0, 0, -3),   // 직접 적은 칸 : 그대로지만 알림
+            ]),
+        };
+        var r = OrderStockFill.Fill(entry, [10], links, stocks);
+        var ch = r.Changes.ToDictionary(c => (c.StoreId, c.Item), c => c.Cell);
+        Assert.Equal(1, ch[(10, "바나나")].Stock);
+        Assert.False(ch.ContainsKey((10, "딸기")));
+        Assert.Equal((10L, "딸기", -1m), Assert.Single(r.Odd));
+        Assert.False(ch.ContainsKey((10, "사과")));
+        Assert.Equal([(10L, "바나나", -8m), (10L, "딸기", -1m), (10L, "사과", -3m)], r.BasicZeroed);
+        Assert.Equal(1m, OrderStockFill.EndWithBasicZero(new("x", "x", 2, 0, 0, 0, 0, 0, -1, 1)));   // 기초가 양수면 그대로
     }
 
     [Fact]

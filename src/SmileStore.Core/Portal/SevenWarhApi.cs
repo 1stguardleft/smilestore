@@ -57,18 +57,32 @@ public sealed record WarhItem(int RowIndex, string? Barcode, string? ItemCode, s
 
     /// <summary>입고·조정·반품 중 하나라도 들어갔거나 조정 상태인지(입력 전 "이미 들어감" 판단).</summary>
     public bool HasAnyEntry => WarhQty != 0 || DjsQty != 0 || RtQty != 0 || Status == "2";
+
+    /// <summary>
+    /// 입고·조정이 들어갔거나 조정 상태인지(반품은 빼고). 입고 입력을 막는 판단에 쓴다.
+    /// 반품은 [조회] 탭에서 매입구분(반품)으로 따로 잡히는 별개 기록이고, 이 목록에는 같은 상품 줄에 보여 줄 뿐이다(2026-12-13 사용자 확인).
+    /// </summary>
+    public bool HasInOrAdjust => WarhQty != 0 || DjsQty != 0 || Status == "2";
 }
+
+/// <summary>
+/// [조회] 탭 합계(retrieveTab1List) 중 요청한 점포 × 입고일 : 입고(warhDvCd 01)·반품 금액과 수량.
+/// 금액 = 과세+부가세+면세+영세 (일정산 세븐 금액과 같은 규칙, 반품은 음수로 옴). 행이 없으면 0.
+/// </summary>
+public sealed record WarhTotals(WarhQuery Query, decimal InAmount, int InQty, int InRows, decimal ReturnAmount, int ReturnQty, int ReturnRows);
 
 /// <summary>한 점포 × 입고일의 포탈 상품 목록. Raw는 저장 때 행을 그대로 복사하려고 원본을 함께 둔다.</summary>
 public sealed record WarhList(WarhQuery Query, IReadOnlyList<WarhItem> Items, SsvDataset Raw);
 
 /// <summary>
 /// 직납 입고 내역 조정(PPOD0140) › [입고 및 조정] 탭 API (requirement 5.8, analysis.txt 4.7).
-/// 10-1단계 : 조회만. 저장(saveTab2)은 10-3단계에서 추가한다.
+/// 조회(retrieveTab2List)와 저장(saveTab2, 10-3단계 2026-12-13). 저장은 입고수량(warhQty)만 바꾼다.
 /// </summary>
 public sealed class SevenWarhApi
 {
     public const string RetrievePath = "/pp/pp/od/PPOD0140/retrieveTab2List";
+    public const string SavePath = "/pp/pp/od/PPOD0140/saveTab2";
+    public const string TotalsPath = "/pp/pp/od/PPOD0140/retrieveTab1List";
 
     private static readonly string[] RequiredColumns = ["itemBarc", "itemCd", "itemNm", "warhQty", "strCd", "warhYmd"];
 
@@ -89,6 +103,147 @@ public sealed class SevenWarhApi
         var body = BuildRetrieveRequest(_wmonId(), q).Serialize();
         var res = await _post(RetrievePath, body, ct);
         return ParseRetrieveResponse(res, q);
+    }
+
+    /// <summary>
+    /// 입고수량을 저장하고 반영을 확인한다 (requirement 5.8, analysis 4.7).
+    /// current는 저장 직전에 조회한 목록이어야 한다(그 행을 그대로 복사해 U/O 쌍을 만든다).
+    /// 성공하면 포탈이 돌려준 갱신 목록. ErrorCode가 0이 아니거나 바꾼 상품의 입고수량이 새 값이 아니면 SevenDataException.
+    /// </summary>
+    public async Task<WarhList> SaveAsync(WarhList current, IReadOnlyList<WarhChange> changes, CancellationToken ct = default)
+    {
+        var body = BuildSaveRequest(_wmonId(), current, changes).Serialize();
+        var res = await _post(SavePath, body, ct);
+        return ParseSaveResponse(res, current.Query, changes);
+    }
+
+    /// <summary>
+    /// 저장 요청 : 조회와 같은 변수·조회조건 + dsMaster(바뀐 행만, 행마다 U(새 값) + O(조회 원본) 한 쌍).
+    /// 컬럼 정의·값은 조회 응답 그대로 복사하고 warhQty만 바꾼다(금액 칸도 그대로, 화면과 같음).
+    /// </summary>
+    public static SsvMessage BuildSaveRequest(string wmonId, WarhList current, IReadOnlyList<WarhChange> changes)
+    {
+        if (changes.Count == 0) throw new ArgumentException("바꿀 상품이 없습니다.", nameof(changes));
+        if (changes.Select(c => c.RowIndex).Distinct().Count() != changes.Count)
+            throw new ArgumentException("같은 상품 행을 두 번 바꾸려 했습니다.", nameof(changes));
+
+        var raw = current.Raw;
+        int cQty = raw.Col("warhQty"), cBarc = raw.Col("itemBarc");
+        var ds = new SsvDataset("dsMaster");
+        ds.Columns.AddRange(raw.Columns);
+        ds.ColumnDefs.AddRange(raw.ColumnDefs);
+        foreach (var c in changes)
+        {
+            if (c.RowIndex < 0 || c.RowIndex >= raw.Rows.Count)
+                throw new SevenDataException("포탈 목록에 없는 행을 바꾸려 했습니다. 다시 해 주세요.");
+            var orig = raw.Rows[c.RowIndex].Values;
+            // 계획을 세운 목록과 지금 보내는 목록이 같은 행인지 한 번 더 확인 (다른 상품에 넣지 않도록)
+            var item = current.Items[c.RowIndex];
+            if (Clean(orig[cBarc]) != c.Barcode || item.Barcode != c.Barcode || item.WarhQty != c.OldQty)
+                throw new SevenDataException($"포탈 목록이 바뀌었습니다. ({c.ItemName ?? c.Barcode})\n다시 해 주세요.");
+            if (c.NewQty < 0)
+                throw new SevenDataException($"넣을 수량이 0보다 작습니다. ({c.ItemName ?? c.Barcode} {c.NewQty})");
+
+            var u = (string?[])orig.Clone();
+            u[cQty] = c.NewQty.ToString(CultureInfo.InvariantCulture);
+            ds.Rows.Add(new SsvRow("U", u));
+            ds.Rows.Add(new SsvRow("O", (string?[])orig.Clone()));
+        }
+
+        var req = BuildRetrieveRequest(wmonId, current.Query);
+        req.Datasets.Add(ds);
+        return req;
+    }
+
+    /// <summary>
+    /// 넣기 전·후 목록의 반품수량 비교 (requirement 5.8, 2026-12-13). 바뀐 상품을 "상품명 반품 2→0"처럼 돌려준다.
+    /// 반품이 있으면 같은 상품 행이 입고 전표 × 반품 건 수만큼 되풀이되므로 바코드마다 0이 아닌 반품수량의 종류로 비교한다.
+    /// </summary>
+    public static IReadOnlyList<string> ReturnsChanged(WarhList before, WarhList after)
+    {
+        static Dictionary<string, (string Name, SortedSet<int> Qty)> Map(WarhList l) =>
+            l.Items.Where(i => i.RtQty != 0).GroupBy(i => i.Barcode ?? i.ItemCode ?? i.ItemName ?? "")
+             .ToDictionary(g => g.Key, g => (g.First().ItemName ?? g.Key, new SortedSet<int>(g.Select(i => i.RtQty))));
+        var b = Map(before);
+        var a = Map(after);
+        string Q(SortedSet<int>? s) => s is null ? "0" : string.Join("/", s);
+        return b.Keys.Union(a.Keys)
+            .Where(k => !(b.TryGetValue(k, out var x) && a.TryGetValue(k, out var y) && x.Qty.SetEquals(y.Qty)))
+            .Select(k => $"{(b.TryGetValue(k, out var x) ? x.Name : a[k].Name)} 반품 {Q(b.GetValueOrDefault(k).Qty)}→{Q(a.GetValueOrDefault(k).Qty)}")
+            .ToList();
+    }
+
+    /// <summary>
+    /// 저장 응답 검증 : ErrorCode 0(ParseOk), 갱신 목록(dsMaster)이 요청한 점포·입고일이고,
+    /// 바꾼 상품마다 그 바코드 행이 정확히 1개이며 입고수량이 새 값일 때만 성공. resultCount는 보지 않는다(성공해도 0).
+    /// </summary>
+    public static WarhList ParseSaveResponse(SsvHttpResult res, WarhQuery q, IReadOnlyList<WarhChange> changes)
+    {
+        var msg = ParseOk(res);
+        var ds = msg.FindDataset("dsMaster")
+                 ?? throw new SevenDataException("파트너포탈 저장 응답에 상품 목록이 없어 들어갔는지 확인하지 못했습니다.\n포탈 화면에서 확인해 주세요.");
+        var list = ParseMaster(ds, q);
+        var wrong = new List<string>();
+        foreach (var c in changes)
+        {
+            var rows = list.Items.Where(i => i.Barcode == c.Barcode).ToList();
+            if (rows.Count != 1) wrong.Add($"{c.ItemName ?? c.Barcode} (목록에 {rows.Count}개)");
+            else if (rows[0].WarhQty != c.NewQty) wrong.Add($"{c.ItemName ?? c.Barcode} ({c.NewQty}개를 넣었는데 {rows[0].WarhQty}개)");
+        }
+        if (wrong.Count > 0)
+            throw new SevenDataException("파트너포탈이 저장했다고 했지만 수량이 맞지 않습니다 : " + string.Join(", ", wrong) +
+                                         "\n포탈 화면에서 확인해 주세요.");
+        return list;
+    }
+
+    /// <summary>
+    /// [조회] 탭 합계를 조회한다(조회만, 2026-12-13). 요청은 [입고 및 조정] 조회와 같은 모양(캡처 문서 2절).
+    /// 포탈 입고 입력 뒤 포탈이 계산한 금액을 다시 받는 데 쓴다.
+    /// </summary>
+    public async Task<WarhTotals> RetrieveTotalsAsync(WarhQuery q, CancellationToken ct = default)
+    {
+        var body = BuildRetrieveRequest(_wmonId(), q).Serialize();
+        var res = await _post(TotalsPath, body, ct);
+        return ParseTotalsResponse(res, q);
+    }
+
+    /// <summary>
+    /// 합계 응답 : 조회기간의 여러 날짜·구분 행이 올 수 있어 요청한 점포·입고일 행만 더한다(다른 행은 버림).
+    /// warhDvCd 01 = 입고, 그 밖 = 반품. 금액 칸이 하나도 없으면 오류.
+    /// </summary>
+    public static WarhTotals ParseTotalsResponse(SsvHttpResult res, WarhQuery q)
+    {
+        var msg = ParseOk(res);
+        var ds = msg.FindDataset("dsMaster")
+                 ?? throw new SevenDataException("파트너포탈 합계 응답에 목록(dsMaster)이 없습니다.\n포탈 화면이 바뀌었을 수 있습니다.");
+        var missing = new[] { "strCd", "warhYmd", "warhDvCd", "warhQty" }.Where(c => ds.IndexOf(c) < 0).ToList();
+        var amtCols = new[] { "txAmt", "vatAmt", "dftxAmt", "zeroAmt" }.Select(ds.IndexOf).Where(i => i >= 0).ToList();
+        if (missing.Count > 0 || amtCols.Count == 0)
+            throw new SevenDataException($"파트너포탈 합계에 필요한 칸이 없습니다. ({string.Join(", ", missing.Append(amtCols.Count == 0 ? "금액" : "").Where(x => x.Length > 0))})\n포탈 화면이 바뀌었을 수 있습니다.");
+
+        int cStr = ds.Col("strCd"), cYmd = ds.Col("warhYmd"), cDv = ds.Col("warhDvCd"), cQty = ds.Col("warhQty");
+        var wantStore = NormalizeStore(q.StoreCode);
+        var wantYmd = Ymd(q.WarhDate);
+        decimal inAmt = 0, rtAmt = 0;
+        int inQty = 0, rtQty = 0, inRows = 0, rtRows = 0;
+        foreach (var row in ds.Rows)
+        {
+            var v = row.Values;
+            if (NormalizeStore(v[cStr]) != wantStore || (v[cYmd]?.Trim() ?? "") != wantYmd) continue;
+            decimal amt = 0;
+            foreach (var c in amtCols) amt += ParseDec(v[c], "합계 금액");
+            var qty = ParseInt(v[cQty], "합계 수량") ?? 0;
+            if ((v[cDv]?.Trim() ?? "") == "01") { inAmt += amt; inQty += qty; inRows++; }
+            else { rtAmt += amt; rtQty += qty; rtRows++; }
+        }
+        return new WarhTotals(q, inAmt, inQty, inRows, rtAmt, rtQty, rtRows);
+    }
+
+    private static decimal ParseDec(string? s, string what)
+    {
+        if (string.IsNullOrWhiteSpace(s)) return 0;
+        if (decimal.TryParse(s.Trim(), NumberStyles.Number, CultureInfo.InvariantCulture, out var d)) return d;
+        throw new SevenDataException($"파트너포탈 {what} 값을 읽을 수 없습니다. ({s})");
     }
 
     /// <summary>조회 요청 : 변수 3개 + 조회조건 dsRetvCnd (캡처한 화면 요청과 같은 모양).</summary>
@@ -134,9 +289,9 @@ public sealed class SevenWarhApi
 
         SsvMessage msg;
         try { msg = SsvMessage.Parse(res.Body); }
-        catch (FormatException)
+        catch (FormatException ex)
         {
-            throw new SevenDataException("파트너포탈 로그인이 끊겼거나 화면이 바뀌었습니다.\n다시 해 주세요. (응답이 SSV 형식이 아님)");
+            throw new SevenSessionExpiredException("파트너포탈 로그인이 끊겼거나 화면이 바뀌었습니다.\n다시 해 주세요. (응답이 SSV 형식이 아님)", ex);
         }
 
         var code = msg.GetVariable("ErrorCode");

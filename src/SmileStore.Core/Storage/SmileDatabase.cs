@@ -59,6 +59,8 @@ public sealed class SmileDatabase
         // 발주서 재고 채우기(2026-12-11) : 1이면 파트너포탈 재고 현황으로 자동 채운 재고(사람이 안 고침)
         AddColumnIfMissing(conn, "order_entry", "stock_auto", "INTEGER NOT NULL DEFAULT 0");
         AddColumnIfMissing(conn, "close_sev_line", "slip_no", "TEXT NOT NULL DEFAULT ''");   // 포탈 입고 전표번호(같은 상품 되풀이 행 세기)
+        // 포탈 입고 입력 뒤 [조회] 탭 합계로 다시 받은 포탈 입고 금액(2026-12-13). 못 받았으면 NULL
+        AddColumnIfMissing(conn, "portal_warh_input", "portal_amount", "INTEGER");
         MigrateItemMemoKeys(conn);
     }
 
@@ -295,7 +297,8 @@ public sealed class SmileDatabase
             PRIMARY KEY (ship_date, driver, store_id)
         );
 
-        -- 세븐 포탈 입고 입력(requirement 5.8) : 판매박사 상품 → 세븐 상품 바코드 (사용자가 입력)
+        -- 세븐 포탈 입고 입력(requirement 5.8) : 판매박사 상품 → 세븐 상품 바코드 (예전에 프로그램에서 입력하던 표)
+        -- 2026-12-12부터 쓰지 않음 : 바코드는 판매박사 품목코드(JAEPUMCODE)에서 읽는다. 예전 자료 보존용으로 표만 남김
         -- 판매박사 상품 여러 개가 같은 바코드일 수 있음(예 : 야채/과일_13(청포도)·(샤인머스캣) → 야채/과일_13)
         CREATE TABLE IF NOT EXISTS product_barcode (
             pan_item_id    INTEGER PRIMARY KEY,   -- 판매박사 JAEPUMCOUNT
@@ -359,5 +362,24 @@ public sealed class SmileDatabase
             cost_price  INTEGER,
             PRIMARY KEY (store_code, warh_date, line_no)
         );
+
+        -- 세븐 포탈 입고 입력 기록 (requirement 5.8, 2026-12-13). 넣을 때마다 상품 한 줄씩 남김(지우지 않음)
+        CREATE TABLE IF NOT EXISTS portal_warh_input (
+            id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            input_at    TEXT    NOT NULL,      -- yyyy-MM-dd HH:mm:ss
+            store_code  TEXT    NOT NULL,      -- 앞자리 0 뺀 점포코드
+            store_name  TEXT,
+            warh_date   TEXT    NOT NULL,      -- 포탈 입고일 (= 판매박사 출고일)
+            barcode     TEXT    NOT NULL,
+            item_code   TEXT,
+            item_name   TEXT,
+            old_qty     INTEGER NOT NULL,      -- 바꾸기 전 입고수량
+            new_qty     INTEGER NOT NULL,      -- 넣은 입고수량
+            result      TEXT    NOT NULL,      -- 성공 / 실패
+            message     TEXT,                  -- 실패 이유
+            dev_mode    INTEGER NOT NULL DEFAULT 0,
+            portal_amount INTEGER                -- 넣은 뒤 [조회] 탭 합계로 다시 받은 포탈 입고 금액
+        );
+        CREATE INDEX IF NOT EXISTS ix_portal_warh_input_day ON portal_warh_input (store_code, warh_date);
         """;
 }

@@ -35,6 +35,7 @@ internal sealed class OrderPrintPanel : UserControl
         _catalog = catalog;
         BackColor = AppStyle.PageBg;
         Build();
+        _host.Portal.Warmup();   // 발주서 작성의 재고 채우기용 파트너포탈 로그인을 뒤에서 미리 해 둠
         var courses = _repo.GetAllCourses();
         _date.Value = CourseChecker.NextDeliveryDate(DateOnly.FromDateTime(DateTime.Today), courses).ToDateTime(TimeOnly.MinValue);
         _date.ValueChanged += (_, _) => Reload();

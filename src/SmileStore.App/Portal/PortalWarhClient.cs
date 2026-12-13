@@ -8,7 +8,7 @@ namespace SmileStore.App.Portal;
 /// <summary>
 /// 파트너포탈 [입고 및 조정] 탭 API를 로그인한 브라우저 안에서 부른다 (requirement 5.8, analysis 4.7).
 /// 세션 쿠키가 HttpOnly라 밖으로 꺼내지 않고, 포탈 페이지 안에서 fetch로 보낸다(화면이 보내는 것과 같은 출처·쿠키).
-/// 지금은 조회만 한다 : [입고 및 조정] 목록(PPOD0140), 직납 재고 현황(PPOD0130).
+/// [입고 및 조정] 목록(PPOD0140) 조회·입고수량 저장(5.8, 2026-12-13), 직납 재고 현황(PPOD0130)·마감 내역(PPOD0160)은 조회만.
 /// </summary>
 internal sealed class PortalWarhClient : IAsyncDisposable
 {
@@ -21,12 +21,16 @@ internal sealed class PortalWarhClient : IAsyncDisposable
     /// <summary>직납 재고 현황 조회(PPOD0130, 조회 전용). 발주서 재고 채우기에 쓴다.</summary>
     public SevenStockApi Stock { get; }
 
+    /// <summary>직납 마감 내역 조회(PPOD0160, 조회 전용). 월정산 화면에 쓴다.</summary>
+    public SevenCloseApi Close { get; }
+
     private PortalWarhClient(PortalBrowser portal, AppLog? log)
     {
         _portal = portal;
         _log = log;
         Api = new SevenWarhApi(PostAsync, () => _wmonId);
         Stock = new SevenStockApi(PostAsync, () => _wmonId);
+        Close = new SevenCloseApi(PostAsync, () => _wmonId);
     }
 
     /// <summary>브라우저를 열고 로그인한다. 실패하면 SevenDataException.</summary>

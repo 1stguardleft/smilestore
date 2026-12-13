@@ -35,6 +35,8 @@ public sealed class MainForm : Form
         new(NavKey.Home, 0xE80F, "홈", false),
         new(NavKey.DailyClose, 0xE9D5, "일정산 수행", false),
         new(NavKey.DailyCloseLookup, 0xE721, "일정산 조회", false),   // 저장된 날짜별 결과(SQLite)를 결과 화면 모양으로 보기
+        new(NavKey.MonthClose, 0xE787, "월정산 수행", false,           // 2026-12-11 1단계 : 파트너포탈 직납 마감 내역 조회(PPOD0160)
+            "월 단위 정산 : 1단계로 파트너포탈 직납 마감 내역을 보여 줘요."),
         new(NavKey.ProductBarcode, 0xE8EC, "상품 바코드", false),    // 세븐 포탈 입고 입력용 판매박사 상품 ↔ 세븐 바코드 (requirement 5.8)
         new(NavKey.StoreCourse, 0xE719, "매장·코스 / 발주서", false), // 2차 (requirement 8장)
     ];
@@ -49,8 +51,6 @@ public sealed class MainForm : Form
     [
         new(NavKey.OrderQty, 0xE710, "발주량 입력 / 추천", true,
             "매장×품목 발주량을 입력하고, 지난 배송을 바탕으로 추천값을 제안합니다."),
-        new(NavKey.MonthClose, 0xE787, "월정산", true,
-            "월 단위 정산 요약과 결과 엑셀을 제공합니다."),
         new(NavKey.CardClose, 0xE8C7, "카드정산", true,
             "카드사별 대사와 차이를 확인합니다. 업무 정의 확정 후 제공됩니다."),
     ];
@@ -72,6 +72,23 @@ public sealed class MainForm : Form
         Controls.Add(BuildBanner());
 
         Load += (_, _) => NavigateTo(NavKey.Home);
+
+        // 파트너포탈 로그인을 프로그램이 뜰 때부터 뒤에서 해 두고 쓰는 동안 유지 (2026-12-13 사용자 요청)
+        // 개발 모드도 같음(포탈은 실제 포탈). 조작(마우스·키보드)을 알려 자리를 비운 동안에는 유지하지 않게 함
+        Application.AddMessageFilter(new ActivityFilter(_host.Portal));
+        Shown += (_, _) => _host.Portal.StartKeepWarm(TimeSpan.FromSeconds(3));
+    }
+
+    /// <summary>마우스 누름·키 누름을 PortalSession에 알린다(메시지는 그대로 통과).</summary>
+    private sealed class ActivityFilter(Portal.PortalSession portal) : IMessageFilter
+    {
+        private const int WM_KEYDOWN = 0x0100, WM_LBUTTONDOWN = 0x0201, WM_RBUTTONDOWN = 0x0204, WM_MOUSEWHEEL = 0x020A;
+
+        public bool PreFilterMessage(ref Message m)
+        {
+            if (m.Msg is WM_KEYDOWN or WM_LBUTTONDOWN or WM_RBUTTONDOWN or WM_MOUSEWHEEL) portal.NoteActivity();
+            return false;
+        }
     }
 
     private Control BuildSidebar()
@@ -264,6 +281,7 @@ public sealed class MainForm : Form
         NavKey.Settings => new SettingsView(_host),
         NavKey.Log => new LogView(_host),
         NavKey.StoreCourse => new StoreCourseView(_host),
+        NavKey.MonthClose => new MonthCloseView(_host),
         _ => ComingSoon(key),
     };
 
@@ -281,7 +299,7 @@ public sealed class MainForm : Form
 
     private static ComingSoonView ComingSoon(NavKey key)
     {
-        var d = Future.First(f => f.Key == key);
+        var d = Primary.Concat(Future).First(f => f.Key == key);
         return new ComingSoonView(Ico(d.Icon), d.Caption, d.Desc);
     }
 

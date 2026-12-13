@@ -69,6 +69,15 @@ public sealed record ReconcileRow
     /// <summary>확인 완료 체크(사용자 입력, 확인 필요 건에만 의미). 같은 건이면 다음 정산에도 이어짐.</summary>
     public bool Confirmed { get; set; }
 
+    /// <summary>
+    /// 이 결과를 정산한 뒤에 포탈에 입고를 넣은 시각(requirement 5.8, 2026-12-13). 화면 표시용(DB 결과에는 저장 안 함).
+    /// 있으면 "포탈에 입고 넣음 (다음 정산 때 확인)"으로 보이고 확인 필요 건수에서 빠진다. 다음 정산 결과에는 붙지 않는다.
+    /// </summary>
+    public DateTime? PortalInputAt { get; set; }
+
+    /// <summary>포탈에 넣은 뒤 [조회] 탭 합계로 다시 받은 포탈 입고 금액(PortalInputAt과 함께, 못 받았으면 null). 화면 표시용.</summary>
+    public long? PortalAmount { get; set; }
+
     public int Rank => (int)Status;
 
     // ---- 확인메모·확인 완료를 이어 붙이는 키 (요구사항 5.7) ----

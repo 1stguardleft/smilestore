@@ -343,7 +343,7 @@ public static class CloseDetailBuilder
         if (pan is not null && row.PanAmount is { } pa && Math.Abs(pan.Items.SlipTotal) != Math.Abs(pa))
             notes.Add($"판매박사 품목 합계({Math.Abs(pan.Items.SlipTotal):N0}원)가 결과 표({Math.Abs(pa):N0}원)와 달라요. 정산 뒤 전표가 바뀌었을 수 있어요.");
         if (lines.Any(l => l.Note.Contains("바코드 미등록")))
-            notes.Add("바코드를 넣지 않은 판매박사 상품은 세븐 상품과 짝짓지 못해요. [상품 바코드] 메뉴에서 넣어 주세요.");
+            notes.Add("바코드가 없는 판매박사 상품은 세븐 상품과 짝짓지 못해요. 판매박사 상품의 품목코드 칸에 세븐 바코드를 넣어 주세요.");
         var view = new CloseDetailView(row, row.PanDate, sevDate, pan, sev, lines, notes);
         if (sev is { Ok: true } && row.SevAmount is { } sa && Math.Abs(sa) != view.SevTotal)
             notes.Add($"세븐 품목 합계({view.SevTotal:N0}원)가 결과 표({Math.Abs(sa):N0}원)와 달라요. 정산 뒤 포탈 자료가 바뀌었거나 원가가 없는 상품이 있을 수 있어요.");

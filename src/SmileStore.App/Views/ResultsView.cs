@@ -1,6 +1,7 @@
 using SmileStore.App.Forms;
 using SmileStore.Core.DailyClose;
 using SmileStore.Core.Excel;
+using SmileStore.Core.Portal;
 using SmileStore.Core.Reconcile;
 using SmileStore.Core.Storage;
 
@@ -18,6 +19,8 @@ public sealed class ResultsView : UserControl
     private readonly DailyCloseOutput _output;
     private readonly ReconcileResult _result;
     private readonly CloseRepository _repo;
+    // 포탈에 입고를 넣은 건 : (앞자리 0 뺀 점포코드, 입고일 = 출고일) → 마지막으로 넣은 시각 (requirement 5.8 "기록")
+    private readonly Dictionary<(string Store, DateOnly Date), PortalInputRepository.InputMark> _portalInputs = new();
 
     private readonly DataGridView _grid = new();
     private readonly Dictionary<string, (AntdUI.Button Button, RowCategory[] Set)> _filterButtons = new();
@@ -29,7 +32,7 @@ public sealed class ResultsView : UserControl
     private Label? _checkTag, _checkNum, _checkHint;
 
     /// <summary>아직 확인이 남은 건 : 확인 필요 상태이면서 확인 완료 체크가 없는 건.</summary>
-    private static bool Pending(ReconcileRow r) => r.Status.NeedsCheck() && !r.Confirmed;
+    private static bool Pending(ReconcileRow r) => r.Status.NeedsCheck() && !r.Confirmed && r.PortalInputAt is null;
 
     /// <summary>일치로 관리하는 건 : 원래 일치 + 확인 완료로 체크한 확인 필요 건.</summary>
     private static bool AsOk(ReconcileRow r) => r.Status == ReconcileStatus.일치 || (r.Status.NeedsCheck() && r.Confirmed);
@@ -59,22 +62,26 @@ public sealed class ResultsView : UserControl
 
     /// <summary>
     /// 화면에 보이는 상태(행마다 정확히 하나). 확인 필요 건을 확인 완료로 체크하면 '일치 (확인 완료)'로 넘어간다.
+    /// 세븐 입고 이력 미존재 건을 정산 뒤 포탈에 넣었으면 '포탈에 입고 넣음'(확인 필요 건수에서 빠짐, 다음 정산 때 다시 대사).
     /// 상태 필터는 이 중 여러 개를 골라 보는 방식이고, 표 위 탭은 자주 쓰는 묶음이다.
     /// </summary>
-    public enum RowCategory { 금액불일치, 세븐없음, 판매박사없음, 확인완료, 일치, 영원 }
+    public enum RowCategory { 금액불일치, 세븐없음, 판매박사없음, 포탈입력, 확인완료, 일치, 영원 }
 
     public static string CategoryText(RowCategory c) => c switch
     {
         RowCategory.금액불일치 => "금액 불일치",
         RowCategory.세븐없음 => "세븐 입고 이력 미존재",
         RowCategory.판매박사없음 => "판매박사 판매 전표 미존재",
+        RowCategory.포탈입력 => "포탈에 입고 넣음 (다음 정산 때 확인)",
         RowCategory.확인완료 => "일치 (확인 완료)",
         RowCategory.일치 => "일치",
         _ => "확인 불필요 (0원)",
     };
 
     public static RowCategory CategoryOf(ReconcileRow r) =>
-        r.Status.NeedsCheck() && r.Confirmed ? RowCategory.확인완료 : r.Status switch
+        r.Status.NeedsCheck() && r.Confirmed ? RowCategory.확인완료
+        : r.Status == ReconcileStatus.세븐에없음 && r.PortalInputAt is not null ? RowCategory.포탈입력
+        : r.Status switch
         {
             ReconcileStatus.금액다름 => RowCategory.금액불일치,
             ReconcileStatus.세븐에없음 => RowCategory.세븐없음,
@@ -84,7 +91,8 @@ public sealed class ResultsView : UserControl
         };
 
     public static readonly RowCategory[] AllCategories = Enum.GetValues<RowCategory>();
-    private static readonly RowCategory[] CheckSet = [RowCategory.금액불일치, RowCategory.세븐없음, RowCategory.판매박사없음];
+    // 포탈에 넣은 건은 확인 필요 목록에 함께 보이되(무엇을 넣었는지 보이게) 건수에는 세지 않는다
+    private static readonly RowCategory[] CheckSet = [RowCategory.금액불일치, RowCategory.세븐없음, RowCategory.판매박사없음, RowCategory.포탈입력];
     private static readonly RowCategory[] OkSet = [RowCategory.확인완료, RowCategory.일치];
     private static readonly RowCategory[] ZeroSet = [RowCategory.영원];
     private static readonly RowCategory[] ForcedSet = [RowCategory.확인완료];
@@ -125,6 +133,7 @@ public sealed class ResultsView : UserControl
             }
         }
         else _repo.ApplyMemos(_date, _result.Rows);
+        LoadPortalInputs();
 
         if (filter is not null) _cats = [.. filter];
         else if (PendingCount == 0) _cats = [.. AllCategories];   // 남은 확인 필요 건이 없으면 기본 필터를 전체로
@@ -449,6 +458,7 @@ public sealed class ResultsView : UserControl
 
     private static readonly Color BadgeRedBg = Color.FromArgb(0xFE, 0xE4, 0xE2);
     private static readonly Color BadgeGreenBg = Color.FromArgb(0xD5, 0xEE, 0xDD);
+    private static readonly Color BadgeBlueBg = Color.FromArgb(0xDF, 0xEC, 0xFA);
 
     /// <summary>상태 칸을 둥근 색 배지로 그린다(글자와 색을 함께 : 확인 필요 빨강 · 일치 초록 · 0원 회색).</summary>
     private void PaintStatusBadge(object? sender, DataGridViewCellPaintingEventArgs e)
@@ -462,6 +472,12 @@ public sealed class ResultsView : UserControl
         {
             RowCategory.금액불일치 or RowCategory.세븐없음 or RowCategory.판매박사없음 => (AppStyle.CheckRedText, BadgeRedBg),
             RowCategory.확인완료 or RowCategory.일치 => (AppStyle.OkGreenText, BadgeGreenBg),
+            RowCategory.포탈입력 => PortalMatch(d) switch
+            {
+                true => (AppStyle.OkGreenText, BadgeGreenBg),
+                false => (AppStyle.Attn, AppStyle.AttnBadgeBg),
+                null => (AppStyle.Info, BadgeBlueBg),
+            },
             _ => (AppStyle.TextSecondary, AppStyle.Subtle),
         };
         var text = Convert.ToString(e.Value) ?? "";
@@ -531,17 +547,17 @@ public sealed class ResultsView : UserControl
     }
 
     /// <summary>열별 정렬 기준 값(화면 글자가 아니라 실제 값 : 금액은 숫자, 날짜는 날짜).</summary>
-    private static IComparable? SortKey(ReconcileRow r, int col) => col switch
+    private IComparable? SortKey(ReconcileRow r, int col) => col switch
     {
-        0 => AsOk(r) ? (int)ReconcileStatus.일치 : r.Rank,
+        0 => AsOk(r) ? (int)ReconcileStatus.일치 : r.PortalInputAt is not null && r.Status == ReconcileStatus.세븐에없음 ? 7 : r.Rank,
         1 => string.IsNullOrEmpty(r.StoreName) ? r.StoreCode : r.StoreName,
         2 => r.Kind.ToString(),
         3 => r.PanDate,
-        4 => r.SevDate,
+        4 => ShownSevDate(r),
         5 => r.PanAmount,
-        6 => r.SevAmount,
-        7 => r.Diff,
-        8 => r.Note,
+        6 => ShownSevAmount(r),
+        7 => ShownDiff(r),
+        8 => NoteText(r),
         MemoCol => r.Memo,
         ConfirmCol => r.Status.NeedsCheck() ? (r.Confirmed ? 1 : 0) : null,
         _ => null,
@@ -587,15 +603,15 @@ public sealed class ResultsView : UserControl
         foreach (var d in Filtered())
         {
             int idx = _grid.Rows.Add(
-                d.Status.NeedsCheck() && d.Confirmed ? "일치 (확인 완료)" : d.Status.ToDisplay(),
+                StatusText(d),
                 string.IsNullOrEmpty(d.StoreName) ? d.StoreCode : $"{d.StoreName} ({d.StoreCode})",
                 d.Kind.ToString(),
                 d.PanDate?.ToString("M/d") ?? "",
-                d.SevDate?.ToString("M/d") ?? "",
+                ShownSevDate(d)?.ToString("M/d") ?? "",
                 d.PanAmount?.ToString("N0") ?? "",
-                d.SevAmount?.ToString("N0") ?? "",
-                d.Diff.ToString("N0"),
-                d.Note,
+                ShownSevAmount(d)?.ToString("N0") ?? "",
+                ShownDiff(d).ToString("N0"),
+                NoteText(d),
                 d.Memo,
                 d.Confirmed);
             var row = _grid.Rows[idx];
@@ -611,6 +627,20 @@ public sealed class ResultsView : UserControl
                 row.Cells[0].Style.ForeColor = AppStyle.OkGreenText;
                 row.Cells[0].Style.Font = AppStyle.Font(10f, true);
                 row.Cells[0].ToolTipText = $"원래 상태 : {d.Status.ToDisplay()}";
+            }
+            else if (d.PortalInputAt is { } pin && d.Status == ReconcileStatus.세븐에없음)
+            {
+                // 포탈에 넣은 건 : 빨간 바탕 대신 그대로, 입고일·세븐·차이는 넣은 뒤 받은 포탈 금액(파란 글씨) (다음 정산에서 다시 맞춰 봄)
+                row.Cells[0].Style.Font = AppStyle.Font(10f, true);
+                row.Cells[0].ToolTipText = $"원래 상태 : {d.Status.ToDisplay()} · {pin:M/d HH:mm} 포탈에 입고 넣음 (다음 일정산에서 다시 맞춰 봐요)";
+                foreach (var c in new[] { 4, 6, 7 })
+                {
+                    row.Cells[c].Style.ForeColor = AppStyle.Info;
+                    row.Cells[c].ToolTipText = d.PortalAmount is null
+                        ? "포탈에 넣은 뒤 금액을 받지 못했어요 (상세 → [다시 받기])"
+                        : $"포탈에 넣은 뒤 받은 금액이에요 ({pin:M/d HH:mm}). 정산 결과는 다음 일정산 때 바뀌어요";
+                }
+                if (PortalMatch(d) is false) row.Cells[7].Style.ForeColor = AppStyle.Attn;
             }
             else if (d.Status.NeedsCheck())
             {
@@ -670,18 +700,125 @@ public sealed class ResultsView : UserControl
     }
 
     /// <summary>품목별 상세 창을 연다. 창에서 메모를 고치면 표에도 넣고 저장한다.</summary>
+    // 상세 창은 한 번에 하나만 (2026-12-13) : 창을 만드는 동안(판매박사 바코드 읽기 1~2초) 다시 두 번 누르면
+    // 그 클릭이 대기열에 남았다가 첫 창이 뜬 뒤 처리되어 같은 상세가 두 개 뜰 수 있었다
+    private bool _detailOpen;
+
     private void OpenDetail(int rowIndex, ReconcileRow d)
+    {
+        if (_detailOpen) return;
+        _detailOpen = true;
+        try { OpenDetailCore(rowIndex, d); }
+        finally
+        {
+            // 창을 닫은 뒤 대기열에 남은 클릭도 무시하도록 한 박자 늦게 푼다
+            if (IsHandleCreated && !IsDisposed) BeginInvoke(() => _detailOpen = false);
+            else _detailOpen = false;
+        }
+    }
+
+    private void OpenDetailCore(int rowIndex, ReconcileRow d)
     {
         _grid.EndEdit();
         _host.Log.Info($"일정산 상세 열기: {d.StoreName}({d.StoreCode}) {d.Kind} 출고 {d.PanDate?.ToString("M/d") ?? "-"} 입고 {d.SevDate?.ToString("M/d") ?? "-"}");
         Ui.RunSafe(this, _host.Log, "일정산 상세 열기", () =>
         {
-            using var f = new Forms.CloseDetailForm(_host, d);
+            Forms.CloseDetailForm f;
+            var cursor = Cursor.Current;
+            Cursor.Current = Cursors.WaitCursor;   // 창을 만드는 동안(판매박사 읽기) 기다리는 중임을 보임
+            try { f = new Forms.CloseDetailForm(_host, d); }
+            finally { Cursor.Current = cursor; }
+            using var _ = f;
+            // 상세 창에서 포탈에 넣거나 금액을 새로 받으면 창을 닫기 전에도 뒤의 목록을 바로 다시 그림 (2026-12-13)
+            f.PortalInputChanged += () => ApplyPortalInput(d, f);
             f.ShowDialog(FindForm());
             if (f.Memo == d.Memo.Trim()) return;
-            _grid.Rows[rowIndex].Cells[MemoCol].Value = f.Memo;
+            // 창에서 넣은 뒤 목록을 다시 그렸으면 줄 순서가 바뀌었을 수 있어 그 건의 줄을 찾아 넣음
+            var gridRow = _grid.Rows.Cast<DataGridViewRow>().FirstOrDefault(r => ReferenceEquals(r.Tag, d))
+                          ?? (rowIndex < _grid.Rows.Count ? _grid.Rows[rowIndex] : null);
+            if (gridRow is not null) gridRow.Cells[MemoCol].Value = f.Memo;
             SaveMemoOf(d, f.Memo);
         });
+    }
+
+    // ---- 포탈에 넣은 건의 화면 값 (2026-12-13) : 저장된 정산 결과 대신 넣은 뒤 받은 포탈 금액으로 보여 줌 ----
+
+    private static bool IsPortalInput(ReconcileRow r) => r.PortalInputAt is not null && r.Status == ReconcileStatus.세븐에없음;
+
+    /// <summary>포탈 금액이 판매박사와 같은지 (금액을 못 받았으면 null).</summary>
+    private static bool? PortalMatch(ReconcileRow r) =>
+        !IsPortalInput(r) || r.PortalAmount is not { } a || r.PanAmount is not { } p ? null : a == (long)Math.Round(p, MidpointRounding.AwayFromZero);
+
+    private static DateOnly? ShownSevDate(ReconcileRow r) => IsPortalInput(r) ? r.SevDate ?? r.PanDate : r.SevDate;
+    private static decimal? ShownSevAmount(ReconcileRow r) => IsPortalInput(r) && r.PortalAmount is { } a ? a : r.SevAmount;
+    private static decimal ShownDiff(ReconcileRow r) =>
+        IsPortalInput(r) && r.PortalAmount is { } a ? a - (r.PanAmount ?? 0) : r.Diff;
+
+    private static string StatusText(ReconcileRow r) => CategoryOf(r) != RowCategory.포탈입력 ? CategoryText(CategoryOf(r)) : PortalMatch(r) switch
+    {
+        true => "포탈에 넣음 · 금액 일치",
+        false => "포탈에 넣음 · 금액 다름",
+        null => CategoryText(RowCategory.포탈입력),
+    };
+
+    /// <summary>결과 행들의 출고일 범위에서 포탈에 입고를 넣은 기록을 읽는다. 못 읽어도 화면은 그대로 연다.</summary>
+    private void LoadPortalInputs()
+    {
+        var days = _result.Rows.Where(r => r.Kind == TradeKind.입고 && r.PanDate is not null).Select(r => r.PanDate!.Value).ToList();
+        if (days.Count == 0) return;
+        try
+        {
+            foreach (var (k, v) in new PortalInputRepository(_host.Db).LastSuccess(days.Min(), days.Max())) _portalInputs[k] = v;
+        }
+        catch (Exception ex) { _host.Log.Warn($"포탈 입고 입력 기록 읽기 실패: {ex.Message}"); }
+        foreach (var r in _result.Rows) MarkPortalInput(r);
+    }
+
+    /// <summary>
+    /// 그 결과를 정산한 뒤에 포탈에 넣은 세븐 입고 이력 미존재 입고 건이면 '포탈에 입고 넣음'으로 표시한다.
+    /// 넣은 뒤 다시 정산한 결과에는 붙이지 않는다(그 정산이 포탈 자료를 새로 받아 다시 맞춰 봤으므로).
+    /// </summary>
+    private void MarkPortalInput(ReconcileRow r)
+    {
+        r.PortalInputAt = null;
+        r.PortalAmount = null;
+        if (r.Status != ReconcileStatus.세븐에없음 || r.Kind != TradeKind.입고 || r.PanDate is not { } p) return;
+        if (!_portalInputs.TryGetValue((SevenWarhApi.NormalizeStore(r.StoreCode), p), out var mark)) return;
+        if (mark.At <= RanAtOf(r)) return;
+        r.PortalInputAt = mark.At;
+        r.PortalAmount = mark.PortalAmount;
+    }
+
+    private DateTime RanAtOf(ReconcileRow r)
+    {
+        var day = RowDay(r);
+        return _output.Days.FirstOrDefault(d => d.Date == day)?.RanAt ?? _output.RanAt;
+    }
+
+    /// <summary>참고 칸 : 엔진 참고 + "포탈에 입고 입력함 (M/D HH:mm)" (입고 건, 판매박사 출고일 = 포탈 입고일).</summary>
+    private string NoteText(ReconcileRow d)
+    {
+        if (d.Kind != TradeKind.입고 || d.PanDate is not { } p
+            || !_portalInputs.TryGetValue((SevenWarhApi.NormalizeStore(d.StoreCode), p), out var m)) return d.Note;
+        var mark = PortalInputRepository.NoteText(m.At, m.PortalAmount);
+        return d.Note.Length == 0 ? mark : d.Note + " · " + mark;
+    }
+
+    /// <summary>상세 창에서 넣은 결과(시각·포탈 금액)를 이 행에 반영하고 목록·건수를 다시 그린다.</summary>
+    private void ApplyPortalInput(ReconcileRow d, Forms.CloseDetailForm f)
+    {
+        if (d.PanDate is not { } p) return;
+        var key = (SevenWarhApi.NormalizeStore(d.StoreCode), p);
+        if (f.PortalInputAt is { } at)
+            _portalInputs[key] = new PortalInputRepository.InputMark(at, f.PortalAmount);
+        else if (d.PortalInputAt is { } at0)
+            _portalInputs[key] = new PortalInputRepository.InputMark(at0, d.PortalAmount);   // [다시 받기]로 금액만 새로 받음
+        else return;
+        MarkPortalInput(d);
+        _host.Log.Info($"결과 목록 갱신 : {d.StoreName}({d.StoreCode}) 출고 {p:M/d} → {StatusText(d)}" +
+                       (d.PortalAmount is { } a ? $", 포탈 {a:N0}원" : ""));
+        RefreshCounts();
+        FillGrid(keepScroll: true);
     }
 
     private void OnMemoEdited(object? sender, DataGridViewCellEventArgs e)

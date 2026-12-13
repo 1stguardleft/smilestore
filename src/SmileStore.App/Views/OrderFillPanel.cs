@@ -1,4 +1,5 @@
 using SmileStore.App.Controls;
+using SmileStore.App.Forms;
 using SmileStore.App.Portal;
 using SmileStore.App.Printing;
 using SmileStore.Core.Course;
@@ -40,6 +41,9 @@ internal sealed class OrderFillPanel : UserControl
     private readonly Label _progress = new() { AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0) };
     private readonly AntdUI.Button _autoFill = AppStyle.PineButton("출고 채우기 (판매량 계산)");
     private readonly AntdUI.Button _stockFill = AppStyle.PineButton("재고 채우기 (파트너포탈)");
+
+    /// <summary>자동 재고 칸 테두리(파랑). 자동 출고는 초록, 반품은 빨강.</summary>
+    private static readonly Color StockEdge = Color.FromArgb(0xA9, 0xC4, 0xF5);
     private readonly Label _sumHead = new() { AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Anchor = AnchorStyles.Left, Margin = new Padding(12, 0, 0, 0) };
     private readonly AntdUI.Button _sumToggle = AppStyle.SecondaryButton("▸  품목별 합계 펼쳐 보기");
     private readonly AntdUI.Button _scopeCourse = AppStyle.SecondaryButton("이 코스");
@@ -51,7 +55,7 @@ internal sealed class OrderFillPanel : UserControl
     private TableLayoutPanel _root = null!;
     private readonly List<StoreBlock> _storeBlocks = new();
 
-    /// <summary>[‹ 발주서 출력으로 돌아가기]를 눌렀을 때.</summary>
+    /// <summary>[‹ 돌아가기](발주서 출력으로)를 눌렀을 때.</summary>
     public event EventHandler? BackRequested;
 
     public OrderFillPanel(AppHost host, CourseCatalog catalog, IReadOnlyList<OrderItem> items, DateOnly date, IReadOnlyList<CourseEntry> courses)
@@ -66,6 +70,7 @@ internal sealed class OrderFillPanel : UserControl
         BackColor = AppStyle.PageBg;
         foreach (var c in courses) _entries[c.Driver] = _repo.Get(date, c.Driver);
         Build();
+        _host.Portal.Warmup();   // 재고 채우기 전에 파트너포탈 로그인을 뒤에서 미리 해 둠
         ShowCourse(0);
     }
 
@@ -113,30 +118,34 @@ internal sealed class OrderFillPanel : UserControl
 
     private Control BuildHeader()
     {
-        var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, Margin = new Padding(0) };
+        var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 5, RowCount = 1, Margin = new Padding(0) };
         t.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 
         var left = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Anchor = AnchorStyles.Left, Margin = new Padding(0) };
-        var back = new Label { Text = "‹ 발주서 출력으로 돌아가기", AutoSize = true, Font = AppStyle.Font(10f, true), ForeColor = AppStyle.Pine, Cursor = Cursors.Hand, Margin = new Padding(0) };
+        // 돌아가기 : 제목 왼쪽, 다른 버튼과 같은 크기로 잘 보이게 (2026-12-11 사용자 요청)
+        var back = AppStyle.SecondaryButton("‹  돌아가기");
+        back.Font = AppStyle.Font(11.5f, true); back.ForeColor = AppStyle.Pine;
+        back.Height = 48; AppStyle.FitWidth(back, 40); back.Anchor = AnchorStyles.Left; back.Margin = new Padding(0, 0, 18, 0);
         back.Click += (_, _) => { CommitEdits(); BackRequested?.Invoke(this, EventArgs.Empty); };
-        left.Controls.Add(back);
+        t.Controls.Add(back, 0, 0);
         left.Controls.Add(_title);
         left.Controls.Add(_sub);
-        t.Controls.Add(left, 0, 0);
+        t.Controls.Add(left, 1, 0);
 
-        t.Controls.Add(_saved, 1, 0);
+        t.Controls.Add(_saved, 2, 0);
         var excel = AppStyle.SecondaryButton("엑셀로 저장");
         excel.Height = 44; AppStyle.FitWidth(excel, 40); excel.Anchor = AnchorStyles.Right; excel.Margin = new Padding(0, 0, 10, 0);
         excel.Click += (_, _) => Ui.RunSafe(this, _host.Log, "발주서 엑셀 저장", SaveExcel);
-        t.Controls.Add(excel, 2, 0);
+        t.Controls.Add(excel, 3, 0);
         var print = AppStyle.PineButton("인쇄 미리보기");
         print.Height = 48; print.Font = AppStyle.Font(12f, true); AppStyle.FitWidth(print, 48); print.Anchor = AnchorStyles.Right; print.Margin = new Padding(0);
         print.Click += (_, _) => Ui.RunSafe(this, _host.Log, "발주서 인쇄", Print);
-        t.Controls.Add(print, 3, 0);
+        t.Controls.Add(print, 4, 0);
         return t;
     }
 
@@ -150,20 +159,22 @@ internal sealed class OrderFillPanel : UserControl
         t.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
         t.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        var left = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Anchor = AnchorStyles.Left, Margin = new Padding(0) };
-        left.Controls.Add(new Label { Text = "수량 채우기", AutoSize = true, Font = AppStyle.Section(), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0, 0, 0, 4) });
-        var legend = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
-        legend.Controls.Add(Legend(AppStyle.PineSoft, Color.FromArgb(0x9C, 0xC9, 0xB2), "자동으로 채운 값 (고칠 수 있어요)"));
+        // 1줄 : 제목 + 버튼 두 개 / 2줄 : 색 설명 + 진행 (좁은 창에서도 버튼이 색 설명을 가리지 않게)
+        t.Controls.Add(new Label { Text = "수량 채우기", AutoSize = true, Font = AppStyle.Section(), ForeColor = AppStyle.TextPrimary, Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 12, 0) }, 0, 0);
+        var legend = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Dock = DockStyle.Left, Margin = new Padding(0), Padding = new Padding(0, 6, 8, 0) };
+        legend.Controls.Add(Legend(AppStyle.PineSoft, Color.FromArgb(0x9C, 0xC9, 0xB2), "자동 출고"));
+        legend.Controls.Add(Legend(AppStyle.AccentSoft, StockEdge, "자동 재고 (포탈)"));
         legend.Controls.Add(Legend(Color.White, AppStyle.InputBorder, "직접 입력"));
         legend.Controls.Add(Legend(AppStyle.CheckRedBg, AppStyle.CheckRedBorder, "반품"));
-        left.Controls.Add(legend);
-        t.Controls.Add(left, 0, 0);
 
         _autoFill.Height = 44; AppStyle.FitWidth(_autoFill, 40); _autoFill.Anchor = AnchorStyles.Right; _autoFill.Margin = new Padding(0, 0, 10, 0);
         _autoFill.Click += async (_, _) => await AutoFillAsync();
         t.Controls.Add(_autoFill, 1, 0);
         _stockFill.Height = 44; AppStyle.FitWidth(_stockFill, 40); _stockFill.Anchor = AnchorStyles.Right; _stockFill.Margin = new Padding(0);
         _stockFill.Click += async (_, _) => await StockFillAsync();
+        var tip = new ToolTip();
+        tip.SetToolTip(_autoFill, "지난 배송과 재고로 이번 출고량을 계산해요. 재고를 먼저 채우세요.");
+        tip.SetToolTip(_stockFill, "파트너포탈 기말재고를 가져와요 (조회만, 고칠 수 있어요).");
         t.Controls.Add(_stockFill, 2, 0);
 
         var line = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0) };
@@ -173,7 +184,9 @@ internal sealed class OrderFillPanel : UserControl
         _progress.TextAlign = ContentAlignment.MiddleLeft;
         _progress.AutoEllipsis = true;
         line.Padding = new Padding(0, 4, 0, 0);
-        line.Controls.Add(_progress);
+        _progress.TextAlign = ContentAlignment.MiddleRight;
+        line.Controls.Add(_progress);   // Fill은 먼저 넣어야 색 설명 오른쪽 나머지를 차지함
+        line.Controls.Add(legend);
         t.Controls.Add(line, 0, 1);
         t.SetColumnSpan(line, 3);
         card.Controls.Add(t);
@@ -321,9 +334,7 @@ internal sealed class OrderFillPanel : UserControl
         var c = Course;
         var e = Entry;
         int n = c.StoreIds.Count;
-        _progress.Text = $"재고 입력 {c.StoreIds.Count(e.HasStock)} / {n}곳     출고 채움 {c.StoreIds.Count(e.HasOut)} / {n}곳     " +
-                         $"반품 있음 {c.StoreIds.Count(e.HasReturn)}곳          " +
-                         "재고는 파트너포탈 기말재고(고칠 수 있음) · 반품은 직접 입력 · 출고는 판매량 계산(재고를 먼저 채우세요)";
+        _progress.Text = $"재고 {c.StoreIds.Count(e.HasStock)} / {n}곳   ·   출고 {c.StoreIds.Count(e.HasOut)} / {n}곳   ·   반품 있음 {c.StoreIds.Count(e.HasReturn)}곳";
         foreach (var b in _storeBlocks) b.UpdateChip(e);
         if (_courses.Count > 1) UpdateCourseButtons();
     }
@@ -481,19 +492,29 @@ internal sealed class OrderFillPanel : UserControl
 
     /// <summary>
     /// 이 코스 매장마다 파트너포탈 직납 재고 현황(이번 달, 수량)을 조회만 해서 기말재고를 재고 칸에 넣는다.
-    /// 발주서 품목 → 판매박사 상품 → 상품 바코드 → 포탈 상품코드로 짝짓는다. 사람이 적은 재고는 덮어쓰지 않는다.
+    /// 발주서 품목 → 판매박사 상품 → 판매박사 품목코드(바코드) → 포탈 상품코드로 짝짓는다. 사람이 적은 재고는 덮어쓰지 않는다.
     /// </summary>
     private async Task StockFillAsync()
     {
         CommitEdits();
         var c = Course;
         var barcodeRepo = new ProductBarcodeRepository(_host.Db);
-        var barcodes = barcodeRepo.GetAll().ToDictionary(kv => kv.Key, kv => kv.Value.Barcode);
+        IReadOnlyDictionary<long, string> barcodes;
+        try
+        {
+            barcodes = await Task.Run(_host.ReadPanBarcodes);   // 바코드 = 판매박사 품목코드 (2026-12-12 변경)
+        }
+        catch (PanmaeReadException ex)
+        {
+            _host.Log.Warn($"재고 채우기: 판매박사 품목코드(바코드) 읽기 실패 - {ex.Message.Replace('\n', ' ')}");
+            Ui.Warn(this, ex.Message);
+            return;
+        }
         var (portalItems, _) = barcodeRepo.GetPortalItems();
         if (!_items.Any(i => i.PanItemId is { } id && barcodes.ContainsKey(id)))
         {
             Ui.Warn(this, "발주서 품목에 세븐 바코드가 하나도 없어 재고를 채울 수 없어요.\n" +
-                          "[발주서 품목]에서 판매박사 품목을 연결하고, [상품 바코드] 메뉴에서 바코드를 넣어 주세요.");
+                          "[발주서 품목]에서 판매박사 품목을 연결하고, 판매박사 상품의 품목코드 칸에 세븐 바코드를 넣어 주세요.");
             return;
         }
         var stores = c.StoreIds.Select(id => (Id: id, Store: _catalog.Store(id))).ToList();
@@ -505,90 +526,95 @@ internal sealed class OrderFillPanel : UserControl
         }
 
         var today = DateOnly.FromDateTime(DateTime.Today);
-        var oldText = _stockFill.Text;
+        _host.Log.Info($"===== 발주서 재고 채우기 (파트너포탈 조회만): {_date:yyyy-MM-dd} {c.Driver} 매장 {targets.Count}곳, 재고 {today:yyyy-MM} =====");
+
+        // 진행·결과는 화면 가운데 창에 (끝날 때까지 닫히지 않음)
+        async Task<StockFillSummary> Work(IProgress<StockFillStep> step)
+        {
+            try
+            {
+                var failed = new List<string>();
+                // 로그인은 앱 전체가 함께 쓰는 세션(PortalSession) : 화면에 들어올 때 미리 해 두었으면 그대로 씀
+                var (stocks, refreshed) = await Task.Run(() => _host.Portal.UseAsync<(Dictionary<long, StockList>, List<WarhItem>?)>(async client =>
+                {
+                    lock (failed) failed.Clear();   // 로그인이 끊겨 처음부터 다시 할 때
+                    // 바코드는 있는데 받아 둔 포탈 상품 목록에 없으면 목록을 새로 받는다(상품코드를 알려고, 조회만)
+                    List<WarhItem>? fresh = null;
+                    bool needList = _items.Any(i => i.PanItemId is { } id && barcodes.TryGetValue(id, out var b) && !portalItems.ContainsKey(b));
+                    if (needList)
+                    {
+                        step.Report(new StockFillStep("포탈 상품 목록 받는 중...", 0, 0));
+                        var first = targets[0].Store!;
+                        var list = await client.Api.RetrieveAsync(WarhQuery.ForDate(first.Code, first.Name, today, today));
+                        if (list.Items.Count > 0) fresh = list.Items.ToList();
+                    }
+                    var result = new Dictionary<long, StockList>();
+                    int n = 0;
+                    foreach (var (id, st) in targets)
+                    {
+                        step.Report(new StockFillStep($"재고 받는 중  {n + 1} / {targets.Count}  ·  {_catalog.DisplayName(id)}", n, targets.Count));
+                        n++;
+                        try
+                        {
+                            result[id] = await client.Stock.RetrieveAsync(StockQuery.ForToday(st!.Code, st.Name, today));
+                            _host.Log.Info($"재고 조회: {st.Code} {st.Name} {result[id].Items.Count}행");
+                        }
+                        catch (SevenDataException ex) when (ex is not SevenSessionExpiredException)
+                        {
+                            // 한 매장이 안 되면 그 매장만 빼고 계속 (로그인이 끊긴 경우는 세션이 다시 로그인해 처음부터 다시 함)
+                            _host.Log.Warn($"재고 조회 실패: {st!.Code} {st.Name} {ex.Message.Replace('\n', ' ')}");
+                            lock (failed) failed.Add(_catalog.DisplayName(id));
+                        }
+                    }
+                    step.Report(new StockFillStep("재고 칸에 넣는 중...", targets.Count, targets.Count));
+                    return (result, fresh);
+                }, new Progress<string>(s => step.Report(new StockFillStep($"파트너포탈 · {s}...", 0, 0)))));
+
+                if (refreshed is not null)
+                {
+                    barcodeRepo.SavePortalItems(refreshed);
+                    (portalItems, _) = barcodeRepo.GetPortalItems();
+                    _host.Log.Info($"포탈 상품 목록 새로 받음: {refreshed.Count}개");
+                }
+                // 같은 포탈 상품을 쓰는 품목(예 : 감귤·한라봉)은 최근 8주 판매박사에서 팔린 품목에 재고를 준다
+                var sold = _catalog.Source.Items.Where(i => i.LineCount > 0).Select(i => i.Id).ToHashSet();
+                var links = OrderStockFill.Link(_items, barcodes, portalItems, sold.Contains);
+                var fill = OrderStockFill.Fill(Entry, c.StoreIds, links, stocks);
+                foreach (var (id, item, cell) in fill.Changes) Entry.Set(id, item, cell);
+                _repo.SaveCells(_date, c.Driver, fill.Changes);
+                Refill();
+                MarkSaved();
+
+                var noCode = stores.Count - targets.Count;
+                var skipped = links.Where(l => l.ItemCode is null).ToList();
+                _host.Log.Info($"발주서 재고 채우기: {_date:yyyy-MM-dd} {c.Driver} 채움 {fill.Filled}(0 {fill.Zero}), 그대로 {fill.Kept}, 음수 {fill.Odd.Count}, 기초 음수→0 {fill.BasicZeroed.Count}, " +
+                               $"조회 실패 {failed.Count}곳, 점포코드 없음 {noCode}곳, 못 채운 품목 {skipped.Count}개");
+                return new StockFillSummary(stocks.Count, fill.Filled, fill.Zero, fill.Kept,
+                    fill.Odd.Select(o => (_catalog.DisplayName(o.StoreId), o.Item, o.Value)).ToList(),
+                    failed, noCode, skipped.Select(l => (l.ItemName, l.Reason ?? "")).ToList(),
+                    fill.BasicZeroed.Select(o => (_catalog.DisplayName(o.StoreId), o.Item, o.Basic)).ToList());
+            }
+            catch (SevenDataException ex)
+            {
+                _host.Log.Warn($"발주서 재고 채우기 실패: {ex.Message.Replace('\n', ' ')}");
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _host.Log.Error("발주서 재고 채우기", ex);
+                throw new InvalidOperationException($"파트너포탈 재고를 가져오는 중 문제가 발생했습니다.\n\n{ex.Message}\n\n문제가 계속되면 개발자에게 logs 폴더의 기록을 전달해 주세요.", ex);
+            }
+        }
+
         _stockFill.Enabled = false;
         _autoFill.Enabled = false;
         try
         {
-            _host.Log.Info($"===== 발주서 재고 채우기 (파트너포탈 조회만): {_date:yyyy-MM-dd} {c.Driver} 매장 {targets.Count}곳, 재고 {today:yyyy-MM} =====");
-            var progress = new Progress<string>(s => _stockFill.Text = s);
-            var failed = new List<string>();
-            var (stocks, refreshed) = await Task.Run<(Dictionary<long, StockList>, List<WarhItem>?)>(async () =>
-            {
-                await using var client = await PortalWarhClient.OpenAsync(_host.Settings, _host.Log, new Progress<string>(s => ((IProgress<string>)progress).Report(s + "...")));
-                // 바코드는 있는데 받아 둔 포탈 상품 목록에 없으면 목록을 새로 받는다(상품코드를 알려고, 조회만)
-                List<WarhItem>? fresh = null;
-                bool needList = _items.Any(i => i.PanItemId is { } id && barcodes.TryGetValue(id, out var b) && !portalItems.ContainsKey(b));
-                if (needList)
-                {
-                    ((IProgress<string>)progress).Report("포탈 상품 목록 받는 중...");
-                    var first = targets[0].Store!;
-                    var list = await client.Api.RetrieveAsync(WarhQuery.ForDate(first.Code, first.Name, today, today));
-                    if (list.Items.Count > 0) fresh = list.Items.ToList();
-                }
-                var result = new Dictionary<long, StockList>();
-                int n = 0;
-                foreach (var (id, st) in targets)
-                {
-                    ((IProgress<string>)progress).Report($"재고 조회 중... {++n}/{targets.Count}");
-                    try
-                    {
-                        result[id] = await client.Stock.RetrieveAsync(StockQuery.ForToday(st!.Code, st.Name, today));
-                        _host.Log.Info($"재고 조회: {st.Code} {st.Name} {result[id].Items.Count}행");
-                    }
-                    catch (SevenDataException ex)
-                    {
-                        // 한 매장이 안 되면 그 매장만 빼고 계속 (로그인이 끊긴 경우는 다음 매장도 실패해 모두 빠짐)
-                        _host.Log.Warn($"재고 조회 실패: {st!.Code} {st.Name} {ex.Message.Replace('\n', ' ')}");
-                        lock (failed) failed.Add(_catalog.DisplayName(id));
-                    }
-                }
-                return (result, fresh);
-            });
-
-            if (refreshed is not null)
-            {
-                barcodeRepo.SavePortalItems(refreshed);
-                (portalItems, _) = barcodeRepo.GetPortalItems();
-                _host.Log.Info($"포탈 상품 목록 새로 받음: {refreshed.Count}개");
-            }
-            var links = OrderStockFill.Link(_items, barcodes, portalItems);
-            var fill = OrderStockFill.Fill(Entry, c.StoreIds, links, stocks);
-            foreach (var (id, item, cell) in fill.Changes) Entry.Set(id, item, cell);
-            _repo.SaveCells(_date, c.Driver, fill.Changes);
-            Refill();
-            MarkSaved();
-
-            var msg = $"파트너포탈 재고(오늘 기준 기말재고)로 {stocks.Count}곳의 재고 {fill.Filled}칸을 채웠어요.";
-            if (fill.Zero > 0) msg += $"\n그중 {fill.Zero}칸은 이번 달 포탈 기록이 없어 0으로 넣었어요.";
-            if (fill.Kept > 0) msg += $"\n직접 적은 재고 {fill.Kept}칸은 그대로 두었어요.";
-            if (fill.Odd.Count > 0)
-                msg += $"\n\n포탈 재고가 0보다 작은 칸 {fill.Odd.Count}개는 비워 두었어요. 확인해서 적어 주세요.\n" +
-                       string.Join("\n", fill.Odd.Take(5).Select(o => $"  · {_catalog.DisplayName(o.StoreId)} {o.Item} : {o.Value:0.##}")) +
-                       (fill.Odd.Count > 5 ? $"\n  · 외 {fill.Odd.Count - 5}칸" : "");
-            var noCode = stores.Count - targets.Count;
-            if (noCode > 0) msg += $"\n\n세븐 점포코드가 없는 매장 {noCode}곳은 조회하지 못했어요.";
-            if (failed.Count > 0) msg += $"\n\n재고를 받지 못한 매장 {failed.Count}곳 : {string.Join(", ", failed.Take(5))}{(failed.Count > 5 ? " 외" : "")}\n잠시 뒤 다시 눌러 주세요.";
-            var skipped = links.Where(l => l.ItemCode is null).ToList();
-            if (skipped.Count > 0)
-                msg += $"\n\n채우지 못한 품목 {skipped.Count}개 :\n" + string.Join("\n", skipped.Select(l => $"  · {l.ItemName} ({l.Reason})"));
-            _host.Log.Info($"발주서 재고 채우기: {_date:yyyy-MM-dd} {c.Driver} 채움 {fill.Filled}(0 {fill.Zero}), 그대로 {fill.Kept}, 음수 {fill.Odd.Count}, " +
-                           $"조회 실패 {failed.Count}곳, 점포코드 없음 {noCode}곳, 못 채운 품목 {skipped.Count}개");
-            if (stocks.Count == 0) Ui.Warn(this, msg); else Ui.Info(this, msg);
-        }
-        catch (SevenDataException ex)
-        {
-            _host.Log.Warn($"발주서 재고 채우기 실패: {ex.Message.Replace('\n', ' ')}");
-            Ui.Warn(this, ex.Message);
-        }
-        catch (Exception ex)
-        {
-            _host.Log.Error("발주서 재고 채우기", ex);
-            Ui.Error(this, $"파트너포탈 재고를 가져오는 중 문제가 발생했습니다.\n\n{ex.Message}\n\n문제가 계속되면 개발자에게 logs 폴더의 기록을 전달해 주세요.");
+            using var dlg = new StockFillForm(Work);
+            dlg.ShowDialog(FindForm());
         }
         finally
         {
-            _stockFill.Text = oldText;
             _stockFill.Enabled = true;
             _autoFill.Enabled = true;
         }
@@ -804,8 +830,10 @@ internal sealed class OrderFillPanel : UserControl
             var c = _entry.Get(_storeId, _items[e.RowIndex]);
             Color fill = Color.White, edge = AppStyle.InputBorder, text = AppStyle.TextPrimary;
             var font = AppStyle.Font(10.5f);
-            if ((e.ColumnIndex == ColOut && c.Out is not null && c.OutAuto) || (e.ColumnIndex == ColStock && c.Stock is not null && c.StockAuto))
+            if (e.ColumnIndex == ColOut && c.Out is not null && c.OutAuto)
             { fill = AppStyle.PineSoft; edge = Color.FromArgb(0x9C, 0xC9, 0xB2); text = AppStyle.SidebarSelectedText; font = AppStyle.Font(10.5f, true); }
+            else if (e.ColumnIndex == ColStock && c.Stock is not null && c.StockAuto)   // 포탈에서 가져온 재고 = 파랑
+            { fill = AppStyle.AccentSoft; edge = StockEdge; text = AppStyle.Accent; font = AppStyle.Font(10.5f, true); }
             else if (e.ColumnIndex == ColRet && c.Return is > 0)
             { fill = AppStyle.CheckRedBg; edge = AppStyle.CheckRedBorder; text = AppStyle.CheckRedText; font = AppStyle.Font(10.5f, true); }
             bool current = _grid.Focused && _grid.CurrentCell is { } cur && cur.RowIndex == e.RowIndex && cur.ColumnIndex == e.ColumnIndex;
@@ -828,10 +856,16 @@ internal sealed class OrderFillPanel : UserControl
         {
             if (_entry is null || e.RowIndex < 0 || e.ColumnIndex == ColItem || e.CellStyle is null) return;
             var c = _entry.Get(_storeId, _items[e.RowIndex]);
-            if ((e.ColumnIndex == ColOut && c.Out is not null && c.OutAuto) || (e.ColumnIndex == ColStock && c.Stock is not null && c.StockAuto))
+            if (e.ColumnIndex == ColOut && c.Out is not null && c.OutAuto)
             {
                 e.CellStyle.BackColor = AppStyle.PineSoft;
                 e.CellStyle.ForeColor = AppStyle.SidebarSelectedText;
+                e.CellStyle.Font = AppStyle.Font(11f, true);
+            }
+            else if (e.ColumnIndex == ColStock && c.Stock is not null && c.StockAuto)
+            {
+                e.CellStyle.BackColor = AppStyle.AccentSoft;
+                e.CellStyle.ForeColor = AppStyle.Accent;
                 e.CellStyle.Font = AppStyle.Font(11f, true);
             }
             else if (e.ColumnIndex == ColRet && c.Return is > 0)

@@ -11,6 +11,10 @@ namespace SmileStore.App.Forms;
 /// 일정산 결과 한 건의 상세 (2026-12-11) : 판매박사 전표 품목과 세븐 포탈 품목을 바코드로 짝지어 품목별 수량·금액 차이를 보여 준다.
 /// 값은 일정산 때 저장해 둔 것(CloseDetailRepository). [다시 받기]를 누르면 지금 자료로 다시 받는다(포탈은 조회만).
 /// 확인메모도 여기서 고칠 수 있다(Memo, 창을 닫을 때 호출 측이 저장).
+/// <para>
+/// "세븐 입고 이력 미존재" 입고 건이면 [포탈에 입고 넣기]로 판매박사 전표대로 포탈에 입고를 넣는다(requirement 5.8).
+/// 2026-12-13 사용자 결정 : 창을 더 띄우지 않고 이 창 안에서 "넣기 화면"으로 바뀐다(미리 보기 = 확인 단계, 결과는 위 띠로).
+/// </para>
 /// </summary>
 internal sealed class CloseDetailForm : Form
 {
@@ -20,20 +24,54 @@ internal sealed class CloseDetailForm : Form
     private bool _showSame;
 
     private readonly Label _when = new() { AutoSize = true, Font = AppStyle.Font(11f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 2, 0, 0) };
+    private readonly Label _banner = new() { AutoSize = true, Visible = false, Font = AppStyle.Font(11f, true), Padding = new Padding(10, 6, 10, 6), Margin = new Padding(0, 8, 0, 0) };
+    private readonly Label _panTitle = CardTitle("판매박사");
+    private readonly Label _sevTitle = CardTitle("세븐");
+    private readonly Label _diffTitle = CardTitle("차이 (세븐 − 판매박사)");
     private readonly Label _panAmt = BigNumber();
     private readonly Label _sevAmt = BigNumber();
     private readonly Label _diffAmt = BigNumber();
     private readonly Label _verdict = new() { AutoSize = true, Font = AppStyle.Font(13f, true), Margin = new Padding(0, 6, 0, 0) };
     private readonly LinkLabel _sameToggle = new() { AutoSize = true, Font = AppStyle.Font(10.5f), Anchor = AnchorStyles.Right, Margin = new Padding(0, 10, 0, 0) };
     private readonly DataGridView _grid = new();
-    private readonly Label _notes = new() { Dock = DockStyle.Fill, Font = AppStyle.Font(10.5f), ForeColor = AppStyle.TextPrimary, BackColor = AppStyle.MemoYellow, Padding = new Padding(10, 6, 10, 6) };
+    private readonly DataGridView _inputGrid = new() { Visible = false };
+    private readonly FlowLayoutPanel _notes = new()
+    {
+        Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false,
+        BackColor = AppStyle.MemoYellow, Padding = new Padding(10, 6, 10, 6), Visible = false,
+    };
     private readonly TextBox _memo = new() { Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle, Font = AppStyle.Font(12f), PlaceholderText = "확인메모 (원인/조치) — 적고 닫으면 저장돼요" };
     private readonly Label _fetched = new() { AutoSize = true, Font = AppStyle.Font(9f), ForeColor = AppStyle.Faint, Anchor = AnchorStyles.Left, Margin = new Padding(0, 14, 0, 0) };
     private readonly AntdUI.Button _refresh = AppStyle.SecondaryButton("다시 받기");
-    private TableLayoutPanel _root = null!;
+    private readonly AntdUI.Button _input = AppStyle.SecondaryButton("포탈에 입고 넣기");
+    private readonly AntdUI.Button _back = AppStyle.SecondaryButton("← 돌아가기");
+    private readonly AntdUI.Button _go = AppStyle.PineButton("포탈에 입력");
+    private readonly AntdUI.Button _close = AppStyle.PineButton("닫기");
+    private string? _barcodeError;   // 판매박사 품목코드(바코드)를 읽지 못했을 때 노란 칸에 보여 줄 안내
+
+    // 넣기 화면 상태 : 미리 보기에 쓴 판매박사 품목·바코드·계획 (null이면 보통 화면)
+    private sealed record InputState(WarhQuery Query, PanStoreDayItems Pan, IReadOnlyDictionary<long, string> Barcodes, WarhInputPlan Plan);
+    private InputState? _pending;
+    private bool _busy;   // 포탈·판매박사 작업 중(창 닫기·다른 버튼 막음)
 
     /// <summary>창을 닫을 때의 확인메모.</summary>
     public string Memo => _memo.Text.Trim();
+
+    /// <summary>이 창에서 포탈에 입고를 넣었으면 그 시각(결과 화면 상태·참고 칸 표시용).</summary>
+    public DateTime? PortalInputAt { get; private set; }
+
+    /// <summary>포탈에 넣었거나 넣은 건의 포탈 금액을 새로 받았을 때(창을 닫기 전에 결과 목록을 바로 다시 그리게, 2026-12-13).</summary>
+    public event Action? PortalInputChanged;
+
+    /// <summary>이 창에서 넣은 뒤 [조회] 탭 합계로 다시 받은 포탈 입고 금액(못 받았으면 null).</summary>
+    public long? PortalAmount { get; private set; }
+
+    // 화면에 보일 "포탈에 넣음" 정보 : 이 창에서 넣었으면 그것, 아니면 결과 화면이 알려 준 것(정산 뒤에 넣은 건)
+    private DateTime? InputAt => PortalInputAt ?? _row.PortalInputAt;
+    private long? InputAmount => PortalInputAt is not null ? PortalAmount : _row.PortalAmount;
+
+    /// <summary>포탈 입고 입력 대상 : 세븐 입고 이력 미존재 × 입고 (반품·금액 불일치 등은 제외, requirement 5.8).</summary>
+    public static bool CanInput(ReconcileRow r) => r.Status == ReconcileStatus.세븐에없음 && r.Kind == TradeKind.입고 && r.PanDate is not null;
 
     public CloseDetailForm(AppHost host, ReconcileRow row)
     {
@@ -45,18 +83,18 @@ internal sealed class CloseDetailForm : Form
         MinimizeBox = false;
         BackColor = Color.White;
         Font = AppStyle.Body();
-        ClientSize = new Size(860, 660);
-        MinimumSize = new Size(720, 520);
+        ClientSize = new Size(900, 680);
+        MinimumSize = new Size(760, 540);
         Padding = new Padding(28, 20, 28, 14);
 
-        _root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 7 };
-        _root.RowStyles.Add(new RowStyle(SizeType.AutoSize));          // 점포 · 구분 · 날짜
-        _root.RowStyles.Add(new RowStyle(SizeType.Absolute, 104));     // 금액 3칸
-        _root.RowStyles.Add(new RowStyle(SizeType.AutoSize));          // "다른 품목 N개"
-        _root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));      // 품목 표
-        _root.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));       // 안내 (있을 때만)
-        _root.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));      // "확인메모"
-        _root.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));      // 메모 칸
+        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 7 };
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));          // 점포 · 구분 · 날짜 · 결과 띠
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 104));     // 금액 3칸
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));          // 한 줄 결론
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));      // 품목 표 / 넣을 내용 표
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));          // 안내 (있을 때만)
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));      // "확인메모"
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));      // 메모 칸
 
         var head = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(0, 0, 0, 12) };
         head.Controls.Add(new Label
@@ -64,14 +102,15 @@ internal sealed class CloseDetailForm : Form
             Text = $"{row.StoreName} · {row.Kind}", AutoSize = true, Font = AppStyle.Font(18f, true), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0),
         });
         head.Controls.Add(_when);
-        _root.Controls.Add(head, 0, 0);
+        head.Controls.Add(_banner);
+        root.Controls.Add(head, 0, 0);
 
         var cards = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = new Padding(0, 0, 0, 10) };
         for (int i = 0; i < 3; i++) cards.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.3f));
-        cards.Controls.Add(Card("판매박사", _panAmt), 0, 0);
-        cards.Controls.Add(Card("세븐", _sevAmt), 1, 0);
-        cards.Controls.Add(Card("차이 (세븐 − 판매박사)", _diffAmt), 2, 0);
-        _root.Controls.Add(cards, 0, 1);
+        cards.Controls.Add(Card(_panTitle, _panAmt), 0, 0);
+        cards.Controls.Add(Card(_sevTitle, _sevAmt), 1, 0);
+        cards.Controls.Add(Card(_diffTitle, _diffAmt), 2, 0);
+        root.Controls.Add(cards, 0, 1);
 
         var vbar = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, RowCount = 1, Margin = new Padding(0, 0, 0, 6) };
         vbar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -79,32 +118,63 @@ internal sealed class CloseDetailForm : Form
         vbar.Controls.Add(_verdict, 0, 0);
         _sameToggle.LinkClicked += (_, _) => { _showSame = !_showSame; if (_view is not null) ShowView(_view); };
         vbar.Controls.Add(_sameToggle, 1, 0);
-        _root.Controls.Add(vbar, 0, 2);
+        root.Controls.Add(vbar, 0, 2);
 
+        // 품목 표와 넣을 내용 표는 같은 자리에서 바꿔 보여 준다
         BuildGrid();
-        _root.Controls.Add(_grid, 0, 3);
-        _root.Controls.Add(_notes, 0, 4);
-        _root.Controls.Add(new Label { Text = "확인메모", Dock = DockStyle.Fill, Font = AppStyle.Font(11f, true), ForeColor = AppStyle.TextPrimary, TextAlign = ContentAlignment.BottomLeft }, 0, 5);
+        BuildInputGrid();
+        var grids = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0) };
+        grids.Controls.Add(_grid);
+        grids.Controls.Add(_inputGrid);
+        root.Controls.Add(grids, 0, 3);
+        _notes.Margin = new Padding(0, 8, 0, 0);
+        root.Controls.Add(_notes, 0, 4);
+        root.Controls.Add(new Label { Text = "확인메모", Dock = DockStyle.Fill, Font = AppStyle.Font(11f, true), ForeColor = AppStyle.TextPrimary, TextAlign = ContentAlignment.BottomLeft }, 0, 5);
         _memo.Text = row.Memo;
-        _root.Controls.Add(_memo, 0, 6);
+        root.Controls.Add(_memo, 0, 6);
 
-        var bar = new TableLayoutPanel { Dock = DockStyle.Bottom, Height = 58, ColumnCount = 3, RowCount = 1, Padding = new Padding(0, 10, 0, 0) };
+        // 아래 버튼 : 보통 화면 [포탈에 입고 넣기] [다시 받기] [닫기] / 넣기 화면 [← 돌아가기] [포탈에 입력 (N개, 금액)]
+        var bar = new TableLayoutPanel { Dock = DockStyle.Bottom, Height = 58, ColumnCount = 6, RowCount = 1, Padding = new Padding(0, 10, 0, 0) };
         bar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        var close = AppStyle.PineButton("닫기"); close.Width = 120; close.Height = 44; close.DialogResult = DialogResult.OK; close.Margin = new Padding(8, 0, 0, 0);
+        for (int i = 0; i < 5; i++) bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        _close.Width = 120; _close.Height = 44; _close.DialogResult = DialogResult.OK; _close.Margin = new Padding(8, 0, 0, 0);
         _refresh.Height = 44; AppStyle.FitWidth(_refresh, 36);
         _refresh.Click += async (_, _) => await RefreshAsync();
+        _input.Height = 44; _input.Margin = new Padding(0, 0, 8, 0);
+        _input.ForeColor = AppStyle.Pine;
+        _input.Font = AppStyle.Font(10.5f, true);
+        AppStyle.FitWidth(_input, 36);
+        _input.Click += async (_, _) => await PreviewInputAsync();
+        _back.Height = 44; _back.Margin = new Padding(0, 0, 8, 0); AppStyle.FitWidth(_back, 36);
+        _back.Click += (_, _) => LeaveInput();
+        _go.Height = 44; _go.Margin = new Padding(0);
+        _go.Click += async (_, _) => await SaveInputAsync();
         bar.Controls.Add(_fetched, 0, 0);
-        bar.Controls.Add(_refresh, 1, 0);
-        bar.Controls.Add(close, 2, 0);
-        AcceptButton = close;
-        CancelButton = close;
+        bar.Controls.Add(_input, 1, 0);
+        bar.Controls.Add(_refresh, 2, 0);
+        bar.Controls.Add(_close, 3, 0);
+        bar.Controls.Add(_back, 4, 0);
+        bar.Controls.Add(_go, 5, 0);
+        AcceptButton = _close;
+        CancelButton = _close;
 
-        Controls.Add(_root);
+        Controls.Add(root);
         Controls.Add(bar);
+        SetMode(input: false);
         ShowView(LoadDetail());
+        if (_row.PortalInputAt is { } done)
+            ShowBanner($"{done:M/d HH:mm} 포탈에 입고를 넣은 건이에요. " + AmountCheck(_row.PortalAmount, _row.PanAmount) + " 다음 일정산에서 다시 맞춰 봐요.",
+                       _row.PortalAmount is { } a0 && _row.PanAmount is { } p0 && a0 != Math.Round(p0) ? Tone.Warn : Tone.Info);
         Shown += (_, _) => { _grid.ClearSelection(); _memo.Focus(); };
+        Resize += (_, _) => FitWrapWidth();
+
+        // 포탈에 넣는 중에는 닫지 않음 (저장 결과를 확인·기록해야 함)
+        FormClosing += (_, e) =>
+        {
+            if (!_busy) return;
+            e.Cancel = true;
+            ShowBanner("지금 작업 중이에요. 끝날 때까지 기다려 주세요.", Tone.Info);
+        };
     }
 
     private static Label BigNumber() => new()
@@ -112,31 +182,42 @@ internal sealed class CloseDetailForm : Form
         Dock = DockStyle.Fill, Font = AppStyle.Font(19f, true), ForeColor = AppStyle.TextPrimary, TextAlign = ContentAlignment.MiddleLeft,
     };
 
-    private static Control Card(string title, Label number)
+    private static Label CardTitle(string text) => new()
+    {
+        Text = text, Dock = DockStyle.Top, Height = 24, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary,
+    };
+
+    private static Control Card(Label title, Label number)
     {
         var p = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(0xF6, 0xF7, 0xF9), Padding = new Padding(16, 10, 12, 8), Margin = new Padding(0, 0, 10, 0) };
         number.BackColor = p.BackColor;
+        title.BackColor = p.BackColor;
         p.Controls.Add(number);
-        p.Controls.Add(new Label { Text = title, Dock = DockStyle.Top, Height = 24, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, BackColor = p.BackColor });
+        p.Controls.Add(title);
         return p;
+    }
+
+    private static void StyleGrid(DataGridView g)
+    {
+        AppStyle.StyleGrid(g);
+        g.Dock = DockStyle.Fill;
+        g.ReadOnly = true;
+        g.AllowUserToAddRows = false;
+        g.AllowUserToDeleteRows = false;
+        g.AllowUserToResizeRows = false;
+        g.RowHeadersVisible = false;
+        g.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
+        g.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+        g.DefaultCellStyle.Font = AppStyle.Font(12f);
+        g.DefaultCellStyle.SelectionBackColor = Color.FromArgb(0xEE, 0xF2, 0xF6);
+        g.DefaultCellStyle.SelectionForeColor = AppStyle.TextPrimary;
+        g.RowTemplate.Height = 40;
+        g.ColumnHeadersHeight = 36;
     }
 
     private void BuildGrid()
     {
-        AppStyle.StyleGrid(_grid);
-        _grid.Dock = DockStyle.Fill;
-        _grid.ReadOnly = true;
-        _grid.AllowUserToAddRows = false;
-        _grid.AllowUserToDeleteRows = false;
-        _grid.AllowUserToResizeRows = false;
-        _grid.RowHeadersVisible = false;
-        _grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
-        _grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
-        _grid.DefaultCellStyle.Font = AppStyle.Font(12f);
-        _grid.DefaultCellStyle.SelectionBackColor = Color.FromArgb(0xEE, 0xF2, 0xF6);
-        _grid.DefaultCellStyle.SelectionForeColor = AppStyle.TextPrimary;
-        _grid.RowTemplate.Height = 40;
-        _grid.ColumnHeadersHeight = 36;
+        StyleGrid(_grid);
         string[] heads = ["품목", "판매박사", "세븐", "차이", "참고"];
         float[] w = [170, 80, 80, 150, 200];
         for (int i = 0; i < heads.Length; i++)
@@ -148,13 +229,42 @@ internal sealed class CloseDetailForm : Form
         }
     }
 
+    /// <summary>넣을 내용 표 : 판매박사 상품 · 포탈 상품 · 지금 → 넣을 수량 · 세븐 금액 · 판매박사 금액 · 문제.</summary>
+    private void BuildInputGrid()
+    {
+        StyleGrid(_inputGrid);
+        _inputGrid.DefaultCellStyle.Font = AppStyle.Font(11.5f);
+        _inputGrid.RowTemplate.Height = 38;
+        string[] heads = ["판매박사 상품", "포탈 상품", "지금 → 넣을 수량", "세븐 금액", "판매박사 금액", "문제"];
+        float[] w = [170, 150, 120, 95, 95, 190];
+        for (int i = 0; i < heads.Length; i++)
+        {
+            var c = new DataGridViewTextBoxColumn { HeaderText = heads[i], FillWeight = w[i], SortMode = DataGridViewColumnSortMode.NotSortable };
+            if (i is 2 or 3 or 4) { c.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight; c.HeaderCell.Style.Alignment = DataGridViewContentAlignment.MiddleRight; }
+            if (i == 5) c.DefaultCellStyle = new DataGridViewCellStyle { Font = AppStyle.Font(10f), ForeColor = AppStyle.CheckRedText, WrapMode = DataGridViewTriState.True };
+            _inputGrid.Columns.Add(c);
+        }
+    }
+
     private CloseDetailView LoadDetail()
     {
         var repo = new CloseDetailRepository(_host.Db);
         var pan = _row.PanDate is { } p ? repo.GetPan(_row.StoreCode, _row.Kind, p) : null;
         var sevDate = _row.SevDate ?? _row.PanDate;
         var sev = sevDate is { } s ? repo.GetSev(_row.StoreCode, s) : null;
-        var barcodes = new ProductBarcodeRepository(_host.Db).GetAll().ToDictionary(kv => kv.Key, kv => kv.Value.Barcode);
+        // 바코드 = 판매박사 품목코드 (requirement 5.8, 2026-12-12 변경)
+        IReadOnlyDictionary<long, string> barcodes;
+        try
+        {
+            barcodes = _host.ReadPanBarcodes();
+            _barcodeError = null;
+        }
+        catch (PanmaeReadException ex)
+        {
+            _host.Log.Warn($"일정산 상세: 판매박사 품목코드(바코드) 읽기 실패 - {ex.Message.Replace('\n', ' ')}");
+            barcodes = new Dictionary<long, string>();
+            _barcodeError = "판매박사 품목코드(바코드)를 읽지 못해 품목을 세븐 상품과 짝짓지 못했어요. 판매박사를 닫고 [다시 받기]를 눌러 주세요.";
+        }
         return CloseDetailBuilder.Build(_row, pan, sev, barcodes);
     }
 
@@ -162,6 +272,69 @@ internal sealed class CloseDetailForm : Form
     private static string Qty(decimal? v) => v is { } d ? d.ToString("#,0.##") + "개" : "-";
     private static string SignedWon(decimal v) => (v > 0 ? "+" : "") + v.ToString("#,0") + "원";
     private static string ShortName(string n) => n.StartsWith("스마일)") ? n["스마일)".Length..] : n;
+
+    // ---- 화면 모드 · 띠 · 안내 ----
+
+    /// <summary>보통 화면 / 넣기 화면에 맞춰 표·버튼을 바꾼다.</summary>
+    private void SetMode(bool input)
+    {
+        _grid.Visible = !input;
+        _inputGrid.Visible = input;
+        _input.Visible = !input && CanInput(_row) && InputAt is null;
+        _refresh.Visible = !input;
+        _close.Visible = !input;
+        _back.Visible = input;
+        _go.Visible = input && _pending is { Plan.CanSave: true };
+        _sameToggle.Visible = !input && _sameToggle.Visible;
+        _panTitle.Text = "판매박사";
+        _sevTitle.Text = input ? "세븐 (넣은 뒤 예상)" : "세븐";
+        _diffTitle.Text = "차이 (세븐 − 판매박사)";
+        Text = Ui.Title + (input ? " - 포탈에 입고 넣기" : " - 일정산 상세");
+        if (input) { CancelButton = null; AcceptButton = null; }
+        else { CancelButton = _close; AcceptButton = _close; }
+    }
+
+    private enum Tone { Ok, Bad, Warn, Info }
+
+    /// <summary>위쪽 결과 띠(초록 성공 · 빨강 실패 · 파랑 안내). null이면 숨김.</summary>
+    private void ShowBanner(string? text, Tone tone = Tone.Info)
+    {
+        _banner.Visible = text is not null;
+        if (text is null) return;
+        _banner.Text = text;
+        (_banner.ForeColor, _banner.BackColor) = tone switch
+        {
+            Tone.Ok => (AppStyle.OkGreenText, AppStyle.OkGreenBg),
+            Tone.Bad => (AppStyle.CheckRedText, AppStyle.CheckRedBg),
+            Tone.Warn => (AppStyle.Attn, AppStyle.AttnBg),
+            _ => (AppStyle.Info, Color.FromArgb(0xEA, 0xF1, 0xFB)),
+        };
+        FitWrapWidth();
+    }
+
+    /// <summary>노란 안내 칸. 줄마다 색을 줄 수 있다. 비면 숨김.</summary>
+    private void SetNotes(IReadOnlyList<(string Text, Color Color)> lines, int max)
+    {
+        _notes.SuspendLayout();
+        _notes.Controls.Clear();
+        foreach (var (t, c) in lines.Take(max))
+            _notes.Controls.Add(new Label { Text = t, AutoSize = true, Font = AppStyle.Font(10.5f), ForeColor = c, Margin = new Padding(0, 1, 0, 1) });
+        if (lines.Count > max)
+            _notes.Controls.Add(new Label { Text = $"… 그 밖에 {lines.Count - max}개 (logs 폴더 기록 참고)", AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary });
+        _notes.Visible = lines.Count > 0;
+        _notes.ResumeLayout();
+        FitWrapWidth();
+    }
+
+    // 긴 안내가 창 너비에서 줄바꿈되도록
+    private void FitWrapWidth()
+    {
+        int w = Math.Max(300, ClientSize.Width - Padding.Horizontal - 30);
+        _banner.MaximumSize = new Size(w, 0);
+        foreach (Control c in _notes.Controls) c.MaximumSize = new Size(w - 20, 0);
+    }
+
+    // ---- 보통 화면 ----
 
     private void ShowView(CloseDetailView v)
     {
@@ -171,13 +344,20 @@ internal sealed class CloseDetailForm : Form
         _when.Text = $"출고 {D(v.PanDate)}  →  세븐 입고 {D(_row.SevDate)}" +
                      (_row.Kind == TradeKind.반품 ? "      (반품 수량·금액은 + 로 보여 줘요)" : "");
 
-        // 금액 3칸 : 결과 표와 같은 값(반품은 + 로)
+        // 금액 3칸 : 결과 표와 같은 값(반품은 + 로). 포탈에 넣은 건은 세븐 칸에 넣은 뒤 다시 받은 포탈 금액
         decimal? pan = _row.PanAmount is { } pa ? Math.Abs(pa) : null, sev = _row.SevAmount is { } sa ? Math.Abs(sa) : null;
+        _sevTitle.Text = "세븐";
+        if (InputAt is not null && _row.Kind == TradeKind.입고)
+        {
+            _sevTitle.Text = InputAmount is null ? "세븐 (포탈에 넣은 뒤 · 금액 못 받음)" : "세븐 (포탈에 넣은 뒤)";
+            sev = InputAmount;
+        }
         _panAmt.Text = Won(pan);
         _sevAmt.Text = Won(sev);
         var diff = (sev ?? 0) - (pan ?? 0);
         _diffAmt.Text = diff == 0 ? "0원" : SignedWon(diff);
         _diffAmt.ForeColor = diff == 0 ? AppStyle.OkGreenText : AppStyle.CheckRedText;
+        if (sev is null && InputAt is not null) { _diffAmt.Text = "-"; _diffAmt.ForeColor = AppStyle.TextSecondary; }
 
         // 한 줄 결론 + 다른 품목만 (같은 품목은 눌러서 보기)
         var differ = v.Lines.Where(l => !sevOk || l.Differs).ToList();
@@ -225,10 +405,10 @@ internal sealed class CloseDetailForm : Form
         _grid.ClearSelection();   // 처음부터 한 줄이 골라져 있으면 색이 가려 보임
 
         // 안내는 있을 때만 노란 칸으로 (최대 2줄)
-        var notes = v.Notes.Where(n => !n.StartsWith("세븐 입고 이력이 없는 건이라")).Take(2).ToList();
-        _notes.Text = string.Join("\n", notes);
-        _root.RowStyles[4].Height = notes.Count == 0 ? 0 : 16 + 22 * notes.Count;
-        _notes.Margin = new Padding(0, notes.Count == 0 ? 0 : 8, 0, 0);
+        var notes = (_barcodeError is null ? [] : new[] { _barcodeError })
+            .Concat(v.Notes.Where(n => !n.StartsWith("세븐 입고 이력이 없는 건이라")))
+            .Select(n => (n, AppStyle.TextPrimary)).ToList();
+        SetNotes(notes, 2);
 
         string At(DateTime? t) => t is { } x ? x.ToString("M/d HH:mm") : "없음";
         _fetched.Text = $"받은 자료 : 판매박사 {At(v.Pan?.FetchedAt)} · 세븐 {At(v.Sev?.FetchedAt)}";
@@ -243,11 +423,21 @@ internal sealed class CloseDetailForm : Form
         return string.Join(" · ", parts);
     }
 
+    /// <summary>작업 중에는 버튼을 막고, 진행 글자를 누른 버튼에 보여 준다.</summary>
+    private void SetBusy(bool busy)
+    {
+        _busy = busy;
+        foreach (var b in new[] { _refresh, _input, _back, _go, _close }) b.Enabled = !busy;
+        _memo.Enabled = !busy;
+        UseWaitCursor = busy;
+    }
+
     /// <summary>지금 자료로 다시 받는다 : 판매박사는 이 PC DB, 세븐은 포탈 조회만(로그인 30초쯤).</summary>
     private async Task RefreshAsync()
     {
+        if (_busy) return;
         var old = _refresh.Text;
-        _refresh.Enabled = false;
+        SetBusy(true);
         try
         {
             var repo = new CloseDetailRepository(_host.Db);
@@ -260,23 +450,47 @@ internal sealed class CloseDetailForm : Form
                 ((IProgress<string>)progress).Report("판매박사 읽는 중...");
                 repo.SavePan(new PanmaeItemReader(_host.CreatePanmaeOptions(), _host.Log).ReadStoreDays(pan), DateTime.Now);
                 if (wants.Count == 0) return;
-                await using var client = await PortalWarhClient.OpenAsync(_host.Settings, _host.Log,
-                    new Progress<string>(s => ((IProgress<string>)progress).Report(s + "...")));
                 var today = DateOnly.FromDateTime(DateTime.Today);
-                var got = new List<SevDayItems>();
-                foreach (var (code, name, date) in wants)
+                var got = await _host.Portal.UseAsync(async client =>
                 {
-                    var list = await client.Api.RetrieveAsync(WarhQuery.ForDate(code, name, date, today));
-                    got.Add(new SevDayItems(code, date, true, "", DateTime.Now, list.Items));
-                }
+                    var got = new List<SevDayItems>();
+                    foreach (var (code, name, date) in wants)
+                    {
+                        var list = await client.Api.RetrieveAsync(WarhQuery.ForDate(code, name, date, today));
+                        got.Add(new SevDayItems(code, date, true, "", DateTime.Now, list.Items));
+                    }
+                    // 포탈에 넣은 건이면 [조회] 탭 합계 금액도 다시 받아 기록 (2026-12-13)
+                    if (InputAt is { } ia && row.Kind == TradeKind.입고 && row.PanDate is { } pd)
+                    {
+                        try
+                        {
+                            var tq = WarhQuery.ForDate(row.StoreCode.Trim(), row.StoreName, pd, today);
+                            var totals = await client.Api.RetrieveTotalsAsync(tq);
+                            var amount = (long)Math.Round(totals.InAmount, MidpointRounding.AwayFromZero);
+                            if (PortalInputAt is not null) PortalAmount = amount; else row.PortalAmount = amount;
+                            new PortalInputRepository(_host.Db).SetPortalAmount(ia, tq, totals.InAmount);
+                            _host.Log.Info($"일정산 상세 다시 받기: 포탈 입고 금액 {amount:N0}원 ({totals.InQty}개)");
+                        }
+                        catch (SevenDataException ex) when (ex is not SevenSessionExpiredException)
+                        {
+                            _host.Log.Warn($"일정산 상세 다시 받기: 포탈 합계 금액 받기 실패 - {ex.Message.Replace('\n', ' ')}");
+                        }
+                    }
+                    return got;
+                }, new Progress<string>(s => ((IProgress<string>)progress).Report(s + "...")));
                 repo.SaveSev(got);
             });
             ShowView(LoadDetail());
+            if (InputAt is { } done)
+                ShowBanner($"{done:M/d HH:mm} 포탈에 입고를 넣은 건이에요. " + AmountCheck(InputAmount, row.PanAmount) + " 다음 일정산에서 다시 맞춰 봐요.",
+                           InputAmount is { } a1 && row.PanAmount is { } p1 && a1 != Math.Round(p1) ? Tone.Warn : Tone.Info);
+            else ShowBanner(null);
+            if (InputAt is not null) NotifyInputChanged();
         }
         catch (Exception ex) when (ex is SevenDataException or PanmaeReadException)
         {
             _host.Log.Warn($"일정산 상세 다시 받기 실패: {ex.Message.Replace('\n', ' ')}");
-            Ui.Warn(this, ex.Message);
+            ShowBanner("자료를 다시 받지 못했어요. " + ex.Message.Replace("\n", " "), Tone.Bad);
         }
         catch (Exception ex)
         {
@@ -286,7 +500,255 @@ internal sealed class CloseDetailForm : Form
         finally
         {
             _refresh.Text = old;
-            _refresh.Enabled = true;
+            SetBusy(false);
         }
     }
+
+    // ---- 세븐 포탈 입고 입력 (requirement 5.8, plan 10-3·10-4) ----
+    // 1) [포탈에 입고 넣기] : 판매박사 품목·바코드 읽기 → 포탈 조회 → 입력 계획 → 이 창이 "넣기 화면"으로 바뀜
+    // 2) [포탈에 입력 (N개, 금액)] : 넣기 직전 포탈을 다시 조회해 같은 계획인지 확인 → 저장 → 응답에서 새 수량 확인 (로그인 끊김에도 다시 하지 않음)
+    // 3) 기록(portal_warh_input·로그) → 보통 화면으로 돌아와 최신 포탈 자료로 다시 그리고 초록 띠. 개발 모드도 저장(2026-12-13 사용자 결정)
+
+    private string Where => $"{_row.StoreName}({_row.StoreCode}) 출고 {_row.PanDate:yyyy-MM-dd}";
+
+    private async Task PreviewInputAsync()
+    {
+        if (_busy || !CanInput(_row)) return;
+        var shipDate = _row.PanDate!.Value;
+        var old = _input.Text;
+        SetBusy(true);
+        ShowBanner(null);
+        var report = (IProgress<string>)new Progress<string>(s => _input.Text = s);
+        try
+        {
+            _host.Log.Info($"포탈 입고 넣기 시작: {Where}" + (_host.IsDevelopment ? " (개발 모드)" : ""));
+            report.Report("판매박사 읽는 중...");
+            var (pan, barcodes) = await Task.Run(() =>
+            {
+                var reader = new PanmaeItemReader(_host.CreatePanmaeOptions(), _host.Log);
+                return (reader.ReadStoreDay(_row.StoreCode, shipDate), reader.ReadBarcodes());
+            });
+            // 포탈 조회는 결과 행의 원래 점포코드(앞자리 0 포함)로 (CloseDetailBuilder.Targets와 같은 규칙)
+            var q = WarhQuery.ForDate(_row.StoreCode.Trim(), _row.StoreName, shipDate, DateOnly.FromDateTime(DateTime.Today));
+            var list = await _host.Portal.UseAsync(c => c.Api.RetrieveAsync(q), new Progress<string>(s => report.Report(s + "...")));
+            var plan = WarhInputPlanner.Build(pan, barcodes, list);
+            _host.Log.Info("포탈 입고 넣기 미리 보기\n" + plan.Describe());
+            _pending = new InputState(q, pan, barcodes, plan);
+            ShowInput(plan);
+        }
+        catch (Exception ex) when (ex is SevenDataException or PanmaeReadException)
+        {
+            _host.Log.Warn($"포탈 입고 넣기 미리 보기 실패: {Where} - {ex.Message.Replace('\n', ' ')}");
+            ShowBanner("포탈에 넣을 내용을 만들지 못했어요. " + ex.Message.Replace("\n", " "), Tone.Bad);
+        }
+        catch (Exception ex)
+        {
+            _host.Log.Error("포탈 입고 넣기 미리 보기", ex);
+            Ui.Error(this, $"포탈에 넣을 내용을 만들지 못했습니다.\n\n{ex.Message}\n\n문제가 계속되면 개발자에게 logs 폴더의 기록을 전달해 주세요.");
+        }
+        finally
+        {
+            _input.Text = old;
+            SetBusy(false);
+        }
+    }
+
+    /// <summary>넣기 화면 : 금액 3칸 · 한 줄 결론 · 넣을 내용 표 · 못 넣는 이유/주의 · [포탈에 입력 (N개, 금액)].</summary>
+    private void ShowInput(WarhInputPlan plan)
+    {
+        var changes = plan.Changes;
+        var date = plan.Portal.Query.WarhDate;
+
+        _panAmt.Text = Won(plan.PanTotal);
+        _sevAmt.Text = plan.CanSave ? Won(plan.PortalTotal) : "-";
+        var diff = plan.PortalTotal - plan.PanTotal;
+        _diffAmt.Text = !plan.CanSave ? "-" : diff == 0 ? "0원" : SignedWon(diff);
+        _diffAmt.ForeColor = !plan.CanSave ? AppStyle.TextSecondary : diff == 0 ? AppStyle.OkGreenText : AppStyle.Attn;
+
+        if (plan.CanSave)
+        {
+            _verdict.Text = $"{date.Month}월 {date.Day}일 입고로 상품 {changes.Count}개를 포탈에 넣어요. 아래 내용을 확인하고 [포탈에 입력]을 눌러 주세요.";
+            _verdict.ForeColor = AppStyle.TextPrimary;
+        }
+        else
+        {
+            _verdict.Text = "● 이 건은 포탈에 넣을 수 없어요. 아래 이유를 확인해 주세요.";
+            _verdict.ForeColor = AppStyle.CheckRedText;
+        }
+        _verdict.MaximumSize = new Size(Math.Max(300, ClientSize.Width - Padding.Horizontal - 30), 0);
+
+        _inputGrid.Rows.Clear();
+        foreach (var l in plan.Lines.OrderBy(l => l.Problem is null))   // 문제 있는 줄을 위로
+        {
+            var qty = l.Portal is null ? $"{l.PanQty:#,0.##}개" : $"{l.OldQty} → {l.NewQty}개";
+            int i = _inputGrid.Rows.Add(string.Join(" + ", l.PanNames), l.Portal?.ItemName is { } pn ? ShortName(pn) : "", qty,
+                                        l.PortalAmount is { } a ? $"{a:N0}" : "", $"{l.PanAmount:N0}", l.Problem ?? "");
+            var row = _inputGrid.Rows[i];
+            row.Cells[1].ToolTipText = l.Barcode is null ? "" : $"바코드 {l.Barcode}";
+            if (l.Problem is not null)
+            {
+                row.DefaultCellStyle.BackColor = AppStyle.CheckRedBg;
+                row.DefaultCellStyle.SelectionBackColor = AppStyle.CheckRedBg;
+            }
+            else if (l.PortalAmount is { } pa && pa != (long)Math.Round(l.PanAmount))
+            {
+                row.Cells[3].Style.ForeColor = AppStyle.Attn;
+                row.Cells[3].Style.Font = AppStyle.Font(11.5f, true);
+            }
+        }
+        if (_inputGrid.Rows.Count == 0) _inputGrid.Rows.Add("(품목 없음)", "", "", "", "", "");
+        _inputGrid.ClearSelection();
+
+        // 안내 : 개발 모드 → 못 넣는 이유 → 주의
+        var notes = new List<(string, Color)>();
+        if (_host.IsDevelopment && plan.CanSave)
+            notes.Add(("개발 모드예요. 이 PC의 판매박사 DB(예전 자료일 수 있음) 기준으로 실제 파트너포탈에 넣어요.", AppStyle.CheckRedText));
+        notes.AddRange(plan.Blockers.Select(b => ("● " + b, AppStyle.CheckRedText)));
+        if (_row.PanAmount is { } rp && Math.Round(rp) != plan.PanTotal)
+            notes.Add(($"주의 : 일정산 때 판매박사 금액({rp:N0}원)과 지금 판매박사 금액({plan.PanTotal:N0}원)이 달라요. 전표가 바뀌었을 수 있어요.", AppStyle.Attn));
+        notes.AddRange(plan.Warnings.Select(w => ("주의 : " + w, AppStyle.Attn)));
+        SetNotes(notes, 6);
+
+        _go.Text = $"포탈에 입력 ({changes.Count}개, {plan.PortalTotal:N0}원)";
+        AppStyle.FitWidth(_go, 40);
+        _fetched.Text = $"판매박사·포탈 {DateTime.Now:M/d HH:mm} 기준 · 넣은 결과는 다음 일정산에서 다시 맞춰 봐요";
+        SetMode(input: true);
+        (plan.CanSave ? _go : _back).Focus();
+    }
+
+    /// <summary>[← 돌아가기] : 넣지 않고 보통 화면으로.</summary>
+    private void LeaveInput()
+    {
+        if (_busy) return;
+        if (_pending is not null)
+            _host.Log.Info($"포탈 입고 넣기 안 함: {Where} ({(_pending.Plan.CanSave ? "사용자가 돌아감" : "넣을 수 없는 건")})");
+        _pending = null;
+        SetMode(input: false);
+        if (_view is not null) ShowView(_view);
+    }
+
+    private async Task SaveInputAsync()
+    {
+        if (_busy || _pending is not { Plan.CanSave: true } st) return;
+        var dev = _host.IsDevelopment;
+        var old = _go.Text;
+        SetBusy(true);
+        var report = (IProgress<string>)new Progress<string>(s => _go.Text = s);
+        IReadOnlyList<WarhChange> sending = [];
+        WarhList? before = null;
+        try
+        {
+            var planned = st.Plan.Changes;
+            var saved = await _host.Portal.UseAsync(async c =>
+            {
+                report.Report("포탈 다시 확인 중...");
+                var fresh = await c.Api.RetrieveAsync(st.Query);
+                var again = WarhInputPlanner.Build(st.Pan, st.Barcodes, fresh);
+                if (!again.CanSave)
+                    throw new SevenDataException("그사이 포탈 자료가 바뀌어 넣지 않았어요. " + string.Join(" / ", again.Blockers.Take(2)));
+                if (!SameChanges(planned, again.Changes))
+                    throw new SevenDataException("그사이 포탈 상품 목록이 바뀌어 넣지 않았어요. 다시 해 주세요.");
+                sending = again.Changes;
+                before = fresh;
+                report.Report("포탈에 넣는 중...");
+                return await c.Api.SaveAsync(fresh, again.Changes);
+            }, null, retryOnExpired: false);
+
+            var at = DateTime.Now;
+            RecordInput(at, st.Query, sending, true, null, dev);
+            _host.Log.Info($"포탈 입고 넣기 성공: {Where} 상품 {sending.Count}개 " +
+                           string.Join(", ", sending.Select(c => $"{c.ItemName}({c.Barcode}) {c.OldQty}→{c.NewQty}")) + (dev ? " (개발 모드)" : ""));
+            PortalInputAt = at;
+            _pending = null;
+
+            // 넣은 뒤 포탈을 다시 조회 (조회만, 2026-12-13 사용자 요청) : 상품 목록 + [조회] 탭 합계 금액(포탈이 계산한 금액)
+            // 못 받아도 입력은 성공으로 두고 저장 응답 목록을 쓴다
+            var items = saved.Items;
+            try
+            {
+                var (fresh, totals) = await _host.Portal.UseAsync(async c =>
+                {
+                    report.Report("포탈 금액 다시 받는 중...");
+                    return (await c.Api.RetrieveAsync(st.Query), await c.Api.RetrieveTotalsAsync(st.Query));
+                });
+                items = fresh.Items;
+                PortalAmount = (long)Math.Round(totals.InAmount, MidpointRounding.AwayFromZero);
+                _host.Log.Info($"포탈 입고 넣은 뒤 다시 받음: {Where} 포탈 입고 {totals.InQty}개 {totals.InAmount:N0}원 ({totals.InRows}행)" +
+                               (totals.ReturnRows > 0 ? $", 반품 {totals.ReturnQty}개 {totals.ReturnAmount:N0}원" : "") +
+                               $" / 판매박사 {st.Plan.PanTotal:N0}원");
+                try { new PortalInputRepository(_host.Db).SetPortalAmount(at, st.Query, totals.InAmount); }
+                catch (Exception ex) { _host.Log.Error("포탈 입고 금액 기록", ex); }
+            }
+            catch (Exception ex)
+            {
+                _host.Log.Warn($"포탈 입고 넣은 뒤 다시 받기 실패: {Where} - {ex.Message.Replace('\n', ' ')}");
+            }
+
+            // 반품은 입고와 별개 기록이라 그대로여야 함(2026-12-13). 입고는 이미 들어갔으므로 실패로 하지 않고 알린다
+            var rtChanged = before is null ? [] : SevenWarhApi.ReturnsChanged(before, new WarhList(st.Query, items, before.Raw));
+            if (rtChanged.Count > 0)
+                _host.Log.Warn($"포탈 입고 넣은 뒤 반품수량이 달라짐: {Where} " + string.Join(", ", rtChanged));
+
+            // 보통 화면으로 돌아와 최신 포탈 목록으로 세븐 품목을 다시 그림
+            try { new CloseDetailRepository(_host.Db).SaveSev([new SevDayItems(st.Query.StoreCode, st.Query.WarhDate, true, "", DateTime.Now, items)]); }
+            catch (Exception ex) { _host.Log.Warn($"포탈 입고 넣은 뒤 상세 저장 실패: {ex.Message}"); }
+            SetMode(input: false);
+            ShowView(LoadDetail());
+            bool same = PortalAmount is { } got && got == st.Plan.PanTotal;
+            ShowBanner($"✓ {at:M/d HH:mm} 포탈에 입고를 넣었어요 (상품 {sending.Count}개). " + AmountCheck(PortalAmount, st.Plan.PanTotal) +
+                       (rtChanged.Count > 0 ? $" 그런데 반품수량이 넣기 전과 달라 보여요({string.Join(", ", rtChanged)}). 포탈 화면에서 반품을 확인해 주세요." : "") +
+                       " 다음 일정산에서 다시 맞춰 봐요.", rtChanged.Count == 0 && (PortalAmount is null || same) ? Tone.Ok : Tone.Warn);
+            NotifyInputChanged();
+        }
+        catch (Exception ex)
+        {
+            bool known = ex is SevenDataException or PanmaeReadException;
+            _host.Log.Warn($"포탈 입고 넣기 실패: {Where} - {ex.Message.Replace('\n', ' ')}" + (sending.Count > 0 ? " (저장 요청을 보낸 뒤)" : ""));
+            if (!known) _host.Log.Error("포탈 입고 넣기", ex);
+            if (sending.Count > 0) RecordInput(DateTime.Now, st.Query, sending, false, ex.Message.Replace('\n', ' '), dev);
+
+            // 계획이 낡았을 수 있으니 보통 화면으로 돌아가 다시 누르면 새로 계산하게 함
+            _pending = null;
+            SetMode(input: false);
+            if (_view is not null) ShowView(_view);
+            var msg = "포탈에 넣지 못했어요. " + ex.Message.Replace("\n", " ") +
+                      (sending.Count == 0 ? "" : " 포탈에 들어갔는지 [다시 받기]로 확인해 주세요. (다시 넣으려 해도 포탈에 이미 수량이 있으면 넣지 않아요.)");
+            ShowBanner(msg, Tone.Bad);
+            if (!known) Ui.Error(this, $"{msg}\n\n문제가 계속되면 개발자에게 logs 폴더의 기록을 전달해 주세요.");
+        }
+        finally
+        {
+            _go.Text = old;
+            SetBusy(false);
+            _input.Visible = CanInput(_row) && InputAt is null && !_inputGrid.Visible;
+        }
+    }
+
+    private void NotifyInputChanged()
+    {
+        try { PortalInputChanged?.Invoke(); }
+        catch (Exception ex) { _host.Log.Error("결과 목록 다시 그리기", ex); }
+    }
+
+    /// <summary>포탈 금액과 판매박사 금액 비교 글.</summary>
+    private static string AmountCheck(long? portal, decimal? pan)
+    {
+        if (portal is not { } p) return "포탈 금액은 다시 받지 못했어요.";
+        if (pan is not { } d) return $"포탈 금액 {p:N0}원.";
+        var diff = p - (long)Math.Round(d, MidpointRounding.AwayFromZero);
+        return diff == 0 ? $"포탈 금액 {p:N0}원으로 판매박사와 같아요."
+                         : $"포탈 금액 {p:N0}원, 판매박사 {d:N0}원과 {Math.Abs(diff):N0}원 달라요.";
+    }
+
+    private void RecordInput(DateTime at, WarhQuery q, IReadOnlyList<WarhChange> changes, bool success, string? message, bool dev)
+    {
+        try { new PortalInputRepository(_host.Db).Record(at, q, changes, success, message, dev); }
+        catch (Exception ex) { _host.Log.Error("포탈 입고 입력 기록 저장", ex); }
+    }
+
+    /// <summary>미리 보기 때와 넣기 직전의 변경이 같은지(바코드·바꾸기 전·후 수량). 행 번호는 다시 조회하면 바뀔 수 있어 보지 않는다.</summary>
+    private static bool SameChanges(IReadOnlyList<WarhChange> a, IReadOnlyList<WarhChange> b) =>
+        a.Count == b.Count &&
+        a.OrderBy(c => c.Barcode, StringComparer.Ordinal).Select(c => (c.Barcode, c.OldQty, c.NewQty))
+         .SequenceEqual(b.OrderBy(c => c.Barcode, StringComparer.Ordinal).Select(c => (c.Barcode, c.OldQty, c.NewQty)));
 }

@@ -24,6 +24,11 @@ internal static class Program
             try { return Portal.PortalWarhCheckCommand.RunStock(AppHost.Create(), args.Skip(1).ToList()); }
             catch { return 2; }
         }
+        if (args.Length > 0 && args[0] == Portal.PortalWarhCheckCommand.CloseArg)
+        {
+            try { return Portal.PortalWarhCheckCommand.RunClose(AppHost.Create(), args.Skip(1).ToList()); }
+            catch { return 2; }
+        }
         if (args.Length > 0 && args[0] == Portal.PortalWarhCheckCommand.PreviewArg)
         {
             try { return Portal.PortalWarhCheckCommand.RunPreview(AppHost.Create(), args.Skip(1).ToList()); }
@@ -67,7 +72,11 @@ internal static class Program
             return;
         }
 
-        Application.ApplicationExit += (_, _) => _host?.Log.Info("========== 프로그램 종료 ==========");
+        Application.ApplicationExit += (_, _) =>
+        {
+            _host?.Portal.Close();
+            _host?.Log.Info("========== 프로그램 종료 ==========");
+        };
         Application.Run(new MainForm(_host));
     }
 

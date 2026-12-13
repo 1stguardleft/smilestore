@@ -1,11 +1,16 @@
 using FirebirdSql.Data.FirebirdClient;
 using SmileStore.Core.Logging;
 using SmileStore.Core.Reconcile;
+using SmileStore.Core.Storage;
 
 namespace SmileStore.Core.Firebird;
 
-/// <summary>판매박사 상품(JAEPUM) 하나와 최근 판매 줄 수(바코드 화면 정렬용).</summary>
-public sealed record PanProduct(long Id, string Name, int RecentLines, DateOnly? LastSold);
+/// <summary>
+/// 판매박사 상품(JAEPUM) 하나와 최근 판매 줄 수(바코드 화면 정렬용).
+/// Barcode = 판매박사 품목코드(JAEPUMCODE, 사용자가 세븐 바코드를 넣는 칸, 2026-12-12). 공백·하이픈은 뺀 값, 비어 있으면 null.
+/// InMaster = 판매박사 상품 목록에 있는 상품인지(false면 지워진 상품 : 전표에만 남음, 품목코드 없음).
+/// </summary>
+public sealed record PanProduct(long Id, string Name, int RecentLines, DateOnly? LastSold, string? Barcode = null, bool InMaster = true);
 
 /// <summary>판매박사 전표 품목 한 줄(PANMAE).</summary>
 public sealed record PanSlipLine(long SlipId, long? ProductId, string Name, decimal Qty, decimal UnitPrice, decimal Amount);
@@ -50,19 +55,7 @@ public sealed class PanmaeItemReader
         var from = today.AddDays(-7 * weeks);
         return Run("판매박사 상품 목록 읽기", (conn, tx) =>
         {
-            var names = new Dictionary<long, string>();
-            using (var cmd = conn.CreateCommand())
-            {
-                cmd.Transaction = tx;
-                cmd.CommandText = "SELECT JAEPUMCOUNT, CAST(JAEPUMNAME AS VARCHAR(100) CHARACTER SET OCTETS) FROM JAEPUM";
-                using var r = cmd.ExecuteReader();
-                while (r.Read())
-                {
-                    if (r.IsDBNull(0)) continue;
-                    var n = KoreanText.Decode(r.GetValue(1)).Trim();
-                    if (n.Length > 0) names[Convert.ToInt64(r.GetValue(0))] = n;
-                }
-            }
+            var master = ReadMaster(conn, tx);
 
             var recent = new Dictionary<long, (string Name, int Lines, DateOnly Last)>();
             using (var cmd = conn.CreateCommand())
@@ -89,13 +82,14 @@ public sealed class PanmaeItemReader
                 }
             }
 
-            var products = names.Keys.Union(recent.Keys)
+            var products = master.Keys.Union(recent.Keys)
                 .Select(id =>
                 {
                     var has = recent.TryGetValue(id, out var rc);
+                    var inMaster = master.TryGetValue(id, out var m);
                     // 이름은 상품 마스터 우선(전표에는 예전 이름이 남아 있을 수 있음)
-                    var name = names.GetValueOrDefault(id) ?? (has ? rc.Name : "");
-                    return new PanProduct(id, name, has ? rc.Lines : 0, has ? rc.Last : null);
+                    var name = inMaster && m.Name.Length > 0 ? m.Name : (has ? rc.Name : "");
+                    return new PanProduct(id, name, has ? rc.Lines : 0, has ? rc.Last : null, inMaster ? m.Barcode : null, inMaster);
                 })
                 .Where(p => p.Name.Length > 0)
                 .OrderByDescending(p => p.RecentLines).ThenBy(p => p.Name, StringComparer.CurrentCulture)
@@ -110,6 +104,40 @@ public sealed class PanmaeItemReader
                        (sample is null ? "" : $", 최근 세븐 입고 점포 {sample.StoreCode} {sample.StoreName} {sample.Date:yyyy-MM-dd}"));
             return ((IReadOnlyList<PanProduct>)products, sample);
         });
+    }
+
+    /// <summary>
+    /// 판매박사 상품번호 → 세븐 바코드(품목코드 JAEPUMCODE). 품목코드가 빈 상품은 빠진다.
+    /// 13자리 숫자가 아닌 값도 그대로 돌려준다(입고 입력 계획이 "13자리 숫자가 아니에요"로 알려 줌).
+    /// </summary>
+    public IReadOnlyDictionary<long, string> ReadBarcodes() =>
+        Run("판매박사 품목코드(바코드) 읽기", (conn, tx) =>
+        {
+            var map = ReadMaster(conn, tx).Where(kv => kv.Value.Barcode is not null).ToDictionary(kv => kv.Key, kv => kv.Value.Barcode!);
+            _log?.Info($"판매박사 품목코드(바코드) {map.Count}개");
+            return (IReadOnlyDictionary<long, string>)map;
+        });
+
+    /// <summary>상품 마스터(JAEPUM) : 상품번호 → 이름, 품목코드(바코드).</summary>
+    private static Dictionary<long, (string Name, string? Barcode)> ReadMaster(FbConnection conn, FbTransaction tx)
+    {
+        var map = new Dictionary<long, (string Name, string? Barcode)>();
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = """
+            SELECT JAEPUMCOUNT, CAST(JAEPUMNAME AS VARCHAR(100) CHARACTER SET OCTETS),
+                   CAST(JAEPUMCODE AS VARCHAR(100) CHARACTER SET OCTETS)
+              FROM JAEPUM
+            """;
+        using var r = cmd.ExecuteReader();
+        while (r.Read())
+        {
+            if (r.IsDBNull(0)) continue;
+            var name = KoreanText.Decode(r.GetValue(1)).Trim();
+            var code = ProductBarcodeRepository.Normalize(KoreanText.Decode(r.GetValue(2)));
+            if (name.Length > 0 || code is not null) map[Convert.ToInt64(r.GetValue(0))] = (name, code);
+        }
+        return map;
     }
 
     /// <summary>한 점포 × 출고일의 입고 전표 품목을 읽는다. 전표가 없으면 Lines가 빈 목록.</summary>

@@ -10,7 +10,13 @@ public interface ISevenDataProvider
 }
 
 /// <summary>세븐 자료를 가져오는 중 사용자 안내용 예외.</summary>
-public sealed class SevenDataException : Exception
+public class SevenDataException : Exception
 {
     public SevenDataException(string message, Exception? inner = null) : base(message, inner) { }
+}
+
+/// <summary>파트너포탈 로그인이 끊긴 것으로 보이는 응답(SSV가 아님, 보통 로그인 화면). 다시 로그인하면 될 수 있다.</summary>
+public sealed class SevenSessionExpiredException : SevenDataException
+{
+    public SevenSessionExpiredException(string message, Exception? inner = null) : base(message, inner) { }
 }

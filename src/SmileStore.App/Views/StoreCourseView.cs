@@ -28,6 +28,7 @@ public sealed class StoreCourseView : UserControl
     private OrderPrintPanel? _printPanel;
     private OrderFillPanel? _fillPanel;
     private TableLayoutPanel _root = null!;
+    private const int HeadHeight = 84;
     private bool _loading;
 
     public StoreCourseView(AppHost host)
@@ -43,23 +44,27 @@ public sealed class StoreCourseView : UserControl
     {
         // 제목(+자료 상태·가져오기) → 밑줄 탭 → 내용 (UI 정리안 2026-12-11)
         var root = _root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, BackColor = AppStyle.PageBg };
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 72));   // 제목 + 자료 상태
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, HeadHeight));   // 제목 + 자료 상태
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 64));   // 탭
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));   // 내용
 
         var head = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = new Padding(0) };
         head.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        head.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));          // 제목 (줄어들지 않음)
+        head.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));     // 빈칸
+        head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));          // 가져오기 버튼 + 그 아래 자료 상태
         var titleBox = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Anchor = AnchorStyles.Left, Margin = new Padding(0) };
         titleBox.Controls.Add(new Label { Text = "세븐일레븐 매장의 배송 코스와 발주서를 관리해요", AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 0, 0, 2) });
         titleBox.Controls.Add(new Label { Text = "매장·코스 / 발주서", AutoSize = true, Font = AppStyle.PageTitle(), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0) });
-        _pull.Height = 38; AppStyle.FitWidth(_pull, 40); _pull.Anchor = AnchorStyles.Right; _pull.Margin = new Padding(0);
+        _pull.Height = 42; AppStyle.FitWidth(_pull, 44); _pull.Anchor = AnchorStyles.Right; _pull.Margin = new Padding(0, 0, 0, 4);
         _pull.Click += async (_, _) => await LoadSourceAsync(pullFirst: true);
         head.Controls.Add(titleBox, 0, 0);
-        head.Controls.Add(_sourceInfo, 1, 0);
-        head.Controls.Add(_pull, 2, 0);
+        var right = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Anchor = AnchorStyles.Right, Margin = new Padding(12, 0, 0, 0) };
+        right.Controls.Add(_pull);
+        right.Controls.Add(_sourceInfo);
+        right.SizeChanged += (_, _) => { _pull.Left = right.ClientSize.Width - _pull.Width; };
+        _sourceInfo.Margin = new Padding(0); _sourceInfo.Anchor = AnchorStyles.Right;
+        head.Controls.Add(right, 2, 0);
 
         // 밑줄 탭 + 아래 옅은 구분선
         var tabRow = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0), Padding = new Padding(0, 0, 0, 14) };
@@ -136,7 +141,7 @@ public sealed class StoreCourseView : UserControl
         _body.Controls.Remove(_fillPanel);
         _fillPanel.Dispose();
         _fillPanel = null;
-        _root.RowStyles[0].Height = 72;
+        _root.RowStyles[0].Height = HeadHeight;
         _root.RowStyles[1].Height = 64;
     }
 

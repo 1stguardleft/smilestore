@@ -5,7 +5,11 @@ using SmileStore.Core.Storage;
 namespace SmileStore.Core.DailyClose;
 
 /// <summary>날짜 하나의 결과(누적 결과를 출고일, 없으면 입고일로 나눈 것).</summary>
-public sealed record DayResult(DateOnly Date, ReconcileResult Result);
+public sealed record DayResult(DateOnly Date, ReconcileResult Result)
+{
+    /// <summary>그날 결과를 정산한 시각(조회 화면). 포탈 입고 입력이 정산 뒤인지 가리는 데 쓴다. 없으면 DailyCloseOutput.RanAt.</summary>
+    public DateTime? RanAt { get; init; }
+}
 
 /// <summary>일정산 결과 묶음.</summary>
 public sealed record DailyCloseOutput

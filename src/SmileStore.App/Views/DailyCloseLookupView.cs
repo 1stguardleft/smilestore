@@ -316,7 +316,7 @@ public sealed class DailyCloseLookupView : UserControl
         var output = new DailyCloseOutput
         {
             Result = d.Result,
-            Days = [new DayResult(d.Date, d.Result)],
+            Days = [new DayResult(d.Date, d.Result) { RanAt = d.RanAt }],
             RunId = 0,
             PanmaeDbTime = d.PanmaeDbTime,
             RanAt = d.RanAt,
@@ -328,7 +328,7 @@ public sealed class DailyCloseLookupView : UserControl
     /// <summary>여러 날짜 결과를 합친다. 행 객체는 날짜별 결과와 같이 쓰므로 메모·확인 완료는 원래 날짜로 저장된다.</summary>
     private ResultsView Range(DateOnly from, DateOnly to, List<CloseRepository.StoredDay> days)
     {
-        var dayResults = days.Select(d => new DayResult(d.Date, d.Result)).ToList();
+        var dayResults = days.Select(d => new DayResult(d.Date, d.Result) { RanAt = d.RanAt }).ToList();
         // 확인 필요 건이 위로(상태 순), 같은 상태 안에서는 날짜 순
         var rows = dayResults.SelectMany(d => d.Result.Rows).OrderBy(r => r.Rank).ToList();
         var result = new ReconcileResult
