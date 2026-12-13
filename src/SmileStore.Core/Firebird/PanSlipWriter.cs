@@ -245,7 +245,7 @@ public sealed class PanSlipWriter
         Text(cmd, "@vat", PanSlipPlanner.TopVat, 150);
         Num(cmd, "@before", (double)s.BalanceBefore);
         Num(cmd, "@after", (double)s.BalanceAfter);
-        Text(cmd, "@logi", PanSlipPlanner.T32Logi, 8);
+        Text(cmd, "@logi", PanSlipPlanner.T32Logi, 8);   // NULL = 거래명세서 인쇄 안 함
         Num(cmd, "@qty", (double)s.TotalQty);
         Text(cmd, "@gubun", PanSlipPlanner.JunpuGubun, 20);
         Text(cmd, "@gname", s.StoreName, 50);

@@ -784,7 +784,7 @@ internal sealed class OrderFillPanel : UserControl
     }
 
     /// <summary>
-    /// 미리 보기 창의 [판매박사에 넣기]·[넣은 전표 지우기] (requirement 8.7 2단계, 2026-12-13).
+    /// 미리 보기 창의 [판매박사에 넣기] (requirement 8.7 2단계, 2026-12-13. [넣은 전표 지우기]는 뺌 : 전표 정리는 판매박사에서).
     /// 서버 접속 + 설정 '전표 넣기'일 때만 넣는다. 넣기 전 서버 PC에 백업 → 판매박사를 다시 읽어 미리 보기와 같을 때만 한 번에 넣음 → 기록.
     /// </summary>
     private PanSlipActions SlipActions(PanmaeDbOptions options, PanSlipPlan plan, CourseEntry c, string courseName, List<long> productIds)
@@ -795,6 +795,20 @@ internal sealed class OrderFillPanel : UserControl
             ? "넣으려면 설정 › 판매박사 서버 접속을 켜고 '발주서에서 판매박사에 전표 넣기'도 켜 주세요."
             : !_host.CanWritePanSlips ? "넣으려면 설정 › 판매박사 서버 접속의 '발주서에서 판매박사에 전표 넣기'를 켜 주세요." : null;
         var active = _host.CanWritePanSlips ? repo.Active(_date, c.DriverId, target) : [];
+        // 판매박사에서 직접 지운 전표(2026-12-13) : 미리 보기가 방금 읽은 판매박사 전표에 없으면 기록을 "지워짐"으로 바꾼다.
+        // 두 번 넣기 방지는 이 기록이 아니라 판매박사 DB의 실제 전표로 판단(PanSlipPlanner)하므로 지운 매장은 다시 넣을 수 있다.
+        var goneIds = plan.Gone(active.Select(a => a.SlipId)).ToHashSet();
+        var gone = active.Where(a => goneIds.Contains(a.SlipId)).ToList();
+        if (gone.Count > 0)
+        {
+            try
+            {
+                repo.MarkUndone(gone.Select(a => a.Id), DateTime.Now);
+                _host.Log.Info($"판매박사 전표 넣기 기록: 판매박사에서 지워진 전표 {gone.Count}장 확인 ({string.Join(", ", gone.Select(a => a.SlipId))})");
+            }
+            catch (Exception ex) { _host.Log.Error("판매박사 전표 넣기 기록 맞추기", ex); }
+            active = active.Except(gone).ToList();
+        }
         var date = _date;
         var items = _items;
         var entry = Entry;
@@ -838,29 +852,7 @@ internal sealed class OrderFillPanel : UserControl
             }
         }
 
-        async Task<string?> Undo(IWin32Window owner)
-        {
-            if (!Ui.Confirm(owner,
-                    $"이 프로그램으로 넣은 전표 {active.Count}장({active.Sum(a => a.Total):N0}원)을 판매박사에서 지울까요?\n\n" +
-                    $"· 날짜 {date:yyyy-MM-dd} · {courseName}\n· 번호 {string.Join(", ", active.Select(a => a.SlipId))}\n\n" +
-                    "거래처 미수와 상품 재고도 되돌려요. 판매박사에서 고친 전표가 있으면 하나도 지우지 않아요."))
-                return null;
-            try
-            {
-                var writer = new PanSlipWriter(options, _host.Log);
-                var n = await Task.Run(() => writer.Undo(active.Select(a => new PanSlipUndoTarget(a.SlipId, a.StoreId, a.ShipDate, a.Total, a.LineCount)).ToList()));
-                repo.MarkUndone(active.Select(a => a.Id), DateTime.Now);
-                return $"판매박사에서 전표 {n}장을 지웠어요." + (n < active.Count ? $"\n({active.Count - n}장은 판매박사에 이미 없었어요)" : "");
-            }
-            catch (Exception ex) when (ex is PanSlipWriteException or PanmaeReadException)
-            {
-                _host.Log.Warn($"판매박사 전표 지우기 실패: {ex.Message.Replace('\n', ' ')}");
-                Ui.Warn(owner, ex.Message);
-                return null;
-            }
-        }
-
-        return new PanSlipActions(_host.CanWritePanSlips, why, target, active.Count, active.Sum(a => a.Total), Insert, Undo);
+        return new PanSlipActions(_host.CanWritePanSlips, why, target, active.Count, active.Sum(a => a.Total), gone.Count, Insert);
     }
 
     // ------------------------------------------------------------------ 인쇄·엑셀

@@ -4,12 +4,13 @@ namespace SmileStore.App.Forms;
 
 /// <summary>
 /// 미리 보기 창에서 할 수 있는 일 (부르는 쪽이 정함). Target = 넣을 판매박사 DB 설명(서버 주소:경로).
-/// CanInsert가 false면 미리 보기만(DisabledReason을 보여 줌). Inserted = 이 날짜·코스에 넣고 아직 안 지운 전표 수.
+/// CanInsert가 false면 미리 보기만(DisabledReason을 보여 줌). Inserted = 이 날짜·코스에 이 프로그램으로 넣어 지금 판매박사에 있는 전표 수,
+/// Gone = 이 프로그램으로 넣었지만 판매박사에서 지워진 것을 이번에 확인한 전표 수.
+/// [넣은 전표 지우기]는 뺐음(2026-12-13 사용자 요청 : 전표 정리는 판매박사에서 직접).
 /// </summary>
 internal sealed record PanSlipActions(
-    bool CanInsert, string? DisabledReason, string Target, int Inserted, decimal InsertedTotal,
-    Func<IWin32Window, IProgress<string>, Task<string?>> InsertAsync,
-    Func<IWin32Window, Task<string?>> UndoAsync);
+    bool CanInsert, string? DisabledReason, string Target, int Inserted, decimal InsertedTotal, int Gone,
+    Func<IWin32Window, IProgress<string>, Task<string?>> InsertAsync);
 
 /// <summary>
 /// 판매박사 전표 미리 보기·넣기 (requirement 8.7) : 발주서 출고·반품으로 만들 판매 전표를 보여 주고, 허용된 경우 판매박사에 넣는다.
@@ -68,7 +69,15 @@ internal sealed class PanSlipPreviewForm : Form
             {
                 AutoSize = true, Font = AppStyle.Font(10.5f, true), ForeColor = AppStyle.OkGreenText, BackColor = AppStyle.OkGreenBg,
                 Padding = new Padding(10, 6, 10, 6), Margin = new Padding(0, 0, 0, 6),
-                Text = $"이 날짜·코스는 이 프로그램으로 판매박사에 전표 {actions.Inserted}장({actions.InsertedTotal:N0}원)을 넣었어요. 아래 '이미 있는 전표'로 보여요.",
+                Text = $"이 날짜·코스는 이 프로그램으로 넣은 전표 {actions.Inserted}장({actions.InsertedTotal:N0}원)이 판매박사에 있어요. 그 매장은 다시 넣지 않아요.\n" +
+                       "다시 넣으려면 판매박사에서 그 전표를 지운 뒤 이 창을 다시 열어 주세요.",
+            });
+        if (actions.Gone > 0)
+            top.Controls.Add(new Label
+            {
+                AutoSize = true, Font = AppStyle.Font(10.5f, true), ForeColor = AppStyle.Attn, BackColor = AppStyle.AttnBadgeBg,
+                Padding = new Padding(10, 6, 10, 6), Margin = new Padding(0, 0, 0, 6),
+                Text = $"이 프로그램으로 넣었던 전표 {actions.Gone}장이 판매박사에서 지워진 것을 확인했어요. 그 매장은 다시 넣을 수 있어요.",
             });
         top.Controls.Add(new Label
         {
@@ -128,13 +137,8 @@ internal sealed class PanSlipPreviewForm : Form
         _insertBtn = insert;
         insert.Margin = new Padding(0, 0, 10, 0);
         insert.Click += async (_, _) => await RunAsync(insert, () => InsertAsync(insert));
-        var undo = AppStyle.DangerButton($"넣은 전표 지우기 ({actions.Inserted}장)");
-        undo.Height = 44; AppStyle.FitWidth(undo, 40); undo.Margin = new Padding(0, 0, 10, 0);
-        undo.Visible = actions.CanInsert && actions.Inserted > 0;
-        undo.Click += async (_, _) => await RunAsync(undo, () => _actions.UndoAsync(this));
         bar.Controls.Add(close);
         bar.Controls.Add(insert);
-        bar.Controls.Add(undo);
         CancelButton = close;
         FormClosing += (_, e) => { if (_busy) e.Cancel = true; };   // 넣는 중에는 닫지 않음
 

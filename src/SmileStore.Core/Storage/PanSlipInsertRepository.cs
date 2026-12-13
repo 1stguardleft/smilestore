@@ -5,7 +5,7 @@ namespace SmileStore.Core.Storage;
 
 /// <summary>
 /// 판매박사 전표 넣기 기록 (requirement 8.7 2단계, 2026-12-13). 넣은 전표마다 번호·금액·넣은 DB를 남기고,
-/// [넣은 전표 지우기]는 이 기록으로 찾는다(지우면 undone_at만 채움, 기록은 지우지 않음).
+/// 판매박사에서 지워진 것을 확인하면 undone_at만 채움(기록은 지우지 않음). 2026-12-13부터 프로그램에서 지우는 버튼은 없고 판매박사에서 직접 지움.
 /// </summary>
 public sealed class PanSlipInsertRepository
 {
@@ -75,6 +75,7 @@ public sealed class PanSlipInsertRepository
         return list;
     }
 
+    /// <summary>판매박사에 그 전표가 없어진 것을 확인한 때를 남긴다(Active에서 빠짐).</summary>
     public void MarkUndone(IEnumerable<long> ids, DateTime at)
     {
         using var conn = _db.OpenConnection();

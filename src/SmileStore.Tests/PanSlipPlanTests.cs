@@ -120,6 +120,21 @@ public sealed class PanSlipPlanTests
     }
 
     [Fact]
+    public void 판매박사에서_지운_전표는_다시_넣을_수_있고_기록은_지워짐으로()
+    {
+        // 처음 넣은 뒤 : 판매박사에 전표 901이 있음 → 그 매장 입고는 막힘, 기록 901은 그대로
+        var inserted = SamplePlan(Context(new PanExistingSlip(901, 10, 21900, "바나나 3입"), new PanExistingSlip(950, 99, 1000, "다른 코스")));
+        Assert.Equal([PanSlipKind.반품], inserted.ToInsert.Select(x => x.Kind));   // 입고만 막힘(반품 전표는 없었음)
+        Assert.Empty(inserted.Gone([901]));
+        Assert.Equal([901L], inserted.Existing.Select(e => e.Id));      // 코스 밖 매장 전표는 빼고 기억
+
+        // 판매박사에서 901을 지운 뒤 : 다시 넣을 수 있고, 기록 901은 지워짐
+        var again = SamplePlan(Context());
+        Assert.Equal([PanSlipKind.입고, PanSlipKind.반품], again.ToInsert.Select(x => x.Kind));
+        Assert.Equal([901L], again.Gone([901, 901]));
+    }
+
+    [Fact]
     public void 같은날_같은종류_전표가_이미_있으면_그_종류만_넣지_않음()
     {
         var entry = new OrderEntrySheet();

@@ -54,6 +54,16 @@ public sealed record PanSlipPlan(DateOnly Date, IReadOnlyList<PanPlannedSlip> Sl
 {
     public IEnumerable<PanPlannedSlip> ToInsert => Slips.Where(s => !s.Blocked);
 
+    /// <summary>계획을 만들 때 판매박사에 있던 그 날짜·코스 매장의 전표 (두 번 넣기 방지·넣기 기록 맞추기에 씀).</summary>
+    public IReadOnlyList<PanExistingSlip> Existing { get; init; } = [];
+
+    /// <summary>
+    /// 이 프로그램으로 넣었다고 기록된 전표 번호 중 지금 판매박사에 없는 것 (2026-12-13 사용자 요청).
+    /// 판매박사에서 직접 지운 전표 → 기록을 "지워짐"으로 바꾸고, 그 매장은 다시 넣을 수 있다.
+    /// </summary>
+    public IReadOnlyList<long> Gone(IEnumerable<long> recordedSlipIds) =>
+        recordedSlipIds.Where(id => !Existing.Any(e => e.Id == id)).Distinct().ToList();
+
     /// <summary>
     /// 넣을 내용 요약 글 : 넣기 직전 판매박사를 다시 읽어 만든 계획이 미리 보기와 같은지 비교한다(번호·미수 잔액·품목·수량·단가·막힘).
     /// 다르면 그사이 판매박사 자료가 바뀐 것이라 넣지 않고 다시 미리 보게 한다.
@@ -68,7 +78,8 @@ public sealed record PanSlipPlan(DateOnly Date, IReadOnlyList<PanPlannedSlip> Sl
 /// <list type="bullet">
 /// <item>매장마다(코스 순서) 출고가 있으면 입고 전표 1장, 반품이 있으면 반품 전표 1장(수량 음수). 기존 판매박사 방식과 같음(analysis 5.7)</item>
 /// <item>품목 = 발주서 품목에 연결한 판매박사 상품, 단가 = 상품 출고 단가</item>
-/// <item>같은 날 같은 매장에 이미 입고(금액 &gt; 0)·반품(금액 &lt; 0) 전표가 있으면 그 종류는 넣지 않음(두 번 넣기 방지)</item>
+/// <item>같은 날 같은 매장에 이미 입고(금액 &gt; 0)·반품(금액 &lt; 0) 전표가 있으면 그 종류는 넣지 않음(두 번 넣기 방지).
+/// 이 프로그램이 넣었든 판매박사에서 직접 넣었든 판매박사 DB에 있는 전표로 판단하므로, 판매박사에서 지우면 다시 넣을 수 있음</item>
 /// </list>
 /// </summary>
 public static class PanSlipPlanner
@@ -129,7 +140,8 @@ public static class PanSlipPlanner
                 if (blocker is null) balance = slip.BalanceAfter;
             }
         }
-        return new PanSlipPlan(date, slips, notes);
+        var courseStores = course.StoreIds.ToHashSet();
+        return new PanSlipPlan(date, slips, notes) { Existing = ctx.Existing.Where(e => courseStores.Contains(e.StoreId)).ToList() };
     }
 
     private static readonly string[] Digits = ["", "일", "이", "삼", "사", "오", "육", "칠", "팔", "구"];
@@ -166,7 +178,11 @@ public static class PanSlipPlanner
 
     public const string JunpuGubun = "판 매";
     public const string LoginName = "관리자";
-    public const string T32Logi = "Ok";              // 최근 전표 대부분 "Ok"(반품 일부만 비어 있음, 뜻 미확인)
+    /// <summary>
+    /// T32LOGI = 거래명세서(거래인쇄) 인쇄 표시 : 인쇄한 전표는 "Ok", 아직 안 한 전표는 NULL (2026-12-13 사용자 확인).
+    /// 전표만 넣고 인쇄는 판매박사에서 하므로 NULL로 넣는다.
+    /// </summary>
+    public const string? T32Logi = null;
     public const string MessageCheck = "False";      // TOP_MAESAEGE_CHECK : 최근 전표 모두 "False"
     public const string LineKind = "매출";           // PANMAE.GITANAME2 : 최근 품목 줄 모두 "매출"
     public const string VatKind = "면세";            // PANMAE.VAT_GUBUN
@@ -176,7 +192,7 @@ public static class PanSlipPlanner
     public static IReadOnlyList<(string Column, string Value)> HeaderColumns(PanPlannedSlip s, DateOnly date) =>
     [
         ("JAEPUMPANMAETOPCOUNT", s.ExpectedId == 0 ? "(넣지 않음)" : $"{s.ExpectedId} (예상)"),
-        ("T32LOGI", T32Logi),
+        ("T32LOGI", T32Logi ?? "(비움 · 거래명세서 아직 인쇄 안 함)"),
         ("TOP_MAESAEGE_CHECK", MessageCheck),
         ("GOGAEKCOUNT", s.StoreId.ToString()),
         ("PANMAEDATE", date.ToString("yyyy-MM-dd")),
