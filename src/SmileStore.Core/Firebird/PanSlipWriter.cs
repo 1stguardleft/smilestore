@@ -210,13 +210,16 @@ public sealed class PanSlipWriter
     {
         using var cmd = conn.CreateCommand();
         cmd.Transaction = tx;
-        cmd.CommandText = """
+        // T32LOGI(거래인쇄)는 NULL로 넣는다 : NULL을 Binary 파라미터로 보내면 서버 방식(관리 코드 클라이언트)에서
+        // InvalidCastException(DbValue.GetBinary)이 나므로 SQL에 NULL을 바로 쓴다 (2026-12-13 사무 PC 오류)
+        var logi = PanSlipPlanner.T32Logi is null ? "NULL" : "CAST(@logi AS VARCHAR(8) CHARACTER SET OCTETS)";
+        cmd.CommandText = $$"""
             INSERT INTO PANMAETOP (JAEPUMPANMAETOPCOUNT, GOGAEKCOUNT, PANMAEDATE, PANMAENAME, PANMAEPAY, MISUPAY,
                 GITAPAY1, GITAPAY2, GITAPAY3, GITAPAY4, TOPGITAS3, TOPGITAN1, TOPGITAN2, TOPGITAN3, T28N1, T32LOGI,
                 HAISA, HAPPAY_1, DC_COUNT, JUNPU_GUBUN, GOGAEK_NAME, DAMDANG_NAME, GOGUBUN, LOGIN_NAME, TOP_MAESAEGE_CHECK,
                 TITLE_HANGUL_PAY, H_COUNT, GITANAME2)
             VALUES (@id, @store, @date, CAST(@name AS VARCHAR(40) CHARACTER SET OCTETS), @pay, @pay,
-                0, 0, 0, @pay, CAST(@vat AS VARCHAR(150) CHARACTER SET OCTETS), 0, @pay, @before, @after, CAST(@logi AS VARCHAR(8) CHARACTER SET OCTETS),
+                0, 0, 0, @pay, CAST(@vat AS VARCHAR(150) CHARACTER SET OCTETS), 0, @pay, @before, @after, {{logi}},
                 1, 0, @qty, CAST(@gubun AS VARCHAR(20) CHARACTER SET OCTETS), CAST(@gname AS VARCHAR(50) CHARACTER SET OCTETS),
                 CAST(@driver AS VARCHAR(30) CHARACTER SET OCTETS), CAST(@gogubun AS VARCHAR(30) CHARACTER SET OCTETS),
                 CAST(@login AS VARCHAR(40) CHARACTER SET OCTETS), CAST(@msg AS VARCHAR(10) CHARACTER SET OCTETS),
@@ -230,7 +233,7 @@ public sealed class PanSlipWriter
         Text(cmd, "@vat", PanSlipPlanner.TopVat, 150);
         Num(cmd, "@before", (double)s.BalanceBefore);
         Num(cmd, "@after", (double)s.BalanceAfter);
-        Text(cmd, "@logi", PanSlipPlanner.T32Logi, 8);   // NULL = 거래명세서 인쇄 안 함
+        if (PanSlipPlanner.T32Logi is { } printed) Text(cmd, "@logi", printed, 8);   // null이면 위 SQL에 NULL(= 거래명세서 인쇄 안 함)
         Num(cmd, "@qty", (double)s.TotalQty);
         Text(cmd, "@gubun", PanSlipPlanner.JunpuGubun, 20);
         Text(cmd, "@gname", s.StoreName, 50);
@@ -292,8 +295,12 @@ public sealed class PanSlipWriter
         return first + suffix;
     }
 
+    /// <summary>
+    /// 글자 파라미터 (CP949 바이트, SQL에서 OCTETS로 CAST). null은 받지 않는다 : Binary 파라미터에 NULL을 보내면
+    /// 서버 방식에서 InvalidCastException이 나므로 NULL은 SQL에 바로 쓴다(2026-12-13).
+    /// </summary>
     private static void Text(FbCommand cmd, string name, string? value, int maxBytes) =>
-        cmd.Parameters.Add(name, FbDbType.Binary).Value = value is null ? DBNull.Value : KoreanText.Encode(value, maxBytes);
+        cmd.Parameters.Add(name, FbDbType.Binary).Value = KoreanText.Encode(value ?? "", maxBytes);
 
     private static void Num(FbCommand cmd, string name, object value, FbDbType type = FbDbType.Double) =>
         cmd.Parameters.Add(name, type).Value = value;
