@@ -96,7 +96,8 @@ public sealed class PanSlipReader
             {
                 cmd.Transaction = tx;
                 cmd.CommandText = $"""
-                    SELECT JAEPUMPANMAETOPCOUNT, GOGAEKCOUNT, PANMAEPAY, CAST(PANMAENAME AS VARCHAR(100) CHARACTER SET OCTETS)
+                    SELECT JAEPUMPANMAETOPCOUNT, GOGAEKCOUNT, PANMAEPAY, CAST(PANMAENAME AS VARCHAR(100) CHARACTER SET OCTETS),
+                           CAST(GITANAME2 AS VARCHAR(100) CHARACTER SET OCTETS)
                       FROM PANMAETOP WHERE PANMAEDATE = @d AND GOGAEKCOUNT IN ({ids})
                     """;
                 cmd.Parameters.Add("@d", FbDbType.TimeStamp).Value = date.ToDateTime(TimeOnly.MinValue);
@@ -105,7 +106,8 @@ public sealed class PanSlipReader
                 {
                     if (r.IsDBNull(0) || r.IsDBNull(1)) continue;
                     existing.Add(new PanExistingSlip(Convert.ToInt64(r.GetValue(0)), Convert.ToInt64(r.GetValue(1)),
-                        r.IsDBNull(2) ? 0m : Convert.ToDecimal(r.GetValue(2)), KoreanText.Decode(r.GetValue(3)).Trim()));
+                        r.IsDBNull(2) ? 0m : Convert.ToDecimal(r.GetValue(2)), KoreanText.Decode(r.GetValue(3)).Trim(),
+                        r.IsDBNull(4) ? "" : KoreanText.Decode(r.GetValue(4)).Trim()));
                 }
             }
         }

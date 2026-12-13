@@ -45,12 +45,14 @@ internal static class Ui
         {
             Text = Title, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false,
             StartPosition = FormStartPosition.CenterParent, ShowInTaskbar = false, BackColor = Color.White,
-            Font = AppStyle.Font(11f), AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(24, 20, 24, 16),
+            Font = AppStyle.Font(11f), AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
         };
         if (AppStyle.AppIcon is { } icon) f.Icon = icon;
-        var root = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
-        root.Controls.Add(new Label { Text = msg, AutoSize = true, MaximumSize = new Size(f.LogicalToDeviceUnits(520), 0), Margin = new Padding(0, 0, 0, 18) });
-        var bar = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Anchor = AnchorStyles.Right, Margin = new Padding(0) };
+        // 여백은 root 안쪽에 둔다(Form.Padding은 도킹하지 않은 컨트롤에 안 먹어 글·버튼이 왼쪽 끝에 붙었음, 2026-12-13)
+        var root = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(28, 22, 28, 20) };
+        var text = new Label { Text = msg, AutoSize = true, MaximumSize = new Size(f.LogicalToDeviceUnits(520), 0), Margin = new Padding(0, 0, 0, 18) };
+        root.Controls.Add(text);
+        var bar = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
         int result = -1;
         for (int i = 0; i < buttons.Length; i++)
         {
@@ -61,6 +63,9 @@ internal static class Ui
             bar.Controls.Add(b);
         }
         root.Controls.Add(bar);
+        // 버튼 묶음은 가운데 : 글이 더 넓으면 남는 너비의 절반만큼 왼쪽을 띄운다
+        int gap = text.PreferredSize.Width - bar.PreferredSize.Width;
+        if (gap > 0) bar.Margin = new Padding(gap / 2, 0, 0, 0);
         f.Controls.Add(root);
         f.KeyPreview = true;
         f.KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) f.Close(); };

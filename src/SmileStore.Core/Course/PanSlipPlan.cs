@@ -8,8 +8,11 @@ public sealed record PanProductInfo(long Id, string Name, decimal Price, string 
 /// <summary>판매박사 거래처(GOGAEK) 중 전표에 쓰는 값. Misu = 지금 미수 합계(TOTALMISUPAY).</summary>
 public sealed record PanStoreInfo(long Id, string Name, string Driver, string Gubun, decimal Misu);
 
-/// <summary>그 날짜에 이미 있는 판매박사 전표.</summary>
-public sealed record PanExistingSlip(long Id, long StoreId, decimal Pay, string Name);
+/// <summary>그 날짜에 이미 있는 판매박사 전표. Memo = 전표 메모(GITANAME2), "자동입력"으로 시작하면 이 프로그램이 넣은 것.</summary>
+public sealed record PanExistingSlip(long Id, long StoreId, decimal Pay, string Name, string Memo = "")
+{
+    public bool IsAuto => Memo.StartsWith(PanSlipPlanner.MemoPrefix, StringComparison.Ordinal);
+}
 
 /// <summary>전표 계획에 필요한 판매박사 자료 (조회만 해서 읽음). MaxTop·MaxLine = MAX_TABLE_DB의 마지막 번호.</summary>
 public sealed record PanSlipContext(
@@ -131,7 +134,7 @@ public static class PanSlipPlanner
                 if (src.Count == 0) continue;
                 var already = ctx.Existing.Where(e => e.StoreId == storeId && (kind == PanSlipKind.입고 ? e.Pay > 0 : e.Pay < 0)).ToList();
                 string? blocker = already.Count == 0 ? null
-                    : $"판매박사에 이 날 {kind} 전표가 이미 있어요 (번호 {string.Join(", ", already.Select(a => a.Id))}, {already.Sum(a => a.Pay):N0}원)";
+                    : $"판매박사에 이 날 {kind} 전표가 이미 있어요 (번호 {string.Join(", ", already.Select(a => a.Id + (a.IsAuto ? " 자동입력" : " 직접 입력")))}, {already.Sum(a => a.Pay):N0}원)";
                 long topId = blocker is null ? ++nextTop : 0;
                 var planned = src.Select((x, i) => new PanPlannedLine(i + 1, blocker is null ? ++nextLine : 0, x.P.Id, x.P.Name, x.Item.Name,
                                                                       x.Qty, x.P.Price, x.P.Consumer, x.P.Unit, x.P.Category)).ToList();
@@ -188,11 +191,21 @@ public static class PanSlipPlanner
     public const string VatKind = "면세";            // PANMAE.VAT_GUBUN
     public const string TopVat = "부가세없음";       // PANMAETOP.TOPGITAS3
 
+    /// <summary>전표 메모(PANMAETOP.GITANAME2, 40바이트) 앞머리 : 이 프로그램이 넣은 전표 표시 (2026-12-13 사용자 요청).</summary>
+    public const string MemoPrefix = "자동입력";
+
+    /// <summary>
+    /// 전표 메모 : "자동입력 12/14 09:30 홍길동 월" (넣은 시각·코스). 판매박사 전표 메모 칸은 거래명세서에도 찍히는 칸으로 보이며
+    /// 사용자가 찍혀도 된다고 함(2026-12-13). 칸이 40바이트라 넘치면 넣을 때 글자 단위로 자른다.
+    /// </summary>
+    public static string Memo(DateTime at, string courseName) => $"{MemoPrefix} {at:M/d HH:mm} {courseName}".Trim();
+
     /// <summary>전표 머리(PANMAETOP)에 넣을 칸과 값.</summary>
     public static IReadOnlyList<(string Column, string Value)> HeaderColumns(PanPlannedSlip s, DateOnly date) =>
     [
         ("JAEPUMPANMAETOPCOUNT", s.ExpectedId == 0 ? "(넣지 않음)" : $"{s.ExpectedId} (예상)"),
         ("T32LOGI", T32Logi ?? "(비움 · 거래명세서 아직 인쇄 안 함)"),
+        ("GITANAME2 (전표 메모)", $"{MemoPrefix} (넣는 시각) (코스)"),
         ("TOP_MAESAEGE_CHECK", MessageCheck),
         ("GOGAEKCOUNT", s.StoreId.ToString()),
         ("PANMAEDATE", date.ToString("yyyy-MM-dd")),

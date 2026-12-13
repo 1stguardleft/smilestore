@@ -111,7 +111,7 @@ internal sealed class OrderFillPanel : UserControl
         _root.Controls.Add(_scroll, 0, 4);
         _root.Controls.Add(new Label
         {
-            Text = "종이 발주서에는 품목·재고·출고 칸으로 찍히고, 반품은 그 매장 메모 칸에 \"반품 : 바나나 2\"처럼 함께 찍혀요. " +
+            Text = "종이 발주서에도 화면처럼 품목·재고·출고·반품 칸으로 찍혀요. " +
                    "칸에 숫자를 넣고 Enter를 누르면 아래 칸으로 가요.",
             Dock = DockStyle.Fill, Font = AppStyle.Small(), ForeColor = AppStyle.TextSecondary, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true,
         }, 0, 5);
@@ -892,8 +892,9 @@ internal sealed class OrderFillPanel : UserControl
             try
             {
                 progress.Report("판매박사에 넣는 중...");
+                var memo = PanSlipPlanner.Memo(at, courseName);
                 var done = await Task.Run(() => writer.Insert(plan, ctx => PanSlipPlanner.Plan(date, c, items, entry, ctx), c.StoreIds, productIds,
-                                                              DateOnly.FromDateTime(DateTime.Today)));
+                                                              DateOnly.FromDateTime(DateTime.Today), memo));
                 _host.Log.Info($"판매박사 전표 넣기 끝: {date:yyyy-MM-dd} {courseName} {done.Count}장 {done.Sum(d => d.Slip.Total):N0}원, 백업 {backup ?? "없음"}");
                 try { repo.Record(at, date, c.DriverId, courseName, target, backup, done); }
                 catch (Exception ex) { _host.Log.Error("판매박사 전표 넣기 기록 저장", ex); }

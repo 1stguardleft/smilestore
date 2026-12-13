@@ -48,12 +48,13 @@ public sealed class PanSlipWriter
     /// 다시 만든 계획이 미리 보기와 다르면 넣지 않는다(PanSlipWriteException).
     /// </summary>
     public IReadOnlyList<PanSlipInserted> Insert(PanSlipPlan shown, Func<PanSlipContext, PanSlipPlan> replan,
-                                                 IReadOnlyCollection<long> storeIds, IReadOnlyCollection<long> productIds, DateOnly today)
+                                                 IReadOnlyCollection<long> storeIds, IReadOnlyCollection<long> productIds, DateOnly today,
+                                                 string memo)
     {
         var src = _opt.Check();
         var toInsert = shown.ToInsert.ToList();
         if (toInsert.Count == 0) { _log?.Info("판매박사 전표 넣기: 넣을 전표 없음"); return []; }
-        _log?.Info($"판매박사 전표 넣기 접속: {src.FullName} {shown.Date:yyyy-MM-dd} {toInsert.Count}장 {toInsert.Sum(s => s.Total):N0}원 (거래처 {storeIds.Count}곳, 상품 {productIds.Count}개)");
+        _log?.Info($"판매박사 전표 넣기 접속: {src.FullName} {shown.Date:yyyy-MM-dd} {toInsert.Count}장 {toInsert.Sum(s => s.Total):N0}원 (거래처 {storeIds.Count}곳, 상품 {productIds.Count}개), 메모 \"{memo}\"");
         try
         {
             using var conn = new FbConnection(PanmaeConnection.BuildConnectionString(_opt));
@@ -83,7 +84,7 @@ public sealed class PanSlipWriter
             long lastTop = ctx.MaxTop, lastLine = ctx.MaxLine;
             foreach (var s in fresh.ToInsert)
             {
-                InsertHeader(conn, tx, s, shown.Date);
+                InsertHeader(conn, tx, s, shown.Date, memo);
                 foreach (var l in s.Lines) InsertLine(conn, tx, s, l, shown.Date);
                 Exec(conn, tx, "UPDATE GOGAEK SET TOTALMISUPAY = COALESCE(TOTALMISUPAY, 0) + @t WHERE GOGAEKCOUNT = @id",
                      ("@t", (double)s.Total), ("@id", s.StoreId));
@@ -227,7 +228,7 @@ public sealed class PanSlipWriter
 
     // ---- 칸 값 (analysis 5.7 + 2026-12-13 표 구조 확인) ----
 
-    private static void InsertHeader(FbConnection conn, FbTransaction tx, PanPlannedSlip s, DateOnly date)
+    private static void InsertHeader(FbConnection conn, FbTransaction tx, PanPlannedSlip s, DateOnly date, string memo)
     {
         using var cmd = conn.CreateCommand();
         cmd.Transaction = tx;
@@ -235,13 +236,13 @@ public sealed class PanSlipWriter
             INSERT INTO PANMAETOP (JAEPUMPANMAETOPCOUNT, GOGAEKCOUNT, PANMAEDATE, PANMAENAME, PANMAEPAY, MISUPAY,
                 GITAPAY1, GITAPAY2, GITAPAY3, GITAPAY4, TOPGITAS3, TOPGITAN1, TOPGITAN2, TOPGITAN3, T28N1, T32LOGI,
                 HAISA, HAPPAY_1, DC_COUNT, JUNPU_GUBUN, GOGAEK_NAME, DAMDANG_NAME, GOGUBUN, LOGIN_NAME, TOP_MAESAEGE_CHECK,
-                TITLE_HANGUL_PAY, H_COUNT)
+                TITLE_HANGUL_PAY, H_COUNT, GITANAME2)
             VALUES (@id, @store, @date, CAST(@name AS VARCHAR(40) CHARACTER SET OCTETS), @pay, @pay,
                 0, 0, 0, @pay, CAST(@vat AS VARCHAR(150) CHARACTER SET OCTETS), 0, @pay, @before, @after, CAST(@logi AS VARCHAR(8) CHARACTER SET OCTETS),
                 1, 0, @qty, CAST(@gubun AS VARCHAR(20) CHARACTER SET OCTETS), CAST(@gname AS VARCHAR(50) CHARACTER SET OCTETS),
                 CAST(@driver AS VARCHAR(30) CHARACTER SET OCTETS), CAST(@gogubun AS VARCHAR(30) CHARACTER SET OCTETS),
                 CAST(@login AS VARCHAR(40) CHARACTER SET OCTETS), CAST(@msg AS VARCHAR(10) CHARACTER SET OCTETS),
-                CAST(@hangul AS VARCHAR(50) CHARACTER SET OCTETS), 1)
+                CAST(@hangul AS VARCHAR(50) CHARACTER SET OCTETS), 1, CAST(@memo AS VARCHAR(40) CHARACTER SET OCTETS))
             """;
         Num(cmd, "@id", s.ExpectedId, FbDbType.Integer);
         Num(cmd, "@store", s.StoreId, FbDbType.Integer);
@@ -260,6 +261,7 @@ public sealed class PanSlipWriter
         Text(cmd, "@login", PanSlipPlanner.LoginName, 40);
         Text(cmd, "@msg", PanSlipPlanner.MessageCheck, 10);
         Text(cmd, "@hangul", s.HangulAmount, 50);
+        Text(cmd, "@memo", memo, 40);   // 전표 메모 "자동입력 …" (40바이트 넘으면 글자 단위로 자름)
         cmd.ExecuteNonQuery();
     }
 

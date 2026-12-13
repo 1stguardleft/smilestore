@@ -85,6 +85,20 @@ public sealed class PanSlipPlanTests
     }
 
     [Fact]
+    public void 전표_메모는_자동입력으로_시작하고_이미_있는_전표가_자동입력인지_알려줌()
+    {
+        SmileStore.Core.CoreBootstrap.Initialize();
+        var memo = PanSlipPlanner.Memo(new DateTime(2026, 12, 14, 9, 5, 0), "홍길동 월");
+        Assert.Equal("자동입력 12/14 09:05 홍길동 월", memo);
+        Assert.True(SmileStore.Core.Firebird.KoreanText.ByteCount(memo) <= 40);
+
+        Assert.True(new PanExistingSlip(1, 10, 100, "x", memo).IsAuto);
+        Assert.False(new PanExistingSlip(2, 10, 100, "x", "다음주는휴무").IsAuto);
+        var plan = SamplePlan(Context(new PanExistingSlip(901, 10, 21900, "바나나 3입", memo)));
+        Assert.Contains("901 자동입력", plan.Slips.Single(s => s.Kind == PanSlipKind.입고).Blocker);
+    }
+
+    [Fact]
     public void 매장마다_입고_반품_전표를_코스순서로_만들고_번호와_잔액을_이어서_계산()
     {
         var entry = new OrderEntrySheet();
