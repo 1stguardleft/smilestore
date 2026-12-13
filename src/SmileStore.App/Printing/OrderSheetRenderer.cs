@@ -94,7 +94,7 @@ internal static class OrderSheetRenderer
         y += contactRect.Height;
         g.DrawLine(thin, x, y, x + w, y);
 
-        // 품목 / 재고 / 출고 / 반품 + 품목 행
+        // 품목 / 재고 / 반품 / 출고 + 품목 행
         float gridTop = y;
         for (int k = 0; k < n; k++)
             DrawText(g, L.Heads[k], new RectangleF(colX[k], y, colW[k], (float)L.HeaderHeight),

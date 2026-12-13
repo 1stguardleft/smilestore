@@ -13,14 +13,14 @@ namespace SmileStore.App.Views;
 
 /// <summary>
 /// 발주서 작성 (requirement 8.6, 2026-12-11) : 고른 코스의 발주서를 종이와 같은 배치(매장 6곳씩)로 보여 주고
-/// 재고·출고·반품·메모를 채운 뒤 인쇄·엑셀로 낸다. 칸을 고칠 때마다 바로 저장한다.
+/// 재고·반품·출고·메모를 채운 뒤 인쇄·엑셀로 낸다. 칸을 고칠 때마다 바로 저장한다.
 /// 출고는 [출고 채우기]로 출고량 산정 기준 1단계(지난주·전전주 판매량 평균 + 안전재고 − 오늘 재고)를, 재고는 [재고 채우기]로 파트너포탈 직납 재고 현황(기말재고)을
 /// 넣을 수 있다(2026-12-11). 반품은 사람이 입력한다.
 /// </summary>
 internal sealed class OrderFillPanel : UserControl
 {
     private const int BlocksPerRow = 6;
-    private const int ColItem = 0, ColStock = 1, ColOut = 2, ColRet = 3;
+    private const int ColItem = 0, ColStock = 1, ColRet = 2, ColOut = 3;   // 재고·반품·출고 순 (2026-12-13)
 
     private readonly AppHost _host;
     private readonly CourseCatalog _catalog;
@@ -111,7 +111,7 @@ internal sealed class OrderFillPanel : UserControl
         _root.Controls.Add(_scroll, 0, 4);
         _root.Controls.Add(new Label
         {
-            Text = "종이 발주서에도 화면처럼 품목·재고·출고·반품 칸으로 찍혀요. " +
+            Text = "종이 발주서에도 화면처럼 품목·재고·반품·출고 칸으로 찍혀요. " +
                    "칸에 숫자를 넣고 Enter를 누르면 아래 칸으로 가요.",
             Dock = DockStyle.Fill, Font = AppStyle.Small(), ForeColor = AppStyle.TextSecondary, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true,
         }, 0, 5);
@@ -196,9 +196,9 @@ internal sealed class OrderFillPanel : UserControl
         tip.SetToolTip(_autoFill, "지난 배송과 재고로 이번 출고량을 계산해요. 재고를 먼저 채우세요.");
         tip.SetToolTip(_stockFill, "파트너포탈 기말재고를 가져와요 (조회만, 고칠 수 있어요).");
         t.Controls.Add(_stockFill, 2, 0);
-        // 모두 지우기 : 재고·출고·반품을 비움 (이 코스 / 이 날짜 모든 코스, 메모는 남김)
+        // 모두 지우기 : 재고·반품·출고을 비움 (이 코스 / 이 날짜 모든 코스, 메모는 남김)
         _clear.Height = 44; AppStyle.FitWidth(_clear, 40); _clear.Anchor = AnchorStyles.Right; _clear.Margin = new Padding(10, 0, 0, 0);        _clear.Click += (_, _) => Ui.RunSafe(this, _host.Log, "발주서 모두 지우기", ClearAll);
-        tip.SetToolTip(_clear, "이 날짜 발주서에 적은 재고·출고·반품을 모두 비워요 (메모는 남아요).");
+        tip.SetToolTip(_clear, "이 날짜 발주서에 적은 재고·반품·출고을 모두 비워요 (메모는 남아요).");
         t.Controls.Add(_clear, 3, 0);
 
         var line = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0) };
@@ -272,9 +272,9 @@ internal sealed class OrderFillPanel : UserControl
         foreach (var n in ItemNames)
             _sumGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = n, MinimumWidth = 70, AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, SortMode = DataGridViewColumnSortMode.NotSortable, DefaultCellStyle = { Alignment = DataGridViewContentAlignment.MiddleRight } });
         _sumGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "합계", Width = 80, SortMode = DataGridViewColumnSortMode.NotSortable, DefaultCellStyle = { Alignment = DataGridViewContentAlignment.MiddleRight, Font = AppStyle.Font(10.5f, true), BackColor = Color.FromArgb(0xF7, 0xF8, 0xF9) } });
-        foreach (var label in new[] { "출고", "반품", "재고" }) _sumGrid.Rows.Add(label);
-        _sumGrid.Rows[0].DefaultCellStyle.ForeColor = AppStyle.SidebarSelectedText;
-        _sumGrid.Rows[1].DefaultCellStyle.ForeColor = AppStyle.CheckRedText;
+        foreach (var label in new[] { "재고", "반품", "출고" }) _sumGrid.Rows.Add(label);
+        _sumGrid.Rows[1].DefaultCellStyle.ForeColor = AppStyle.CheckRedText;            // 반품
+        _sumGrid.Rows[2].DefaultCellStyle.ForeColor = AppStyle.SidebarSelectedText;     // 출고
 
         _sumCard.Controls.Add(_sumGrid);
         _sumCard.Controls.Add(head);
@@ -378,12 +378,12 @@ internal sealed class OrderFillPanel : UserControl
                     outs[i] += cell.Out ?? 0; rets[i] += cell.Return ?? 0; stocks[i] += cell.Stock ?? 0;
                 }
         }
-        _sumHead.Text = $"출고 {outs.Sum()} · 반품 {rets.Sum()} · 재고 {stocks.Sum()}" +
+        _sumHead.Text = $"재고 {stocks.Sum()} · 반품 {rets.Sum()} · 출고 {outs.Sum()}" +
                         (_sumAll ? $"   (고른 코스 {_courses.Count}개 합계)" : _courses.Count > 1 ? "   (이 코스 합계)" : "");
         AppStyle.SetToggle(_scopeCourse, !_sumAll);
         AppStyle.SetToggle(_scopeAll, _sumAll);
         if (!_sumGrid.Visible) return;
-        foreach (var (row, vals) in new[] { (0, outs), (1, rets), (2, stocks) })
+        foreach (var (row, vals) in new[] { (0, stocks), (1, rets), (2, outs) })
         {
             for (int i = 0; i < names.Count; i++) _sumGrid.Rows[row].Cells[i + 1].Value = vals[i] == 0 ? "·" : vals[i].ToString();
             _sumGrid.Rows[row].Cells[names.Count + 1].Value = vals.Sum().ToString();
@@ -745,7 +745,7 @@ internal sealed class OrderFillPanel : UserControl
     // ------------------------------------------------------------------ 모두 지우기
 
     /// <summary>
-    /// 이 날짜 발주서의 재고·출고·반품을 비운다 (2026-12-13 사용자 요청). 이 코스만 / 이 날짜 모든 코스(이 화면에서 고르지 않은 코스 포함).
+    /// 이 날짜 발주서의 재고·반품·출고을 비운다 (2026-12-13 사용자 요청). 이 코스만 / 이 날짜 모든 코스(이 화면에서 고르지 않은 코스 포함).
     /// 매장 메모는 남긴다. 되돌릴 수 없으므로 칸 수를 보여 주고 고르게 한다.
     /// </summary>
     private void ClearAll()
@@ -756,11 +756,11 @@ internal sealed class OrderFillPanel : UserControl
         if (all == 0)
         {
             _host.Log.Info($"발주서 모두 지우기: {_date:yyyy-MM-dd} 지울 칸 없음");
-            Ui.Info(this, $"{_date:M월 d일} 발주서에는 지울 재고·출고·반품이 없어요.");
+            Ui.Info(this, $"{_date:M월 d일} 발주서에는 지울 재고·반품·출고이 없어요.");
             return;
         }
         var courseName = DayText.CourseName(Course.Driver, Course.Day);
-        var msg = $"{_date:M월 d일} 발주서에 적은 재고·출고·반품을 모두 지울까요?\n" +
+        var msg = $"{_date:M월 d일} 발주서에 적은 재고·반품·출고을 모두 지울까요?\n" +
                   $"(0이 아니라 빈칸이 돼요. 매장 메모는 남아요. 지우면 되돌릴 수 없어요)\n\n" +
                   $"· 이 코스({courseName}) : {mine}칸\n" +
                   $"· 이 날짜 모든 코스 {counts.Count}개 : {all}칸";
@@ -927,7 +927,7 @@ internal sealed class OrderFillPanel : UserControl
         _host.Log.Info($"발주서 인쇄 미리보기(작성 내용 포함): {_date:yyyy-MM-dd} 코스 {sheets.Count}개");
         try
         {
-            OrderSheetPrinter.ShowPreview(FindForm(), sheets);
+            OrderSheetPrinter.ShowPreview(FindForm(), sheets, _host.Settings, _host.Log);
         }
         catch (InvalidOperationException ex)
         {
@@ -957,7 +957,7 @@ internal sealed class OrderFillPanel : UserControl
 
     // ------------------------------------------------------------------ 매장 칸 1개
 
-    /// <summary>발주서의 매장 칸 1개 : 이름·연락처(연한 파랑) → 품목/재고/출고/반품 표 → 메모.</summary>
+    /// <summary>발주서의 매장 칸 1개 : 이름·연락처(연한 파랑) → 품목/재고/반품/출고 표 → 메모.</summary>
     private sealed class StoreBlock : Panel
     {
         private static readonly Color NameFill = Color.FromArgb(0xE3, 0xEE, 0xF9);
@@ -1015,7 +1015,7 @@ internal sealed class OrderFillPanel : UserControl
                 DefaultCellStyle = { Font = AppStyle.Font(10f), BackColor = AppStyle.CardBg, SelectionBackColor = AppStyle.CardBg, SelectionForeColor = AppStyle.TextPrimary, Padding = new Padding(8, 0, 2, 0) },
                 HeaderCell = { Style = { Alignment = DataGridViewContentAlignment.MiddleLeft, Padding = new Padding(8, 0, 0, 0) } },
             });
-            foreach (var h in new[] { "재고", "출고", "반품" })
+            foreach (var h in new[] { "재고", "반품", "출고" })
                 _grid.Columns.Add(new DataGridViewTextBoxColumn
                 {
                     HeaderText = h, Width = 44, MaxInputLength = 4, SortMode = DataGridViewColumnSortMode.NotSortable,
@@ -1104,7 +1104,7 @@ internal sealed class OrderFillPanel : UserControl
             _grid.InvalidateRow(e.RowIndex);
         }
 
-        /// <summary>재고·출고·반품 칸을 입력칸 모양(둥근 테두리)으로 그린다. 자동 출고는 초록, 반품은 빨강.</summary>
+        /// <summary>재고·반품·출고 칸을 입력칸 모양(둥근 테두리)으로 그린다. 자동 출고는 초록, 반품은 빨강.</summary>
         private void OnPaintCell(object? sender, DataGridViewCellPaintingEventArgs e)
         {
             if (e.Graphics is null) return;
@@ -1119,7 +1119,7 @@ internal sealed class OrderFillPanel : UserControl
                 e.Handled = true;
                 return;
             }
-            if (e.RowIndex < 0 || e.ColumnIndex < ColStock || e.ColumnIndex > ColRet || _entry is null) return;
+            if (e.RowIndex < 0 || e.ColumnIndex < ColStock || e.ColumnIndex > ColOut || _entry is null) return;
             var g = e.Graphics;
             using (var bg = new SolidBrush(AppStyle.CardBg)) g.FillRectangle(bg, e.CellBounds);
             var c = _entry.Get(_storeId, _items[e.RowIndex]);

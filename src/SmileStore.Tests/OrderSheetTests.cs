@@ -60,7 +60,7 @@ public sealed class OrderSheetTests : IDisposable
         Assert.Equal("매장6", ws.Cell("U2").GetString());
         Assert.True(ws.Range("A2:D2").IsMerged());
         Assert.Equal("02-000-0000", ws.Cell("A3").GetString());
-        Assert.Equal(["품목", "재고", "출고", "반품"], new[] { "A4", "B4", "C4", "D4" }.Select(a => ws.Cell(a).GetString()));
+        Assert.Equal(["품목", "재고", "반품", "출고"], new[] { "A4", "B4", "C4", "D4" }.Select(a => ws.Cell(a).GetString()));
         Assert.Equal("품목1", ws.Cell("A5").GetString());
         Assert.Equal("품목10", ws.Cell("A14").GetString());
         Assert.True(ws.Cell("A15").IsEmpty());        // 남는 품목 행은 빈 칸

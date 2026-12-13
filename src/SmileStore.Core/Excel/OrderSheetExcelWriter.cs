@@ -99,7 +99,7 @@ public static class OrderSheetExcelWriter
                 contact.Style.Alignment.ShrinkToFit = true;
                 Center(contact);
 
-                // 품목 / 재고 / 출고 / 반품
+                // 품목 / 재고 / 반품 / 출고
                 for (int k = 0; k < L.ColumnsPerStore; k++)
                 {
                     var h = ws.Cell(rHeader, c0 + k);

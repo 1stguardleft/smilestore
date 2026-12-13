@@ -184,14 +184,14 @@ public sealed class OrderFillTests : IDisposable
         OrderSheetExcelWriter.Save(sheet, path);
         using var wb = new XLWorkbook(path);
         var ws = wb.Worksheet(1);
-        // 블록 1 : 5행부터 품목, A~D = 매장1(품목·재고·출고·반품), 21행 메모
+        // 블록 1 : 5행부터 품목, A~D = 매장1(품목·재고·반품·출고), 21행 메모
         Assert.Equal("바나나", ws.Cell("A5").GetString());
         Assert.Equal(2, ws.Cell("B5").GetValue<int>());
-        Assert.Equal(6, ws.Cell("C5").GetValue<int>());
+        Assert.Equal(6, ws.Cell("D5").GetValue<int>());
         Assert.True(ws.Cell("B6").IsEmpty());
-        Assert.Equal(3, ws.Cell("C6").GetValue<int>());
-        Assert.True(ws.Cell("D5").IsEmpty());
-        Assert.Equal(1, ws.Cell("D6").GetValue<int>());              // 반품
+        Assert.Equal(3, ws.Cell("D6").GetValue<int>());
+        Assert.True(ws.Cell("C5").IsEmpty());
+        Assert.Equal(1, ws.Cell("C6").GetValue<int>());              // 반품
         Assert.True(ws.Cell("A21").IsEmpty());
         Assert.Equal("전달", ws.Cell("E21").GetString());
         Assert.True(ws.Cell("F5").IsEmpty());

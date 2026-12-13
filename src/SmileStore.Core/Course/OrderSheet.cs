@@ -22,7 +22,7 @@ public sealed record OrderSheetStore(string Name, string Contact)
     public string ReturnAt(int i) => i < Return.Count ? Return[i] : "";
 
     /// <summary>k번째 수량 열(1 = 재고, 2 = 출고, 3 = 반품)의 i번째 품목 값.</summary>
-    public string QtyAt(int k, int i) => k switch { 1 => StockAt(i), 2 => OutAt(i), 3 => ReturnAt(i), _ => "" };
+    public string QtyAt(int k, int i) => k switch { 1 => StockAt(i), 2 => ReturnAt(i), 3 => OutAt(i), _ => "" };   // 재고·반품·출고 순 (2026-12-13)
 }
 
 /// <summary>
@@ -63,7 +63,7 @@ public static class OrderSheetLayout
     public const int Columns = StoresPerRow * ColumnsPerStore;
 
     /// <summary>머리글 (발주서 화면과 같은 순서).</summary>
-    public static readonly string[] Heads = ["품목", "재고", "출고", "반품"];
+    public static readonly string[] Heads = ["품목", "재고", "반품", "출고"];
 
     /// <summary>
     /// 엑셀 열 너비(글자 수). 기존 양식은 매장 칸 3열 모두 11.04(합 33.12)였고, 품목 이름이 작게 찍혀
