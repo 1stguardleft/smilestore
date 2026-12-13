@@ -60,6 +60,8 @@ dotnet exec SmileStore.Tests/bin/Debug/net10.0-windows/SmileStore.Tests.dll
 - 발주서 재고 채우기(2026-12-11, `requirement.txt` 8.6 · API는 `analysis.txt` 4.8): 직납 재고 현황(PPOD0130) **조회만**. 기말재고를 바코드 → 포탈 상품코드로 짝지어 넣음, 직접 적은 재고는 덮어쓰지 않음.
   기존 직납 매입 매출 조회(PPOD0125) › 점포별 탭은 입고일자 열이 없어 사용 중단(`analysis.txt` 4.6).
 - 월정산 1단계(2026-12-11, `analysis.txt` 4.9): 직납 마감 내역(PPOD0160) **조회만** 해서 월정산 수행 화면에 보여 줌. 정산 계산은 업무 정의 후.
+- 판매박사 전표 넣기(2026-12-13, `requirement.txt` 8.7 · 구조는 `analysis.txt` 5.7): 발주서 출고·반품 → 판매박사 판매 전표. 판매박사 DB를 **고치는 유일한 기능**이 될 예정.
+  지금은 **미리 보기만**(조회만, `PanSlipPlanner`·`PanSlipReader`·`PanSlipPreviewForm`). 넣기는 사용자 확인 후 다음 단계에서, 복사본으로 먼저 검증.
 - 자동이 안 될 때만 "넣는곳 엑셀" 대체(plan 3.3). 엑셀 직접 넣기를 기본 경로로 만들지 않는다.
   2026-12-06 사용자 요청으로 일정산 화면의 "자동으로 안 될 때 · 자료 직접 넣기" 링크는 없앰(읽기 코드는 남김). 오류 안내에 엑셀 직접 넣기를 권하지 않는다.
 - 판매박사 DB 가져오기는 **별도 메뉴 없음**: 일정산 실행 때마다 DB를 읽기 전에 메인 PC DB를 무조건 가져오고, 못 가져오면 일정산 실패(`DailyCloseView.PullFromMainPc`).

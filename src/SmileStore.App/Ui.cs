@@ -35,6 +35,39 @@ internal static class Ui
         return AntdUI.Modal.open(cfg) == DialogResult.OK;
     }
 
+    /// <summary>
+    /// 버튼 여러 개 중 고르기. 고른 버튼 순서(0부터)를 돌려주고, 창을 닫거나 [취소]면 -1.
+    /// 마지막 버튼이 [취소] 역할(Esc). 버튼은 같은 너비.
+    /// </summary>
+    public static int Choose(IWin32Window? owner, string msg, params string[] buttons)
+    {
+        using var f = new Form
+        {
+            Text = Title, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false,
+            StartPosition = FormStartPosition.CenterParent, ShowInTaskbar = false, BackColor = Color.White,
+            Font = AppStyle.Font(11f), AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(24, 20, 24, 16),
+        };
+        if (AppStyle.AppIcon is { } icon) f.Icon = icon;
+        var root = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
+        root.Controls.Add(new Label { Text = msg, AutoSize = true, MaximumSize = new Size(f.LogicalToDeviceUnits(520), 0), Margin = new Padding(0, 0, 0, 18) });
+        var bar = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Anchor = AnchorStyles.Right, Margin = new Padding(0) };
+        int result = -1;
+        for (int i = 0; i < buttons.Length; i++)
+        {
+            int index = i;
+            var b = i == buttons.Length - 1 ? AppStyle.SecondaryButton(buttons[i]) : AppStyle.PineButton(buttons[i]);
+            b.Height = 44; b.Width = f.LogicalToDeviceUnits(150); b.Margin = new Padding(i == 0 ? 0 : 8, 0, 0, 0);
+            b.Click += (_, _) => { result = index == buttons.Length - 1 ? -1 : index; f.Close(); };
+            bar.Controls.Add(b);
+        }
+        root.Controls.Add(bar);
+        f.Controls.Add(root);
+        f.KeyPreview = true;
+        f.KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) f.Close(); };
+        f.ShowDialog(FormOf(owner) ?? owner);
+        return result;
+    }
+
     private static void Show(IWin32Window? owner, string msg, AntdUI.TType icon, MessageBoxIcon fallback)
     {
         var form = FormOf(owner);

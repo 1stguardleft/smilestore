@@ -62,6 +62,30 @@ public sealed class OrderFillTests : IDisposable
     }
 
     [Fact]
+    public void 모두_지우기는_그_날짜만_지우고_메모는_남김()
+    {
+        var db = new SmileDatabase(Path.Combine(_root, "c.db"));
+        db.EnsureCreated();
+        var repo = new OrderEntryRepository(db);
+        var d = new DateOnly(2026, 12, 14);
+        repo.SaveCell(d, 1L, 1, "바나나", new OrderEntryCell(8, 15, true, 2));
+        repo.SaveCell(d, 1L, 2, "바나나", new OrderEntryCell(3, null, false, null));
+        repo.SaveCell(d, 2L, 3, "바나나", new OrderEntryCell(null, 4, false, null));
+        repo.SaveCell(d.AddDays(-7), 1L, 1, "바나나", new OrderEntryCell(5, 10, false, null));
+        repo.SaveMemo(d, 1L, 1, "문 앞");
+        Assert.Equal(new Dictionary<long, int> { [1] = 2, [2] = 1 }, repo.CountCells(d));
+
+        Assert.Equal(2, repo.ClearCells(d, 1L));                // 이 코스만
+        Assert.Empty(repo.Get(d, 1L).Cells);
+        Assert.Equal("문 앞", repo.Get(d, 1L).Memo(1));
+        Assert.Single(repo.Get(d, 2L).Cells);
+
+        Assert.Equal(1, repo.ClearCells(d));                    // 이 날짜 모든 코스
+        Assert.Empty(repo.CountCells(d));
+        Assert.Single(repo.Get(d.AddDays(-7), 1L).Cells);       // 다른 날짜는 그대로
+    }
+
+    [Fact]
     public void 출고채우기_기준은_매장마다_지난_같은요일_가장최근날()
     {
         var date = new DateOnly(2026, 12, 14);   // 월요일

@@ -380,6 +380,35 @@
         > 2026년 전표 중 GOGUBUN이 "거래중지점포"인 건이 239건
           → 매장이 거래중지되면 과거 전표의 업체구분도 바뀌는 것으로 추정 (확인 필요)
 
+    5.7 판매 전표 쓰기 구조 (2026-12-13, 발주서 출고를 판매박사 전표로 넣기 검토. 개발 DB 복사본을 조회만 해서 확인)
+        > 판매박사에 전표 가져오기 기능은 없음(사용자 확인). 판매박사는 한 번에 한 사람만 씀
+        > DB 안에 트리거·generator·저장 프로시저·뷰가 하나도 없음
+          → 번호 발급, 거래처 미수 합계, 상품 현재고는 판매박사 프로그램이 직접 고침. 전표만 넣으면 이 값들이 어긋남
+        > 번호 : MAX_TABLE_DB(TABLE_NAME, MAX_COUNT)가 표마다 마지막 번호를 가짐
+            * PANMAETOP·PANMAE의 MAX_COUNT = 각 표의 최대 키. 새 전표 = MAX_COUNT + 1 (지운 전표 번호는 비어 있음)
+        > 전표 머리 PANMAETOP (키 JAEPUMPANMAETOPCOUNT, 최근 한 달 전표 모두 같은 규칙)
+            * GOGAEKCOUNT, PANMAEDATE(출고일), JUNPU_GUBUN "판 매"(가운데 공백), LOGIN_NAME "관리자", H_COUNT 1, HAISA 1
+            * PANMAENAME = 첫 품목 이름 (+ " 외 N건"), PANMAEPAY = 품목 금액 합, MISUPAY = PANMAEPAY (전액 외상, IBGUMPAY 비움)
+            * DC_COUNT = 품목 수량 합, HAPPAY_1 0, TITLE_HANGUL_PAY = 금액 한글 ("일만이천삼백사십 원정" 모양, 1도 "일"로 씀)
+            * GOGAEK_NAME·DAMDANG_NAME·GOGUBUN = 거래처 상호·담당·구분을 그대로 복사
+            * GITAPAY1~3 0, GITAPAY4 = 금액, TOPGITAS3 "부가세없음", TOPGITAN1 0, TOPGITAN2 = 금액
+            * TOPGITAN3 = 넣기 전 거래처 미수 잔액, T28N1 = 넣은 뒤 잔액(= TOPGITAN3 + 금액) : 거래명세서의 전잔액·합계로 보임
+            * T32LOGI "Ok" 또는 비어 있음(뜻 미확인), PAY_NUJUK·PAY_JUN_NUJUK 비어 있음
+        > 품목 줄 PANMAE (키 JAEPUMPANMAECOUNT, 전표 1장에 품목마다 1줄)
+            * JAEPUMPANMAETOPCOUNT(전표), PANMAEDATE, JAEPUMCOUNT(상품), JAEPUMNAME, PANMAE_NO(1부터 줄 순서)
+            * SURANG 수량, DANGA 단가 = JAEPUM.MAECHULDANGA(12월 2,004줄 중 2,003줄 같음, 매장마다 같은 단가)
+            * GUGAEK = JAEPUM.GUGAEK(소비자가로 보임), PANMAEPAY = GONG_PAT = SB_HAP_PAY = 수량 × 단가, VAT_PAT 0, VAT_GUBUN "면세"
+            * DANWI "Ea", BOX_DANWI·BOX_JAEGO 0, GOGAEK_NAME·DAMDANG_NAME·GOGAEK_GUBUN 복사, LOGIN_NAME "관리자", H_COUNT 1
+        > 반품 : 같은 판매 전표 모양에 수량을 음수로. 매장 × 날짜마다 입고 전표 1장 + (있으면) 반품 전표 1장
+          (11월~ : 금액이 양수인 전표는 매장 × 날짜마다 1장, 입고·반품이 한 전표에 섞인 경우는 1건뿐)
+        > 함께 바뀌는 값 (판매박사 프로그램이 고침)
+            * GOGAEK.TOTALMISUPAY = 그 거래처 전표 MISUPAY 합 (+ GICHO_TOP_PAY) : 894곳 중 893곳 원 단위까지 같음
+            * JAEPUM.HEUNJAEGO(현재고) = −(그 상품 판매 수량 합) : 14개 중 12개 같음, 나머지도 몇 개 차이
+            * JAEPUM.JAE_CHULGO_DATE = 마지막 출고를 넣은 날로 보임(최근 전표 날짜보다 하루 뒤 → 입력한 날일 가능성)
+        > 전표 번호 순서 = 입력 순서 = 배송 순서로 씀(코스 자동 제안 7.3). 넣을 때도 코스 순서대로 넣어야 함
+        > 미확인 : T32LOGI 뜻, JAE_CHULGO_DATE가 출고일인지 입력일인지, 거래명세서 인쇄가 다른 칸을 쓰는지
+          → 넣은 전표를 판매박사 화면·거래명세서로 열어 확인해야 함(시험용 DB 복사본으로)
+
 6. 분석상 미확인 사항
     > 메인 PC 공유 경로, 사무 PC 판매박사 DB 경로, 판매박사 실행 파일 이름 (스크립트의 실제 설정값)
     > 메인 PC 공유 폴더 접속 방식 (저장된 자격 증명 여부)

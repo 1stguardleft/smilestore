@@ -121,6 +121,35 @@ public sealed class OrderEntryRepository
         cmd.ExecuteNonQuery();
     }
 
+    /// <summary>날짜의 코스(직원번호)별 채운 칸 수 (재고·출고·반품 지우기 안내용).</summary>
+    public Dictionary<long, int> CountCells(DateOnly date)
+    {
+        var map = new Dictionary<long, int>();
+        using var conn = _db.OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT driver_id, COUNT(*) FROM order_entry WHERE ship_date = $d GROUP BY driver_id";
+        cmd.Parameters.AddWithValue("$d", Key(date));
+        using var r = cmd.ExecuteReader();
+        while (r.Read()) map[r.GetInt64(0)] = r.GetInt32(1);
+        return map;
+    }
+
+    /// <summary>
+    /// 날짜의 재고·출고·반품을 모두 지운다 (발주서 작성 [모두 지우기], requirement 8.6). 매장 메모는 남긴다.
+    /// driverId가 있으면 그 코스만, 없으면 그 날짜 모든 코스. 지운 칸 수를 돌려준다.
+    /// </summary>
+    public int ClearCells(DateOnly date, long? driverId = null)
+    {
+        using var conn = _db.OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = driverId is null
+            ? "DELETE FROM order_entry WHERE ship_date = $d"
+            : "DELETE FROM order_entry WHERE ship_date = $d AND driver_id = $v";
+        cmd.Parameters.AddWithValue("$d", Key(date));
+        if (driverId is not null) cmd.Parameters.AddWithValue("$v", driverId.Value);
+        return cmd.ExecuteNonQuery();
+    }
+
     /// <summary>매장 메모 저장. 비우면 지운다.</summary>
     public void SaveMemo(DateOnly date, long driverId, long storeId, string? memo)
     {

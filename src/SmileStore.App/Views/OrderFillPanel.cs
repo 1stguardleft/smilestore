@@ -41,6 +41,7 @@ internal sealed class OrderFillPanel : UserControl
     private readonly Label _progress = new() { AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0) };
     private readonly AntdUI.Button _autoFill = AppStyle.PineButton("출고 채우기 (판매량 계산)");
     private readonly AntdUI.Button _stockFill = AppStyle.PineButton("재고 채우기 (파트너포탈)");
+    private readonly AntdUI.Button _clear = AppStyle.SecondaryButton("모두 지우기");
 
     /// <summary>자동 재고 칸 테두리(파랑). 자동 출고는 초록, 반품은 빨강.</summary>
     private static readonly Color StockEdge = Color.FromArgb(0xA9, 0xC4, 0xF5);
@@ -118,10 +119,11 @@ internal sealed class OrderFillPanel : UserControl
 
     private Control BuildHeader()
     {
-        var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 5, RowCount = 1, Margin = new Padding(0) };
+        var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 6, RowCount = 1, Margin = new Padding(0) };
         t.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -138,22 +140,28 @@ internal sealed class OrderFillPanel : UserControl
         t.Controls.Add(left, 1, 0);
 
         t.Controls.Add(_saved, 2, 0);
+        // 판매박사 전표 미리 보기 (requirement 8.7, 2026-12-13 1단계 : 미리 보기만, 판매박사 DB에 넣지 않음)
+        var slips = AppStyle.SecondaryButton("판매박사 전표 미리 보기");
+        slips.Height = 44; AppStyle.FitWidth(slips, 40); slips.Anchor = AnchorStyles.Right; slips.Margin = new Padding(0, 0, 10, 0);
+        slips.Click += async (_, _) => await PreviewSlipsAsync(slips);
+        t.Controls.Add(slips, 3, 0);
         var excel = AppStyle.SecondaryButton("엑셀로 저장");
         excel.Height = 44; AppStyle.FitWidth(excel, 40); excel.Anchor = AnchorStyles.Right; excel.Margin = new Padding(0, 0, 10, 0);
         excel.Click += (_, _) => Ui.RunSafe(this, _host.Log, "발주서 엑셀 저장", SaveExcel);
-        t.Controls.Add(excel, 3, 0);
+        t.Controls.Add(excel, 4, 0);
         var print = AppStyle.PineButton("인쇄 미리보기");
         print.Height = 48; print.Font = AppStyle.Font(12f, true); AppStyle.FitWidth(print, 48); print.Anchor = AnchorStyles.Right; print.Margin = new Padding(0);
         print.Click += (_, _) => Ui.RunSafe(this, _host.Log, "발주서 인쇄", Print);
-        t.Controls.Add(print, 4, 0);
+        t.Controls.Add(print, 5, 0);
         return t;
     }
 
     private Control BuildFillCard()
     {
         var card = new Card { Dock = DockStyle.Fill, Padding = new Padding(18, 10, 18, 8), Margin = new Padding(0, 0, 0, 12) };
-        var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 2, Margin = new Padding(0) };
+        var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 2, Margin = new Padding(0) };
         t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         t.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
@@ -176,6 +184,12 @@ internal sealed class OrderFillPanel : UserControl
         tip.SetToolTip(_autoFill, "지난 배송과 재고로 이번 출고량을 계산해요. 재고를 먼저 채우세요.");
         tip.SetToolTip(_stockFill, "파트너포탈 기말재고를 가져와요 (조회만, 고칠 수 있어요).");
         t.Controls.Add(_stockFill, 2, 0);
+        // 모두 지우기 : 재고·출고·반품을 비움 (이 코스 / 이 날짜 모든 코스, 메모는 남김)
+        _clear.Height = 44; AppStyle.FitWidth(_clear, 40); _clear.Anchor = AnchorStyles.Right; _clear.Margin = new Padding(10, 0, 0, 0);
+        _clear.ForeColor = AppStyle.CheckRedText;
+        _clear.Click += (_, _) => Ui.RunSafe(this, _host.Log, "발주서 모두 지우기", ClearAll);
+        tip.SetToolTip(_clear, "이 날짜 발주서에 적은 재고·출고·반품을 모두 비워요 (메모는 남아요).");
+        t.Controls.Add(_clear, 3, 0);
 
         var line = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0) };
         line.Paint += (_, e) => { using var p = new Pen(AppStyle.Divider); e.Graphics.DrawLine(p, 0, 2, line.Width, 2); };
@@ -188,7 +202,7 @@ internal sealed class OrderFillPanel : UserControl
         line.Controls.Add(_progress);   // Fill은 먼저 넣어야 색 설명 오른쪽 나머지를 차지함
         line.Controls.Add(legend);
         t.Controls.Add(line, 0, 1);
-        t.SetColumnSpan(line, 3);
+        t.SetColumnSpan(line, 4);
         card.Controls.Add(t);
         return card;
     }
@@ -660,6 +674,91 @@ internal sealed class OrderFillPanel : UserControl
         {
             _stockFill.Enabled = true;
             _autoFill.Enabled = true;
+        }
+    }
+
+    // ------------------------------------------------------------------ 모두 지우기
+
+    /// <summary>
+    /// 이 날짜 발주서의 재고·출고·반품을 비운다 (2026-12-13 사용자 요청). 이 코스만 / 이 날짜 모든 코스(이 화면에서 고르지 않은 코스 포함).
+    /// 매장 메모는 남긴다. 되돌릴 수 없으므로 칸 수를 보여 주고 고르게 한다.
+    /// </summary>
+    private void ClearAll()
+    {
+        CommitEdits();
+        var counts = _repo.CountCells(_date);
+        int mine = counts.GetValueOrDefault(Course.DriverId), all = counts.Values.Sum();
+        if (all == 0)
+        {
+            Ui.Info(this, $"{_date:M월 d일} 발주서에는 지울 재고·출고·반품이 없어요.");
+            return;
+        }
+        var courseName = DayText.CourseName(Course.Driver, Course.Day);
+        var msg = $"{_date:M월 d일} 발주서에 적은 재고·출고·반품을 모두 지울까요?\n" +
+                  $"(0이 아니라 빈칸이 돼요. 매장 메모는 남아요. 지우면 되돌릴 수 없어요)\n\n" +
+                  $"· 이 코스({courseName}) : {mine}칸\n" +
+                  $"· 이 날짜 모든 코스 {counts.Count}개 : {all}칸";
+        int pick = Ui.Choose(this, msg, "이 코스만", "이 날짜 모든 코스", "취소");
+        if (pick < 0) return;
+        if (pick == 0 && mine == 0)
+        {
+            Ui.Info(this, "이 코스에는 지울 칸이 없어요.");
+            return;
+        }
+        int removed = _repo.ClearCells(_date, pick == 0 ? Course.DriverId : null);
+        _host.Log.Info($"발주서 모두 지우기: {_date:yyyy-MM-dd} {(pick == 0 ? courseName : "모든 코스")} {removed}칸");
+        foreach (var c in _courses) _entries[c.DriverId] = _repo.Get(_date, c.DriverId);
+        Refill();
+        UpdateCourseButtons();
+        MarkSaved();
+        Ui.Info(this, $"{removed}칸을 지웠어요.");
+    }
+
+    // ------------------------------------------------------------------ 판매박사 전표 미리 보기 (requirement 8.7)
+
+    /// <summary>
+    /// 지금 코스의 출고·반품으로 만들 판매박사 판매 전표를 미리 보여 준다. 이 PC의 판매박사 DB(가져온 복사본)를 조회만 하고,
+    /// 판매박사 DB에는 아무것도 넣지 않는다(2026-12-13 1단계).
+    /// </summary>
+    private async Task PreviewSlipsAsync(Control button)
+    {
+        CommitEdits();
+        var c = Course;
+        button.Enabled = false;
+        UseWaitCursor = true;
+        try
+        {
+            var options = _host.CreatePanmaeOptions();
+            var productIds = _items.Where(i => i.PanItemId is not null).Select(i => i.PanItemId!.Value).ToList();
+            var ctx = await Task.Run(() => new PanSlipReader(options, _host.Log).Read(_date, c.StoreIds, productIds));
+            var plan = PanSlipPlanner.Plan(_date, c, _items, Entry, ctx);
+            var ins = plan.ToInsert.ToList();
+            _host.Log.Info($"판매박사 전표 미리 보기: {_date:yyyy-MM-dd} {c.Driver} 넣을 전표 {ins.Count}장(입고 {ins.Count(s => s.Kind == PanSlipKind.입고)}, " +
+                           $"반품 {ins.Count(s => s.Kind == PanSlipKind.반품)}, 합계 {ins.Sum(s => s.Total):N0}원), 넣지 않음 {plan.Slips.Count(s => s.Blocked)}, 확인할 것 {plan.Notes.Count}");
+            UseWaitCursor = false;
+            if (plan.Slips.Count == 0 && plan.Notes.Count == 0)
+            {
+                Ui.Info(this, "이 코스에는 판매박사에 넣을 출고·반품이 없어요.\n출고나 반품 칸을 먼저 채워 주세요.");
+                return;
+            }
+            var saved = File.Exists(options.SourceDbPath) ? File.GetLastWriteTime(options.SourceDbPath).ToString("M월 d일 HH:mm") + " 저장본" : "";
+            using var f = new PanSlipPreviewForm(plan, DayText.CourseName(c.Driver, c.Day), $"이 PC의 판매박사 자료 ({saved})");
+            f.ShowDialog(FindForm());
+        }
+        catch (PanmaeReadException ex)
+        {
+            _host.Log.Warn($"판매박사 전표 미리 보기 실패: {ex.Message.Replace('\n', ' ')}");
+            Ui.Warn(this, ex.Message);
+        }
+        catch (Exception ex)
+        {
+            _host.Log.Error("판매박사 전표 미리 보기", ex);
+            Ui.Error(this, $"판매박사 전표 미리 보기 중 문제가 발생했습니다.\n\n{ex.Message}\n\n문제가 계속되면 개발자에게 logs 폴더의 기록을 전달해 주세요.");
+        }
+        finally
+        {
+            UseWaitCursor = false;
+            button.Enabled = true;
         }
     }
 
