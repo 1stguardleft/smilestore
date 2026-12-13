@@ -66,6 +66,8 @@ dotnet exec SmileStore.Tests/bin/Debug/net10.0-windows/SmileStore.Tests.dll
   2026-12-06 사용자 요청으로 일정산 화면의 "자동으로 안 될 때 · 자료 직접 넣기" 링크는 없앰(읽기 코드는 남김). 오류 안내에 엑셀 직접 넣기를 권하지 않는다.
 - 판매박사 DB 가져오기는 **별도 메뉴 없음**: 일정산 실행 때마다 DB를 읽기 전에 메인 PC DB를 무조건 가져오고, 못 가져오면 일정산 실패(`DailyCloseView.PullFromMainPc`).
   예외: 설정 옵션 "못 가져오면 이 PC DB로 정산"(기본 꺼짐)이 켜져 있으면 물어본 뒤 설정 경로 DB로 계속(2026-12-10).
+- 판매박사 서버 접속(2026-12-13, `requirement.txt` 5.3 · `analysis.txt` 5.8): 설정 "판매박사 서버에 바로 접속하기"(기본 꺼짐)를 켜면 가져오기 없이
+  Firebird 서버(Tailscale 주소)에서 바로 읽음(`PanmaeDbOptions.Server`, 관리 코드 클라이언트라 fbclient 불필요). 읽기 전용 원칙은 같음.
 - 개발 모드(appsettings.json `Environment=Development`)는 메인 PC 연결·가져오기·최신 DB 확인을 건너뛰고 db 폴더 파일을 쓴다.
 
 ## 규칙

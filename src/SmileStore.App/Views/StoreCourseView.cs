@@ -154,7 +154,11 @@ public sealed class StoreCourseView : UserControl
         {
             if (pullFirst)
             {
-                if (_host.IsDevelopment)
+                if (_host.UsesPanmaeServer)
+                {
+                    _host.Log.Info("발주서 작성: 판매박사 서버에서 바로 다시 읽음(가져오기 없음)");
+                }
+                else if (_host.IsDevelopment)
                 {
                     Ui.Info(this, "개발 모드에서는 메인 PC에서 가져오지 않고 db 폴더 파일을 다시 읽습니다.");
                 }
@@ -227,6 +231,7 @@ public sealed class StoreCourseView : UserControl
 
     private string SourceTimeText()
     {
+        if (_host.PanmaeServerText is { } server) return server;
         if (_host.IsDevelopment) return "개발 모드 db 폴더 파일";
         try
         {

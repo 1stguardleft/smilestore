@@ -240,7 +240,8 @@ public sealed class HomeView : UserControl
     private void UpdateDbStatus()
     {
         string text;
-        if (_host.IsDevelopment) text = "개발 모드 · db 폴더 파일 사용";
+        if (_host.UsesPanmaeServer) text = "판매박사 DB · 서버에서 바로 읽음";
+        else if (_host.IsDevelopment) text = "개발 모드 · db 폴더 파일 사용";
         else
         {
             try

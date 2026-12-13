@@ -27,16 +27,14 @@ public sealed class CourseSourceReader
     /// <summary>오늘(today) 전날까지 최근 weeks주의 자료를 읽는다.</summary>
     public CourseSource Read(DateOnly today, int weeks = DefaultWeeks)
     {
-        var src = new FileInfo(_opt.SourceDbPath);
-        if (!src.Exists)
-            throw new PanmaeReadException($"판매박사 DB 파일을 찾을 수 없습니다.\n{_opt.SourceDbPath}");
+        var src = _opt.Check();
 
         var to = today.AddDays(-1);
         var from = today.AddDays(-7 * weeks);
         _log?.Info($"코스 자료 읽기: {src.FullName} (수정 {src.LastWriteTime:yyyy-MM-dd HH:mm}), 전표 {from:yyyy-MM-dd} ~ {to:yyyy-MM-dd}");
         try
         {
-            using var conn = new FbConnection(PanmaeConnection.BuildConnectionString(src.FullName, _opt.ClientLibrary));
+            using var conn = new FbConnection(PanmaeConnection.BuildConnectionString(_opt));
             conn.Open();
             using var tx = PanmaeConnection.BeginReadOnly(conn);
 
@@ -55,7 +53,7 @@ public sealed class CourseSourceReader
             _log?.Error($"코스 자료 읽기 실패: {src.FullName}", ex);
             throw new PanmaeReadException(
                 "판매박사 DB를 읽지 못했습니다.\n" +
-                "이 PC에서 판매박사가 켜져 있으면 닫은 뒤 다시 실행해 주세요.\n" +
+                _opt.OpenFailHint +
                 $"({src.FullName})", ex);
         }
     }
@@ -185,12 +183,10 @@ public sealed class CourseSourceReader
     {
         var result = new Dictionary<long, Dictionary<long, decimal>>();
         if (slipNos.Count == 0) return result;
-        var src = new FileInfo(_opt.SourceDbPath);
-        if (!src.Exists)
-            throw new PanmaeReadException($"판매박사 DB 파일을 찾을 수 없습니다.\n{_opt.SourceDbPath}");
+        var src = _opt.Check();
         try
         {
-            using var conn = new FbConnection(PanmaeConnection.BuildConnectionString(src.FullName, _opt.ClientLibrary));
+            using var conn = new FbConnection(PanmaeConnection.BuildConnectionString(_opt));
             conn.Open();
             using var tx = PanmaeConnection.BeginReadOnly(conn);
             // 전표 번호는 DB에서 읽은 정수라 그대로 넣어도 안전하다. IN 목록이 너무 길지 않게 나눠 읽는다
@@ -222,7 +218,7 @@ public sealed class CourseSourceReader
             _log?.Error($"전표 품목 수량 읽기 실패: {src.FullName}", ex);
             throw new PanmaeReadException(
                 "판매박사 DB를 읽지 못했습니다.\n" +
-                "이 PC에서 판매박사가 켜져 있으면 닫은 뒤 다시 실행해 주세요.\n" +
+                _opt.OpenFailHint +
                 $"({src.FullName})", ex);
         }
     }

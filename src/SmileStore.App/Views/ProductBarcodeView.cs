@@ -130,8 +130,8 @@ public sealed class ProductBarcodeView : UserControl
             var (products, sample) = await Task.Run(() => new PanmaeItemReader(options, _host.Log).ReadProducts(today));
             _products = products;
             _sample = sample;
-            var saved = File.GetLastWriteTime(options.SourceDbPath);
-            _dbText = $"판매박사 자료 : {saved:M월 d일 HH:mm} 저장본";
+            var saved = options.SourceTime();
+            _dbText = options.IsServer ? $"판매박사 자료 : 서버에서 {saved:M월 d일 HH:mm}에 읽음" : $"판매박사 자료 : {saved:M월 d일 HH:mm} 저장본";
         }
         catch (PanmaeReadException ex)
         {

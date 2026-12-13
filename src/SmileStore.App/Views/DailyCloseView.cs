@@ -380,12 +380,22 @@ public sealed class DailyCloseView : UserControl
         }
         else
         {
-            var dbPath = _host.ResolvePanmaeDbPath();
-            bool dbOk = !string.IsNullOrWhiteSpace(dbPath) && File.Exists(dbPath);
-            SetState(_panState, dbOk ? SourceState.Ready : SourceState.Problem, dbOk ? "준비됨" : "설정 필요");
-            _panMeta.Text = dbOk
-                ? $"DB 수정 {File.GetLastWriteTime(dbPath!):M월 d일 HH:mm} · {Path.GetFileName(dbPath)}"
-                : "판매박사 DB 경로가 없습니다. 설정에서 확인하세요.";
+            if (_host.UsesPanmaeServer)
+            {
+                var sv = _host.PanmaeServerFromSettings();
+                bool svOk = sv.Host.Length > 0 && sv.Database.Length > 0;
+                SetState(_panState, svOk ? SourceState.Ready : SourceState.Problem, svOk ? "준비됨" : "설정 필요");
+                _panMeta.Text = svOk ? $"판매박사 서버에서 바로 읽음 · {sv.Host}" : "판매박사 서버 주소가 없습니다. 설정에서 확인하세요.";
+            }
+            else
+            {
+                var dbPath = _host.ResolvePanmaeDbPath();
+                bool dbOk = !string.IsNullOrWhiteSpace(dbPath) && File.Exists(dbPath);
+                SetState(_panState, dbOk ? SourceState.Ready : SourceState.Problem, dbOk ? "준비됨" : "설정 필요");
+                _panMeta.Text = dbOk
+                    ? $"DB 수정 {File.GetLastWriteTime(dbPath!):M월 d일 HH:mm} · {Path.GetFileName(dbPath)}"
+                    : "판매박사 DB 경로가 없습니다. 설정에서 확인하세요.";
+            }
 
             var id = _host.Settings.Get(SettingsRepository.KeyPortalId);
             bool sevOk = !string.IsNullOrWhiteSpace(id) && _host.Settings.HasPortalPassword();
@@ -587,6 +597,7 @@ public sealed class DailyCloseView : UserControl
             //    (설정 옵션이 켜져 있으면 물어본 뒤 이 PC DB로 계속).
             //    (개발 모드는 메인 PC가 없으므로 db 폴더 파일 사용, 엑셀 직접 넣기는 DB를 읽지 않음)
             if (_useExcel) _progress.Skip(StepPull, "엑셀 직접 넣기라 건너뜀");
+            else if (_host.UsesPanmaeServer) _progress.Skip(StepPull, "판매박사 서버에서 바로 읽어 가져오지 않음");
             else if (_host.IsDevelopment) _progress.Skip(StepPull, "개발 모드라 건너뜀 (db 폴더 파일 사용)");
             else
             {
@@ -708,7 +719,9 @@ public sealed class DailyCloseView : UserControl
             // DB를 열면 Firebird가 내부 정보를 기록해 파일 수정 시각이 바뀌므로, 읽기 전에 기준 시각을 잡는다
             var modified = reader.GetSourceModified();
             var (rows, last) = reader.ReadForClose(target);
-            return (rows, last, modified, $"읽은 DB : {reader.SourceDbPath}\nDB 수정 시각 : {modified:yyyy-MM-dd HH:mm}");
+            return (rows, last, modified, _host.UsesPanmaeServer
+                ? $"읽은 DB : 판매박사 서버 {reader.SourceDbPath}\n읽은 시각 : {modified:yyyy-MM-dd HH:mm}"
+                : $"읽은 DB : {reader.SourceDbPath}\nDB 수정 시각 : {modified:yyyy-MM-dd HH:mm}");
         }
 
         var scan = ScanInbox();

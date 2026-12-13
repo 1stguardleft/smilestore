@@ -21,6 +21,12 @@ public sealed class SettingsRepository
     public const string KeyKeepBackups = "db_backup_keep";         // 백업 보관 개수
     public const string KeyOrderSafetyStock = "order_safety_stock"; // 발주서 출고 계산의 안전재고(품목마다 더할 개수, 기본 0)
     public const string KeyUseLocalDbOnPullFail = "pull_fail_use_local_db"; // "1"이면 메인 PC DB를 못 가져올 때 물어본 뒤 이 PC DB로 일정산(기본 꺼짐)
+    public const string KeyPanmaeConnMode = "panmae_conn_mode";       // "server"면 판매박사 Firebird 서버에 바로 접속(2026-12-13), 아니면 파일 방식
+    public const string KeyPanmaeServerHost = "panmae_server_host";   // 판매박사 서버 PC 주소(Tailscale IP·이름)
+    public const string KeyPanmaeServerPort = "panmae_server_port";   // Firebird 포트(기본 3050)
+    public const string KeyPanmaeServerDb = "panmae_server_db";       // 서버 PC 기준 DB 경로 또는 별칭
+    public const string KeyPanmaeServerUser = "panmae_server_user";   // Firebird 사용자(기본 SYSDBA)
+    public const string KeyPanmaeServerPassword = "panmae_server_password_enc"; // 암호화된 Firebird 비밀번호
     public const string KeyDataRootDir = "data_root_dir";          // 넣는곳/완료 상위 폴더
     public const string KeyPortalId = "portal_id";                 // 파트너포탈 아이디
     public const string KeyPortalPassword = "portal_password_enc"; // 암호화된 포탈 비밀번호
@@ -92,4 +98,14 @@ public sealed class SettingsRepository
         => SecretProtector.TryUnprotect(Get(KeyPortalPassword));
 
     public bool HasPortalPassword() => !string.IsNullOrEmpty(Get(KeyPortalPassword));
+
+    // --- 판매박사 서버 비밀번호(DPAPI) ---
+
+    public void SetPanmaeServerPassword(string plainText)
+        => Set(KeyPanmaeServerPassword, SecretProtector.Protect(plainText));
+
+    public string? GetPanmaeServerPassword()
+        => SecretProtector.TryUnprotect(Get(KeyPanmaeServerPassword));
+
+    public bool HasPanmaeServerPassword() => !string.IsNullOrEmpty(Get(KeyPanmaeServerPassword));
 }

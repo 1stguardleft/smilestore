@@ -4,15 +4,50 @@ using SmileStore.Core.Reconcile;
 
 namespace SmileStore.Core.Firebird;
 
-/// <summary>판매박사 DB 읽기 설정.</summary>
+/// <summary>
+/// 판매박사 Firebird 서버 접속 정보 (2026-12-13, Host PC에 Firebird 2.5 서버를 두고 판매박사도 서버로 쓰는 방식).
+/// Database = 서버 PC 기준 DB 파일 경로 또는 별칭(aliases.conf).
+/// </summary>
+public sealed record PanmaeServer(string Host, int Port, string Database, string User, string Password)
+{
+    public override string ToString() => $"{Host}{(Port == 3050 ? "" : "/" + Port)}:{Database}";
+}
+
+/// <summary>판매박사 DB 읽기 설정. Server가 있으면 서버 접속, 없으면 DB 파일을 Embedded로 연다.</summary>
 public sealed class PanmaeDbOptions
 {
-    /// <summary>판매박사 DB 경로. 복사하지 않고 이 파일을 그대로 연다.</summary>
+    /// <summary>판매박사 DB 경로. 복사하지 않고 이 파일을 그대로 연다. 서버 접속이면 "주소:경로"(표시·기록용).</summary>
     public required string SourceDbPath { get; init; }
 
-    /// <summary>Firebird 2.5 Embedded 클라이언트(fbembed.dll) 경로. 비우면 기본 탐색.</summary>
+    /// <summary>Firebird 2.5 Embedded 클라이언트(fbembed.dll) 경로. 비우면 기본 탐색. 서버 접속에는 쓰지 않음.</summary>
     public string? ClientLibrary { get; init; }
+
+    /// <summary>판매박사 Firebird 서버 접속 정보. null이면 파일(Embedded) 방식.</summary>
+    public PanmaeServer? Server { get; init; }
+
+    public bool IsServer => Server is not null;
+
+    /// <summary>파일 방식이면 파일이 있는지 확인. 없으면 안내 예외. 서버 방식은 접속할 때 확인.</summary>
+    public PanmaeSource Check()
+    {
+        if (Server is { } sv) return new PanmaeSource($"판매박사 서버 {sv}", DateTime.Now, 0);
+        var f = new FileInfo(SourceDbPath);
+        if (!f.Exists)
+            throw new PanmaeReadException($"판매박사 DB 파일을 찾을 수 없습니다.\n{SourceDbPath}");
+        return new PanmaeSource(f.FullName, f.LastWriteTime, f.Length);
+    }
+
+    /// <summary>자료 시각 : 파일이면 파일 수정 시각, 서버면 지금(바로 읽음).</summary>
+    public DateTime SourceTime() => IsServer ? DateTime.Now : File.GetLastWriteTime(SourceDbPath);
+
+    /// <summary>열기 실패 때 사용자 안내(끝에 줄바꿈).</summary>
+    public string OpenFailHint => IsServer
+        ? "판매박사 서버 PC가 켜져 있는지, Firebird 서버가 실행 중인지, 설정의 서버 주소·DB 경로·비밀번호가 맞는지 확인해 주세요.\n"
+        : "이 PC에서 판매박사가 켜져 있으면 닫은 뒤 다시 실행해 주세요.\n";
 }
+
+/// <summary>읽을 판매박사 자료 정보 (기록·안내용). 서버 방식이면 Modified = 지금, Length = 0.</summary>
+public sealed record PanmaeSource(string FullName, DateTime LastWriteTime, long Length);
 
 /// <summary>판매박사 DB 읽기 중 사용자 안내용 예외.</summary>
 public sealed class PanmaeReadException : Exception
@@ -44,20 +79,18 @@ public sealed class PanmaeDbReader
     public string SourceDbPath => _opt.SourceDbPath;
 
     /// <summary>DB의 수정 시각(정산 결과에 '어느 시점 DB로 정산했는지' 표시용).</summary>
-    public DateTime GetSourceModified() => File.GetLastWriteTime(_opt.SourceDbPath);
+    public DateTime GetSourceModified() => _opt.SourceTime();
 
     /// <summary>지정한 날짜의 판매 전표를 DB 파일에서 바로 읽는다.</summary>
     public IReadOnlyList<PanRow> ReadForDate(DateOnly date)
     {
         LastSlipDate = null;
-        var src = new FileInfo(_opt.SourceDbPath);
-        if (!src.Exists)
-            throw new PanmaeReadException($"판매박사 DB 파일을 찾을 수 없습니다.\n{_opt.SourceDbPath}");
+        var src = _opt.Check();
         _log?.Info($"판매박사 DB 읽기: {src.FullName} (수정 {src.LastWriteTime:yyyy-MM-dd HH:mm}, {src.Length / 1024.0 / 1024.0:N1} MB)");
 
         try
         {
-            using var conn = new FbConnection(BuildConnectionString(src.FullName));
+            using var conn = new FbConnection(PanmaeConnection.BuildConnectionString(_opt));
             conn.Open();
             // 읽기 전용 트랜잭션 (전표를 바꾸지 않음)
             using var tx = conn.BeginTransaction(new FbTransactionOptions
@@ -81,7 +114,7 @@ public sealed class PanmaeDbReader
             _log?.Error($"판매박사 DB 열기/조회 실패: {src.FullName}", ex);
             throw new PanmaeReadException(
                 "판매박사 DB를 읽지 못했습니다.\n" +
-                "이 PC에서 판매박사가 켜져 있으면 닫은 뒤 다시 실행해 주세요.\n" +
+                _opt.OpenFailHint +
                 $"({src.FullName})", ex);
         }
     }
@@ -94,14 +127,12 @@ public sealed class PanmaeDbReader
     public (IReadOnlyList<PanRow> rows, DateOnly lastShipDate) ReadForClose(DateOnly targetDate)
     {
         LastSlipDate = null;
-        var src = new FileInfo(_opt.SourceDbPath);
-        if (!src.Exists)
-            throw new PanmaeReadException($"판매박사 DB 파일을 찾을 수 없습니다.\n{_opt.SourceDbPath}");
+        var src = _opt.Check();
         _log?.Info($"판매박사 DB 읽기: {src.FullName} (수정 {src.LastWriteTime:yyyy-MM-dd HH:mm}, {src.Length / 1024.0 / 1024.0:N1} MB)");
 
         try
         {
-            using var conn = new FbConnection(BuildConnectionString(src.FullName));
+            using var conn = new FbConnection(PanmaeConnection.BuildConnectionString(_opt));
             conn.Open();
             using var tx = conn.BeginTransaction(new FbTransactionOptions
             {
@@ -136,7 +167,7 @@ public sealed class PanmaeDbReader
             _log?.Error($"판매박사 DB 열기/조회 실패: {src.FullName}", ex);
             throw new PanmaeReadException(
                 "판매박사 DB를 읽지 못했습니다.\n" +
-                "이 PC에서 판매박사가 켜져 있으면 닫은 뒤 다시 실행해 주세요.\n" +
+                _opt.OpenFailHint +
                 $"({src.FullName})", ex);
         }
     }
@@ -214,6 +245,4 @@ public sealed class PanmaeDbReader
         }
     }
 
-    private string BuildConnectionString(string dbPath) =>
-        PanmaeConnection.BuildConnectionString(dbPath, _opt.ClientLibrary);
 }

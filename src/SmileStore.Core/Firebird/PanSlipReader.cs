@@ -21,12 +21,10 @@ public sealed class PanSlipReader
 
     public PanSlipContext Read(DateOnly date, IReadOnlyCollection<long> storeIds, IReadOnlyCollection<long> productIds)
     {
-        var src = new FileInfo(_opt.SourceDbPath);
-        if (!src.Exists)
-            throw new PanmaeReadException($"판매박사 DB 파일을 찾을 수 없습니다.\n{_opt.SourceDbPath}");
+        var src = _opt.Check();
         try
         {
-            using var conn = new FbConnection(PanmaeConnection.BuildConnectionString(src.FullName, _opt.ClientLibrary));
+            using var conn = new FbConnection(PanmaeConnection.BuildConnectionString(_opt));
             conn.Open();
             using var tx = PanmaeConnection.BeginReadOnly(conn);
 
@@ -115,7 +113,7 @@ public sealed class PanSlipReader
             _log?.Error($"판매박사 전표 미리 보기 자료 읽기 실패: {src.FullName}", ex);
             throw new PanmaeReadException(
                 "판매박사 DB를 읽지 못했습니다.\n" +
-                "이 PC에서 판매박사가 켜져 있으면 닫은 뒤 다시 실행해 주세요.\n" +
+                _opt.OpenFailHint +
                 $"({src.FullName})", ex);
         }
     }

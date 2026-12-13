@@ -1,4 +1,5 @@
 using SmileStore.App.Controls;
+using SmileStore.Core.Firebird;
 using SmileStore.Core.Storage;
 
 namespace SmileStore.App.Views;
@@ -16,6 +17,15 @@ public sealed class SettingsView : UserControl
     private readonly AntdUI.Switch _useLocalOnFail = new() { Size = new Size(52, 28), Margin = new Padding(0, 2, 12, 0) };
     private readonly AntdUI.Input _dataRoot = Tb();
     private readonly Dictionary<AntdUI.Input, AntdUI.Button> _browse = new();   // 경로 칸 → [찾아보기]
+    // 판매박사 서버 접속 (2026-12-13)
+    private readonly AntdUI.Switch _useServer = new() { Size = new Size(52, 28), Margin = new Padding(0, 2, 12, 0) };
+    private readonly AntdUI.Input _svHost = Tb("예: 100.x.x.x (Tailscale IP) 또는 PC 이름");
+    private readonly AntdUI.Input _svPort = Tb("3050");
+    private readonly AntdUI.Input _svDb = Tb("서버 PC 기준 경로, 예: C:\\한국데이터베이스\\...\\SALE_ACE_DATA.FDB");
+    private readonly AntdUI.Input _svUser = Tb("SYSDBA");
+    private readonly AntdUI.Input _svPw = Tb("새 비밀번호");
+    private readonly AntdUI.Button _svTest = AppStyle.SecondaryButton("접속 시험");
+    private readonly Label _svState = new() { AutoSize = true, Font = AppStyle.Font(9.5f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(12, 12, 0, 0) };
     private readonly AntdUI.Input _portalId = Tb();
     private readonly AntdUI.Input _portalPw = Tb("새 비밀번호");
     private readonly AntdUI.Alert _pwState = new() { Height = 40, Radius = 8, Font = AppStyle.Font(9.5f) };
@@ -28,6 +38,8 @@ public sealed class SettingsView : UserControl
         _save.Size = new Size(150, 48);
         BackColor = AppStyle.PageBg;
         _portalPw.UseSystemPasswordChar = true;
+        _svPw.UseSystemPasswordChar = true;
+        _svTest.Click += async (_, _) => await TestServerAsync();
         _save.Click += OnSave;
         Build();
         Load += (_, _) => LoadValues();
@@ -53,6 +65,17 @@ public sealed class SettingsView : UserControl
         AddSwitch(db, _useLocalOnFail, "메인 PC DB를 못 가져오면 물어본 뒤 이 PC DB로 정산하기",
             "보통은 꺼 두세요. 켜면 메인 PC가 꺼져 있을 때도 이 PC의 (오래됐을 수 있는) DB로 정산할 수 있어요.");
         root.Controls.Add(db);
+        var server = Section("판매박사 서버 접속",
+            "판매박사 PC에 Firebird 서버를 두고 쓰는 경우, DB를 가져오지 않고 그 서버에서 바로 읽습니다. 보통은 꺼 두세요.",
+            ("서버 주소", _svHost, null),
+            ("포트", _svPort, "보통 3050"),
+            ("DB 경로 (서버 PC 기준)", _svDb, "서버 PC에서 보이는 경로"),
+            ("사용자", _svUser, "보통 SYSDBA"),
+            ("비밀번호", _svPw, "저장돼 있으면 비워 두세요"));
+        AddSwitch(server, _useServer, "판매박사 서버에 바로 접속하기",
+            "켜면 일정산 때 메인 PC DB를 가져오지 않고 위 서버에서 바로 읽어요. [접속 시험]으로 먼저 확인하세요.");
+        AddTestRow(server);
+        root.Controls.Add(server);
         root.Controls.Add(Section("자료 폴더", "일정산 결과 엑셀을 두는 완료 폴더가 만들어지는 위치입니다. 바꾸면 다음 실행부터 적용돼요.",
             ("자료 폴더", _dataRoot, null)));
         root.Controls.Add(Section("파트너포탈", "세븐일레븐 입고 · 반품 자료를 자동으로 내려받을 때 쓰는 계정입니다.",
@@ -136,6 +159,67 @@ public sealed class SettingsView : UserControl
         return card;
     }
 
+    /// <summary>서버 접속 카드 맨 아래에 [접속 시험] + 결과 한 줄을 붙인다.</summary>
+    private void AddTestRow(AntdUI.Panel card)
+    {
+        const int h = 60;
+        var layout = (TableLayoutPanel)card.Controls[0];
+        var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 6, 0, 0) };
+        _svTest.Height = 44; AppStyle.FitWidth(_svTest, 40); _svTest.Margin = new Padding(0);
+        row.Controls.Add(_svTest);
+        row.Controls.Add(_svState);
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, h));
+        layout.Controls.Add(row, 0, layout.RowStyles.Count - 1);
+        layout.SetColumnSpan(row, 2);
+        card.Height += h;
+    }
+
+    /// <summary>
+    /// 지금 화면에 적힌 서버 정보로 접속해 본다(저장 전에도 가능, 읽기만). 비밀번호 칸이 비어 있으면 저장된 비밀번호를 쓴다.
+    /// </summary>
+    private async Task TestServerAsync()
+    {
+        var sv = ServerFromInputs();
+        if (sv.Host.Length == 0 || sv.Database.Length == 0)
+        {
+            Ui.Warn(this, "서버 주소와 DB 경로를 먼저 적어 주세요.");
+            return;
+        }
+        _svTest.Enabled = false;
+        _svState.ForeColor = AppStyle.TextSecondary;
+        _svState.Text = "접속하는 중...";
+        try
+        {
+            var opt = AppHost.ServerOptions(sv);
+            var (last, n) = await Task.Run(() => PanmaeDbTester.Test(opt));
+            _svState.ForeColor = AppStyle.OkGreenText;
+            _svState.Text = $"✓ 접속됨 · 전표 {n:N0}장 · 마지막 전표 {(last is { } d ? d.ToString("yyyy-MM-dd") : "없음")}";
+            _host.Log.Info($"판매박사 서버 접속 시험 성공: {sv} (사용자 {sv.User}), 전표 {n}장, 마지막 {last:yyyy-MM-dd}");
+        }
+        catch (PanmaeReadException ex)
+        {
+            _svState.ForeColor = AppStyle.CheckRedText;
+            _svState.Text = "✗ 접속하지 못했어요";
+            _host.Log.Warn($"판매박사 서버 접속 시험 실패: {sv} (사용자 {sv.User}) - {ex.InnerException?.Message ?? ex.Message}");
+            Ui.Warn(this, ex.Message);
+        }
+        catch (Exception ex)
+        {
+            _svState.ForeColor = AppStyle.CheckRedText;
+            _svState.Text = "✗ 접속하지 못했어요";
+            _host.Log.Error($"판매박사 서버 접속 시험: {sv}", ex);
+            Ui.Warn(this, $"판매박사 서버에 접속하지 못했습니다.\n서버 주소·포트가 맞는지, 서버 PC 방화벽에서 포트가 열려 있는지 확인해 주세요.\n\n오류 : {ex.Message}");
+        }
+        finally { _svTest.Enabled = true; }
+    }
+
+    private PanmaeServer ServerFromInputs() => new(
+        _svHost.Text.Trim(),
+        int.TryParse(_svPort.Text.Trim(), out var p) && p is > 0 and < 65536 ? p : 3050,
+        _svDb.Text.Trim(),
+        _svUser.Text.Trim().Length == 0 ? "SYSDBA" : _svUser.Text.Trim(),
+        _svPw.Text.Length > 0 ? _svPw.Text : _host.Settings.GetPanmaeServerPassword() ?? "");
+
     /// <summary>카드 맨 아래에 '스위치 + 설명' 한 줄을 붙이고 카드 높이를 늘린다.</summary>
     private static void AddSwitch(AntdUI.Panel card, AntdUI.Switch sw, string text, string hint)
     {
@@ -166,6 +250,14 @@ public sealed class SettingsView : UserControl
         _safetyStock.Text = s.GetInt(SettingsRepository.KeyOrderSafetyStock, 0).ToString();
         _useLocalOnFail.Checked = s.Get(SettingsRepository.KeyUseLocalDbOnPullFail) == "1";
         _dataRoot.Text = s.Get(SettingsRepository.KeyDataRootDir) ?? _host.DataRootDir;
+        _useServer.Checked = _host.UsesPanmaeServer;
+        _svHost.Text = s.Get(SettingsRepository.KeyPanmaeServerHost) ?? "";
+        _svPort.Text = s.Get(SettingsRepository.KeyPanmaeServerPort) ?? "3050";
+        _svDb.Text = s.Get(SettingsRepository.KeyPanmaeServerDb) ?? "";
+        _svUser.Text = s.Get(SettingsRepository.KeyPanmaeServerUser) ?? "SYSDBA";
+        _svPw.Text = "";
+        _svPw.PlaceholderText = s.HasPanmaeServerPassword() ? "저장됨 · 바꿀 때만 입력" : "새 비밀번호";
+        _svState.Text = "";
         _portalId.Text = s.Get(SettingsRepository.KeyPortalId) ?? "";
         _portalPw.Text = "";
         if (s.HasPortalPassword())
@@ -207,6 +299,12 @@ public sealed class SettingsView : UserControl
                 new(SettingsRepository.KeyUseLocalDbOnPullFail, _useLocalOnFail.Checked ? "1" : "0"),
                 new(SettingsRepository.KeyDataRootDir, _dataRoot.Text.Trim()),
                 new(SettingsRepository.KeyPortalId, _portalId.Text.Trim()),
+                new(SettingsRepository.KeyPanmaeConnMode, _useServer.Checked ? "server" : "file"),
+                new(SettingsRepository.KeyPanmaeServerHost, _svHost.Text.Trim()),
+                new(SettingsRepository.KeyPanmaeServerPort,
+                    int.TryParse(_svPort.Text.Trim(), out var port) && port is > 0 and < 65536 ? port.ToString() : "3050"),
+                new(SettingsRepository.KeyPanmaeServerDb, _svDb.Text.Trim()),
+                new(SettingsRepository.KeyPanmaeServerUser, _svUser.Text.Trim().Length == 0 ? "SYSDBA" : _svUser.Text.Trim()),
             };
             if (!_host.IsDevelopment)
                 values.Add(new(SettingsRepository.KeyPanmaeDbPath, _panmaeDb.Text.Trim()));
@@ -218,6 +316,13 @@ public sealed class SettingsView : UserControl
                 .ToList();
             s.SetMany(values);
 
+            if (!string.IsNullOrEmpty(_svPw.Text))
+            {
+                s.SetPanmaeServerPassword(_svPw.Text);
+                changes.Add("판매박사 서버 비밀번호: 새로 저장(값은 기록하지 않음)");
+            }
+            if (_useServer.Checked && (_svHost.Text.Trim().Length == 0 || _svDb.Text.Trim().Length == 0))
+                Ui.Warn(this, "판매박사 서버 접속을 켰는데 서버 주소나 DB 경로가 비어 있어요.\n채운 뒤 다시 저장해 주세요.");
             if (!string.IsNullOrEmpty(_portalPw.Text))
             {
                 s.SetPortalPassword(_portalPw.Text);

@@ -741,8 +741,10 @@ internal sealed class OrderFillPanel : UserControl
                 Ui.Info(this, "이 코스에는 판매박사에 넣을 출고·반품이 없어요.\n출고나 반품 칸을 먼저 채워 주세요.");
                 return;
             }
-            var saved = File.Exists(options.SourceDbPath) ? File.GetLastWriteTime(options.SourceDbPath).ToString("M월 d일 HH:mm") + " 저장본" : "";
-            using var f = new PanSlipPreviewForm(plan, DayText.CourseName(c.Driver, c.Day), $"이 PC의 판매박사 자료 ({saved})");
+            var dbText = options.IsServer
+                ? $"판매박사 서버 자료 ({options.SourceTime():M월 d일 HH:mm} 읽음)"
+                : $"이 PC의 판매박사 자료 ({(File.Exists(options.SourceDbPath) ? File.GetLastWriteTime(options.SourceDbPath).ToString("M월 d일 HH:mm") + " 저장본" : "")})";
+            using var f = new PanSlipPreviewForm(plan, DayText.CourseName(c.Driver, c.Day), dbText);
             f.ShowDialog(FindForm());
         }
         catch (PanmaeReadException ex)

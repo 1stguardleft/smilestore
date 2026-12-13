@@ -105,6 +105,13 @@ public sealed class AppHost
     /// </summary>
     public PanmaeDbOptions CreatePanmaeOptions()
     {
+        if (UsesPanmaeServer)
+        {
+            var sv = PanmaeServerFromSettings();
+            if (string.IsNullOrWhiteSpace(sv.Host) || string.IsNullOrWhiteSpace(sv.Database))
+                throw new PanmaeReadException("판매박사 서버 주소나 DB 경로가 비어 있습니다.\n설정 화면의 '판매박사 서버 접속'을 확인해 주세요.");
+            return ServerOptions(sv);
+        }
         var dbPath = ResolvePanmaeDbPath();
         if (string.IsNullOrWhiteSpace(dbPath) || !File.Exists(dbPath))
             throw new PanmaeReadException("판매박사 DB 경로가 설정되어 있지 않거나 파일이 없습니다.\n설정 화면에서 판매박사 DB 경로를 확인해 주세요.");
@@ -116,6 +123,25 @@ public sealed class AppHost
                 "(logs 폴더의 기록도 함께 전달해 주세요.)");
         return new PanmaeDbOptions { SourceDbPath = dbPath, ClientLibrary = fbembed };
     }
+
+    /// <summary>
+    /// 판매박사 Firebird 서버에 바로 접속하는지 (설정 '판매박사 서버 접속', 2026-12-13).
+    /// 켜져 있으면 메인 PC DB 가져오기(파일 복사)를 하지 않고 서버에서 바로 읽는다. 개발 모드에서도 켤 수 있음(시험용).
+    /// </summary>
+    public bool UsesPanmaeServer => Settings.Get(SettingsRepository.KeyPanmaeConnMode) == "server";
+
+    /// <summary>설정에 저장된 서버 접속 정보 (비밀번호는 복호화, 없으면 빈 값).</summary>
+    public PanmaeServer PanmaeServerFromSettings() => new(
+        (Settings.Get(SettingsRepository.KeyPanmaeServerHost) ?? "").Trim(),
+        int.TryParse(Settings.Get(SettingsRepository.KeyPanmaeServerPort), out var port) && port is > 0 and < 65536 ? port : 3050,
+        (Settings.Get(SettingsRepository.KeyPanmaeServerDb) ?? "").Trim(),
+        string.IsNullOrWhiteSpace(Settings.Get(SettingsRepository.KeyPanmaeServerUser)) ? "SYSDBA" : Settings.Get(SettingsRepository.KeyPanmaeServerUser)!.Trim(),
+        Settings.GetPanmaeServerPassword() ?? "");
+
+    public static PanmaeDbOptions ServerOptions(PanmaeServer sv) => new() { SourceDbPath = sv.ToString(), Server = sv };
+
+    /// <summary>화면에 보일 판매박사 자료 설명 (홈·코스 화면).</summary>
+    public string? PanmaeServerText => UsesPanmaeServer ? $"판매박사 서버에서 바로 읽음 ({(Settings.Get(SettingsRepository.KeyPanmaeServerHost) ?? "").Trim()})" : null;
 
     /// <summary>
     /// 판매박사 상품번호 → 세븐 바코드(판매박사 품목코드, requirement 5.8 · 2026-12-12 변경).
