@@ -160,8 +160,8 @@ internal sealed class OrderFillPanel : UserControl
         excel.Height = 44; AppStyle.FitWidth(excel, 40); excel.Anchor = AnchorStyles.Right; excel.Margin = new Padding(0, 0, 10, 0);
         excel.Click += (_, _) => Ui.RunSafe(this, _host.Log, "발주서 엑셀 저장", SaveExcel);
         t.Controls.Add(excel, 4, 0);
-        var print = AppStyle.PineButton("인쇄 미리보기");
-        print.Height = 48; print.Font = AppStyle.Font(12f, true); AppStyle.FitWidth(print, 48); print.Anchor = AnchorStyles.Right; print.Margin = new Padding(0);
+        var print = AppStyle.PineButton("인쇄");
+        print.Height = 48; print.Font = AppStyle.Font(12f, true); AppStyle.FitWidth(print, 48, 130); print.Anchor = AnchorStyles.Right; print.Margin = new Padding(0);
         print.Click += (_, _) => Ui.RunSafe(this, _host.Log, "발주서 인쇄", Print);
         t.Controls.Add(print, 5, 0);
         return t;
@@ -1028,6 +1028,7 @@ internal sealed class OrderFillPanel : UserControl
             _grid.Dock = DockStyle.Top;
             _grid.CellValidating += OnValidating;
             _grid.CellEndEdit += OnEndEdit;
+            _grid.KeyDown += OnGridKeyDown;
             _grid.CellFormatting += OnFormatting;
             _grid.DataError += (_, e) => e.ThrowException = false;
             _grid.CurrentCellChanged += (_, _) => _grid.Invalidate();
@@ -1087,20 +1088,41 @@ internal sealed class OrderFillPanel : UserControl
         private void OnEndEdit(object? sender, DataGridViewCellEventArgs e)
         {
             _grid.Rows[e.RowIndex].ErrorText = "";
-            if (_entry is null || e.ColumnIndex == ColItem) return;
-            var row = _grid.Rows[e.RowIndex];
+            SaveRow(e.RowIndex, e.ColumnIndex);
+        }
+
+        /// <summary>
+        /// 엑셀처럼 칸을 고른 상태(편집 중 아님)에서 Delete·Backspace를 누르면 그 칸을 비우고 바로 저장 (2026-12-15 사용자 요청).
+        /// </summary>
+        private void OnGridKeyDown(object? sender, KeyEventArgs e)
+        {
+            if (e.KeyCode is not (Keys.Delete or Keys.Back) || e.Modifiers != Keys.None) return;
+            if (_grid.IsCurrentCellInEditMode || _grid.CurrentCell is not { } cell) return;
+            if (cell.ColumnIndex < ColStock || cell.ColumnIndex > ColOut || cell.ReadOnly) return;
+            e.Handled = true;
+            e.SuppressKeyPress = true;
+            if (string.IsNullOrEmpty(cell.Value?.ToString())) return;
+            cell.Value = "";
+            SaveRow(cell.RowIndex, cell.ColumnIndex);
+        }
+
+        /// <summary>그 줄의 재고·출고·반품 칸 값을 저장(손으로 고친 칸 = columnIndex).</summary>
+        private void SaveRow(int rowIndex, int columnIndex)
+        {
+            if (_entry is null || columnIndex == ColItem) return;
+            var row = _grid.Rows[rowIndex];
             OrderFill.TryParseQty(row.Cells[ColStock].Value?.ToString(), out var stock);
             OrderFill.TryParseQty(row.Cells[ColOut].Value?.ToString(), out var outQty);
             OrderFill.TryParseQty(row.Cells[ColRet].Value?.ToString(), out var ret);
-            var item = _items[e.RowIndex];
+            var item = _items[rowIndex];
             var cur = _entry.Get(_storeId, item);
             // 출고를 손으로 바꾸면 더는 자동 값이 아니다
-            bool auto = e.ColumnIndex == ColOut ? (cur.OutAuto && cur.Out == outQty) : cur.OutAuto && outQty is not null;
-            bool stockAuto = e.ColumnIndex == ColStock ? (cur.StockAuto && cur.Stock == stock) : cur.StockAuto && stock is not null;
+            bool auto = columnIndex == ColOut ? (cur.OutAuto && cur.Out == outQty) : cur.OutAuto && outQty is not null;
+            bool stockAuto = columnIndex == ColStock ? (cur.StockAuto && cur.Stock == stock) : cur.StockAuto && stock is not null;
             var next = new OrderEntryCell(stock, outQty, auto, ret) { StockAuto = stockAuto };
             if (next == cur) return;
             Ui.RunSafe(this, _owner._host.Log, "발주서 칸 저장", () => _owner.OnCellEdited(_storeId, item, next));
-            _grid.InvalidateRow(e.RowIndex);
+            _grid.InvalidateRow(rowIndex);
         }
 
         /// <summary>

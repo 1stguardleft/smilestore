@@ -192,6 +192,10 @@ public sealed class OrderFillTests : IDisposable
         Assert.Equal(3, ws.Cell("D6").GetValue<int>());
         Assert.True(ws.Cell("C5").IsEmpty());
         Assert.Equal(1, ws.Cell("C6").GetValue<int>());              // 반품
+        // 재고·반품·출고 숫자 모두 굵게 (2026-12-15 사용자 요청)
+        Assert.True(ws.Cell("B5").Style.Font.Bold);                  // 재고
+        Assert.True(ws.Cell("C6").Style.Font.Bold);                  // 반품
+        Assert.True(ws.Cell("D5").Style.Font.Bold);                  // 출고
         Assert.True(ws.Cell("A21").IsEmpty());
         Assert.Equal("전달", ws.Cell("E21").GetString());
         Assert.True(ws.Cell("F5").IsEmpty());

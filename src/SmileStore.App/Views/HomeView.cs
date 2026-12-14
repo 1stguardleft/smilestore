@@ -191,7 +191,7 @@ public sealed class HomeView : UserControl
             SetTodo(_todoClose, "오늘 할 일", AppStyle.Attn, $"어제({ShortDate(yesterday)}) 일정산을 아직 안 했어요",
                 "왼쪽 메뉴 '일정산 수행'에서 할 수 있어요. 전표가 없는 날(휴일)이면 괜찮아요.", AppStyle.AttnBg, AppStyle.AttnBorder);
 
-        // 2) 이번 달 확인 남은 건 (메모가 있거나 확인 완료로 체크한 건은 빼고 셈 — 달력과 같은 규칙)
+        // 2) 이번 달 확인 남은 건 (처리가 확인 전인 확인 필요 건만 셈, 메모는 관계없음 — 달력·결과 화면 '확인할 건'과 같은 규칙)
         var month = _closeRepo.GetMonthStatuses(today.Year, today.Month);
         var checkDays = month.Where(kv => kv.Value.CheckCount > 0).OrderBy(kv => kv.Key).ToList();
         if (checkDays.Count > 0)
@@ -486,7 +486,7 @@ public sealed class HomeView : UserControl
             if (v.CheckCount > 0)
             {
                 _closePill.Set($"확인 필요 {v.CheckCount}건  ›", AppStyle.CheckRedText, AppStyle.CheckRedBg);
-                _closeInfo.Text = $"이 날짜 {v.Total}건 중 메모가 비어 있는 확인 필요 건이 {v.CheckCount}건 있어요.\n‘확인 필요’를 누르면 이 날짜 일정산 결과를 볼 수 있어요.";
+                _closeInfo.Text = $"이 날짜 {v.Total}건 중 아직 처리하지 않은(확인 전) 확인 필요 건이 {v.CheckCount}건 있어요.\n‘확인 필요’를 누르면 이 날짜 일정산 결과를 볼 수 있어요.";
                 pillOpens = true;
             }
             else

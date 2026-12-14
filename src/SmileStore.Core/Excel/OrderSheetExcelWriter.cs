@@ -123,7 +123,7 @@ public static class OrderSheetExcelWriter
                         var text = store is null ? "" : store.QtyAt(k, i);
                         if (int.TryParse(text, out var n)) q.Value = n;
                         q.Style.Font.SetFontSize(L.ItemFont);
-                        if (k == 2) q.Style.Font.SetBold();
+                        q.Style.Font.SetBold(); // 재고·반품·출고 숫자 모두 굵게 (2026-12-15 사용자 요청, 바로 인쇄와 같음)
                         Center(q.AsRange());
                     }
                 }

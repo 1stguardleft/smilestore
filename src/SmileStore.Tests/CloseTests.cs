@@ -79,13 +79,13 @@ public sealed class CloseTests : IDisposable
         repo.ApplyMemos(next.CloseDate, next.Rows);
         Assert.Equal("점주에게 확인 중", next.Rows.Single().Memo);
 
-        // 메모가 들어갔으므로 달력의 '확인 필요(메모 없음)'는 0건
+        // 메모만 적고 처리는 확인 전 → 달력에는 여전히 확인 필요 (2026-12-14 변경)
         var st = repo.GetMonthStatuses(2026, 12);
-        Assert.Equal(0, st[new DateOnly(2026, 12, 3)].CheckCount);
+        Assert.Equal(1, st[new DateOnly(2026, 12, 2)].CheckCount);
     }
 
     [Fact]
-    public void 메모_삭제하면_다시_불러와도_비어있고_달력도_확인필요로_돌아간다()
+    public void 메모_삭제하면_다시_불러와도_비어있고_달력은_메모와_관계없이_확인필요()
     {
         var repo = new CloseRepository(_db);
         var engine = new MatchReconcileEngine();
@@ -96,7 +96,7 @@ public sealed class CloseTests : IDisposable
         var row = result.Rows.Single();
 
         repo.SaveMemo(result.CloseDate, row, "점주 확인 중");
-        Assert.Equal(0, repo.GetMonthStatuses(2026, 12)[new DateOnly(2026, 12, 2)].CheckCount);
+        Assert.Equal(1, repo.GetMonthStatuses(2026, 12)[new DateOnly(2026, 12, 2)].CheckCount);
 
         repo.DeleteMemo(result.CloseDate, row);
         Assert.Equal("", row.Memo);

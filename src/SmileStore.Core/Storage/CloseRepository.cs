@@ -18,8 +18,9 @@ public sealed class CloseRepository
 
     /// <summary>
     /// 해당 월의 날짜별 정산 현황. 누적 방식은 그달 최근 결과를 출고일(없으면 입고일)별로 나눈 건수,
-    /// 기존 하루치 방식은 그날 실행 결과. CheckCount는 확인메모가 비어 있고 처리가 "확인 전"인 확인 필요 건 수
-    /// (요구사항 6.2·5.7 : 메모가 있거나 처리가 확인 완료·포탈에 넣음이면 뺌. 모두 빠지면 "정산 완료").
+    /// 기존 하루치 방식은 그날 실행 결과. CheckCount는 대사 결과가 확인 필요이면서 처리가 "확인 전"인 건 수
+    /// (요구사항 6.2·5.7, 결과 화면의 "확인할 건"과 같은 규칙 : 처리가 확인 완료·포탈에 넣음이면 뺌. 메모는 관계없음
+    /// (2026-12-14 변경). 모두 빠지면 "정산 완료"). 처리가 없는 예전 하루치 방식만 메모가 있으면 뺌.
     /// </summary>
     public Dictionary<DateOnly, CloseStatus> GetMonthStatuses(int year, int month)
     {
@@ -67,12 +68,8 @@ public sealed class CloseRepository
         latest.CommandText = """
             SELECT COALESCE(x.pan_date, x.sev_date, x.close_date) AS day,
                    COUNT(*),
+                   -- 확인할 건 = 확인 필요 × 처리 "확인 전" (메모는 세지 않음, 2026-12-14 변경)
                    SUM(CASE WHEN x.rank <= 3
-                             -- 메모 : 판매박사 쪽·세븐 쪽 키 중 하나라도 있으면 확인한 것
-                             AND NOT EXISTS (SELECT 1 FROM close_item_memo m
-                                              WHERE m.memo_key IN (x.store_code || '|' || x.kind || '|P|' || x.pan_date,
-                                                                   x.store_code || '|' || x.kind || '|S|' || x.sev_date)
-                                                AND COALESCE(m.memo, '') <> '')
                              -- 확인 완료 : 이 행의 모든 키가 확인 완료여야 함(ApplyMemos와 같은 규칙)
                              AND NOT ((x.pan_date IS NULL OR EXISTS (SELECT 1 FROM close_item_memo m
                                          WHERE m.memo_key = x.store_code || '|' || x.kind || '|P|' || x.pan_date AND m.confirmed <> 0))
