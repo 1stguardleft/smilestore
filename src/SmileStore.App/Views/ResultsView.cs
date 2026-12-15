@@ -46,7 +46,12 @@ public sealed class ResultsView : UserControl
     private readonly System.Windows.Forms.Timer _hintTimer = new() { Interval = 6000 };
 
     // 화면 머리의 줄 바꿈 글(설명·비상 띠) : 화면 폭에 맞춰 MaximumSize를 정한다
-    private readonly List<Label> _wrapLabels = [];
+    private readonly List<Control> _wrapLabels = [];
+    // 조회 조건 카드 안의 줄 바꿈 글(카드 여백만큼 좁게)
+    private readonly List<Control> _cardWrapLabels = [];
+
+    /// <summary>조회 모드의 점포 거르기 글(카드에 "점포 '…'"로 보임). 없으면 null.</summary>
+    private readonly string? _storeFilter;
 
     /// <summary>확인 필요(남은 건) : 결과가 확인 필요이면서 처리가 아직 없는 건.</summary>
     private static bool Pending(ReconcileRow r) => ProcessOf(r) == RowCategory.확인전;
@@ -140,10 +145,11 @@ public sealed class ResultsView : UserControl
     /// <param name="rangeEnd">조회 모드에서 여러 날짜를 합쳐 볼 때 끝 날짜(date ~ rangeEnd). output.Days에 날짜별 결과가 있어야 한다.</param>
     /// <param name="filter">처음 보여 줄 상태들. null이면 확인 필요(남은 건이 없으면 전체).</param>
     public ResultsView(AppHost host, MainForm shell, DateOnly date, DailyCloseOutput output, Control? lookupBar = null,
-                       DateOnly? rangeEnd = null, IEnumerable<RowCategory>? filter = null)
+                       DateOnly? rangeEnd = null, IEnumerable<RowCategory>? filter = null, string? storeFilter = null)
     {
         _lookup = lookupBar is not null;
         _lookupBar = lookupBar;
+        _storeFilter = string.IsNullOrWhiteSpace(storeFilter) ? null : storeFilter.Trim();
         _rangeEnd = _lookup && rangeEnd is { } e && e > date ? e : null;
         _host = host;
         _shell = shell;
@@ -197,8 +203,9 @@ public sealed class ResultsView : UserControl
     private void Build()
     {
         var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 7, BackColor = AppStyle.PageBg };
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));   // 상단바(돌아가기 / 조회 모드는 날짜 고르기)
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // 제목 → (비상 띠) → 설명. 글 높이대로
+        // 상단 : 결과 모드는 [돌아가기] + 오른쪽 버튼, 조회 모드는 화면 제목(일정산 조회) + 오른쪽 버튼 (2026-12-15)
+        root.RowStyles.Add(_lookup ? new RowStyle(SizeType.AutoSize) : new RowStyle(SizeType.Absolute, 48));
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));       // 결과 모드 : 제목 → (비상 띠) → 설명 / 조회 모드 : 조회 조건 카드
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 124));  // 요약(확인 필요 + 금액 3개, 한 카드)
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));   // 필터 탭 + [고른 줄 자세히 보기]
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));   // 표 위 사용 안내
@@ -217,7 +224,24 @@ public sealed class ResultsView : UserControl
 
         _hintTimer.Tick += (_, _) => { _hintTimer.Stop(); _tableHint.Text = TableHintText; _tableHint.ForeColor = AppStyle.TextSecondary; };
         Disposed += (_, _) => _hintTimer.Dispose();
-        Resize += (_, _) => FitWrapLabels();
+        // 배치 중에 글 폭을 바꾸면 카드·머리 높이가 다시 계산되지 않아(처음 열 때 조회 카드가 크게 남았음)
+        // 배치가 끝난 뒤에 맞추고 다시 배치한다 (2026-12-15)
+        bool queued = false;
+        void QueueFit()
+        {
+            if (!IsHandleCreated) { FitWrapLabels(); return; }
+            if (queued) return;
+            queued = true;
+            BeginInvoke(() =>
+            {
+                queued = false;
+                FitWrapLabels();
+                foreach (var c in _wrapLabels.Concat(_cardWrapLabels)) { c.Parent?.PerformLayout(); c.Parent?.Parent?.PerformLayout(); }
+                root.PerformLayout();
+            });
+        }
+        Resize += (_, _) => QueueFit();
+        HandleCreated += (_, _) => QueueFit();
 
         Controls.Add(root);
         FitWrapLabels();
@@ -228,6 +252,8 @@ public sealed class ResultsView : UserControl
     {
         int w = Math.Max(300, Math.Min(1100, ClientSize.Width - 16));
         foreach (var l in _wrapLabels) l.MaximumSize = new Size(w, 0);
+        int cw = Math.Max(300, ClientSize.Width - 16 - CardPad.Horizontal - 4);
+        foreach (var l in _cardWrapLabels) l.MaximumSize = new Size(cw, 0);
     }
 
     /// <summary>한 줄짜리 표 레이아웃(행 높이를 꽉 채우도록 Percent 100 행을 넣는다).</summary>
@@ -249,11 +275,17 @@ public sealed class ResultsView : UserControl
         back.AutoSize = false; back.Height = AppStyle.BtnNormal; AppStyle.FitWidth(back, 40, 110);
         back.Anchor = AnchorStyles.Left; back.Margin = new Padding(0);
         back.Click += (_, _) => _shell.NavigateTo(NavKey.DailyClose);
-        if (_lookupBar is not null) { _lookupBar.Anchor = AnchorStyles.Left; bar.Controls.Add(_lookupBar, 0, 0); }
+        if (_lookup)
+        {
+            // 다른 화면과 같은 머리 : 메뉴 이름 제목 + 한 줄 설명 (2026-12-15, 예전에는 조회 조건 막대가 맨 위였음)
+            var head = AppStyle.PageHead("일정산 조회", "기간과 점포를 고르면 저장해 둔 일정산 결과를 보여 줘요");
+            head.Anchor = AnchorStyles.Left | AnchorStyles.Top;
+            bar.Controls.Add(head, 0, 0);
+        }
         else bar.Controls.Add(back, 0, 0);
 
         // 이 화면의 할 일은 결과 살펴보기라 초록 버튼은 두지 않음(엑셀 저장·다시 맞춰 보기 모두 흰 버튼)
-        var buttons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Anchor = AnchorStyles.Right, Margin = new Padding(0) };
+        var buttons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Anchor = _lookup ? AnchorStyles.Right | AnchorStyles.Top : AnchorStyles.Right, Margin = new Padding(0) };
         var excel = AppStyle.SecondaryButton("엑셀로 저장");
         excel.AutoSize = false; excel.Height = AppStyle.BtnNormal; AppStyle.FitWidth(excel, 44); excel.Margin = new Padding(0);
         excel.Click += (_, _) => Ui.RunSafe(this, _host.Log, "결과 엑셀 저장", SaveExcel);
@@ -327,37 +359,87 @@ public sealed class ResultsView : UserControl
         Ui.OpenFile(path);
     }
 
+    /// <summary>조회 조건 카드의 안쪽 여백.</summary>
+    private static readonly Padding CardPad = new(20, 12, 20, 12);
+
+    /// <summary>
+    /// 머리 : 결과 모드는 큰 제목(기준 출고일 … 정산 결과) → (비상 띠) → 자세한 정보,
+    /// 조회 모드는 조회 조건 카드(기간·점포 막대 → 고른 기간 굵게 → 자세한 정보 → 비상 띠) (2026-12-15).
+    /// </summary>
     private Control BuildHeader()
     {
-        var title = !_lookup ? $"기준 출고일 {DateText(_date)} 정산 결과"
-            : _rangeEnd is { } end ? $"{DateText(_date)} ~ {DateText(end)} 일정산 결과"
-            : $"{DateText(_date)} 일정산 결과";
         var parts = new List<string>();
         if (_result.Period is { } per)
-            parts.Add($"정산일 {per.SettleDate:M월 d일}  ·  판매박사 출고일 {per.PanFrom:M월 d일} ~ {per.PanTo:M월 d일}  ·  세븐 입고일 {per.SevFrom:M월 d일} ~ {per.SevTo:M월 d일}");
+        {
+            parts.Add($"정산일 {per.SettleDate:M월 d일}");
+            parts.Add($"판매박사 출고일 {per.PanFrom:M월 d일} ~ {per.PanTo:M월 d일}");
+            parts.Add($"세븐 입고일 {per.SevFrom:M월 d일} ~ {per.SevTo:M월 d일}");
+        }
         if (_rangeEnd is not null)
             parts.Add($"날짜별 결과 {_output.Days.Count}일을 합쳐서 보여 줘요 (날짜 = 출고일, 판매박사 쪽이 없으면 입고일)");
         if (!_output.PanmaeEmergency && _output.PanmaeDbTime is { } dbt) parts.Add($"판매박사 자료 {dbt:M월 d일 HH:mm} 기준");
         parts.Add($"{(_rangeEnd is null ? "" : "마지막으로 ")}정산한 시각 {_output.RanAt:M월 d일 HH:mm}");
+        var meta = MetaFlow(parts);
 
-        // 제목 → 설명 (AppStyle.PageHead 공통 머리)
-        var flow = AppStyle.PageHead(title, string.Join("  ·  ", parts));
-        flow.Anchor = AnchorStyles.Left | AnchorStyles.Top;
-        flow.Padding = new Padding(0, 6, 0, 4);
-        if (flow.Controls.Count > 1 && flow.Controls[1] is Label sub) _wrapLabels.Add(sub);
-
-        // 비상 정산이면 제목 바로 아래 눈에 띄는 노란 띠 (UI 점검 2026-12-15 : 예전에는 작은 회색 설명 줄에 묻혀 있었음)
+        Label? band = null;
+        // 비상 정산이면 눈에 띄는 노란 띠 (UI 점검 2026-12-15 : 예전에는 작은 회색 설명 줄에 묻혀 있었음)
         if (_output.PanmaeEmergency)
         {
             var when = _output.PanmaeDbTime is { } et ? $"({et:M월 d일 HH:mm} 기준)" : "";
-            var band = AppStyle.NoticeBand(_rangeEnd is null
+            band = AppStyle.NoticeBand(_rangeEnd is null
                 ? $"비상 정산이에요 — 판매박사 서버에 접속하지 못해 이 PC 자료{when}로 맞춰 봤어요. 서버에 다시 연결되면 한 번 더 정산해 주세요."
                 : "이 기간에 비상 정산한 날이 있어요 — 판매박사 서버에 접속하지 못해 이 PC 자료로 맞춰 본 날이에요. 서버에 다시 연결되면 그날을 한 번 더 정산해 주세요.",
                 "warn");
-            band.Margin = new Padding(0, 2, 0, 8);
-            flow.Controls.Add(band);
-            flow.Controls.SetChildIndex(band, 1);
-            _wrapLabels.Add(band);
+            band.Margin = new Padding(0, 8, 0, 0);
+        }
+
+        if (!_lookup)
+        {
+            var flow = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, FlowDirection = FlowDirection.TopDown, WrapContents = false, Anchor = AnchorStyles.Left | AnchorStyles.Top, Margin = new Padding(0), Padding = new Padding(0, 6, 0, 12), BackColor = Color.Transparent };
+            flow.Controls.Add(new Label { Text = $"기준 출고일 {DateText(_date)} 정산 결과", AutoSize = true, Font = AppStyle.PageTitle(), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0, 0, 0, 4) });
+            if (band is not null) { band.Margin = new Padding(0, 2, 0, 8); flow.Controls.Add(band); _wrapLabels.Add(band); }
+            flow.Controls.Add(meta);
+            _wrapLabels.Add(meta);
+            return flow;
+        }
+
+        // 조회 모드 : 제목 아래 조회 조건 카드 (기간 고르기 → 그 기간의 요약 → 표 거르기 → 표 순서로 읽히게)
+        var card = new Card { Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = CardPad, Margin = new Padding(0, 0, 0, 10) };
+        var stack = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, FlowDirection = FlowDirection.TopDown, WrapContents = false, Location = new Point(CardPad.Left, CardPad.Top), Margin = new Padding(0), BackColor = Color.Transparent };
+        if (_lookupBar is not null) { _lookupBar.Margin = new Padding(0, 0, 0, 10); stack.Controls.Add(_lookupBar); }
+        stack.Controls.Add(new Label { Text = ScopeText(), AutoSize = true, Font = AppStyle.Font(13f, true), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0, 0, 0, 4) });
+        stack.Controls.Add(meta);
+        _cardWrapLabels.Add(meta);
+        if (band is not null) { stack.Controls.Add(band); _cardWrapLabels.Add(band); }
+        card.Controls.Add(stack);
+        return card;
+    }
+
+    /// <summary>조회 카드의 굵은 한 줄 : 고른 기간(+ 점포).</summary>
+    private string ScopeText()
+    {
+        var text = _rangeEnd is { } end
+            ? $"{DateText(_date)} ~ {DateText(end)}  ({end.DayNumber - _date.DayNumber + 1}일 중 결과 {_output.Days.Count}일)"
+            : $"{DateText(_date)} 하루";
+        if (_storeFilter is { } s)
+        {
+            int stores = _result.Rows.Select(r => r.StoreCode).Distinct().Count();
+            text += stores == 0 ? $"  ·  점포 ‘{s}’ : 맞는 점포 없음" : $"  ·  점포 ‘{s}’ {stores}곳";
+        }
+        return text;
+    }
+
+    /// <summary>
+    /// 자세한 정보 한 묶음 : 항목마다 따로 붙여 화면이 좁으면 항목 사이에서만 줄을 바꾼다
+    /// (예전에는 한 글로 이어 써서 "12월 15 / 일"처럼 날짜 중간에서 줄이 바뀌었음, 2026-12-15).
+    /// </summary>
+    private static FlowLayoutPanel MetaFlow(IReadOnlyList<string> parts)
+    {
+        var flow = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, FlowDirection = FlowDirection.LeftToRight, WrapContents = true, Margin = new Padding(0), BackColor = Color.Transparent };
+        for (int i = 0; i < parts.Count; i++)
+        {
+            var text = i < parts.Count - 1 ? parts[i] + "  ·" : parts[i];
+            flow.Controls.Add(new Label { Text = text, AutoSize = true, Font = AppStyle.Font(10.5f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 0, 8, 2) });
         }
         return flow;
     }

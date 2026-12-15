@@ -36,8 +36,8 @@ internal sealed class OrderPrintPanel : UserControl
         BackColor = AppStyle.PageBg;
         Build();
         _host.Portal.Warmup();   // 발주서 작성의 재고 채우기용 파트너포탈 로그인을 뒤에서 미리 해 둠
-        var courses = _repo.GetAllCourses();
-        _date.Value = CourseChecker.NextDeliveryDate(DateOnly.FromDateTime(DateTime.Today), courses).ToDateTime(TimeOnly.MinValue);
+        // 처음 날짜는 오늘 (2026-12-15 사용자 요청, 전에는 코스가 있는 다음 배송일)
+        _date.Value = DateTime.Today;
         _date.ValueChanged += (_, _) => Reload();
         Reload();
     }
@@ -71,7 +71,7 @@ internal sealed class OrderPrintPanel : UserControl
         dateRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         dateRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         var dateLeft = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Anchor = AnchorStyles.Left, Margin = new Padding(0) };
-        dateLeft.Controls.Add(new Label { Text = "배송 날짜 (기본은 다음 배송일)", AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0) });
+        dateLeft.Controls.Add(new Label { Text = "배송 날짜 (기본은 오늘)", AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0) });
         _dateText.Margin = new Padding(0);
         dateLeft.Controls.Add(_dateText);
         dateRow.Controls.Add(dateLeft, 0, 0);

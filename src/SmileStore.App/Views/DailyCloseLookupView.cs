@@ -13,6 +13,8 @@ namespace SmileStore.App.Views;
 /// 확인메모 입력·삭제, 확인 완료 체크, 엑셀로 저장도 결과 화면과 같다(메모·확인 완료는 각 행의 원래 날짜로 저장).
 /// UI 점검 2026-12-15 : 상태 고르기(체크 8개 드롭다운)를 없애고 결과 화면의 탭(확인 필요/처리함/일치/0원/전체) 하나로 거른다.
 /// 고른 탭은 기간을 바꿔도 그대로 이어진다. 31일 제한으로 다른 쪽 날짜를 바꾸면 막대 끝에 짧게 알려 준다.
+/// 2026-12-15 : 다른 화면과 같은 머리(제목 "일정산 조회")를 맨 위에, 조회 조건(기간·점포)은 그 아래 카드로.
+/// 점포 칸에 점포명이나 코드를 적으면 그 점포 줄만 보이고 요약 카드 숫자도 그 점포로 다시 센다.
 /// </summary>
 public sealed class DailyCloseLookupView : UserControl
 {
@@ -31,6 +33,14 @@ public sealed class DailyCloseLookupView : UserControl
     private int _query;                    // 마지막 조회 번호(늦게 끝난 이전 조회 결과는 버림)
     private HashSet<RowCategory>? _cats;   // 결과 화면에서 고른 탭(null = 처음 열 때 기본 : 확인 필요, 없으면 전체)
 
+    // 점포 거르기 : 적으면 잠깐(0.4초) 기다렸다가 다시 보여 준다(글자마다 화면을 다시 만들지 않게)
+    private readonly AntdUI.Input _store = AntdKit.Input("점포명이나 코드");
+    private readonly System.Windows.Forms.Timer _storeTimer = new() { Interval = 400 };
+
+    // 마지막으로 읽은 기간의 결과(점포만 바꿀 때는 DB를 다시 읽지 않음)
+    private (DateOnly From, DateOnly To)? _loadedRange;
+    private List<CloseRepository.StoredDay>? _loadedDays;
+
     public DailyCloseLookupView(AppHost host, MainForm shell)
     {
         _host = host;
@@ -43,14 +53,25 @@ public sealed class DailyCloseLookupView : UserControl
         SetRange(start, start);
         _from.ValueChanged += (_, _) => OnDateChanged(fromChanged: true);
         _to.ValueChanged += (_, _) => OnDateChanged(fromChanged: false);
+        _store.TextChanged += (_, _) => { _storeTimer.Stop(); _storeTimer.Start(); };
+        _storeTimer.Tick += (_, _) =>
+        {
+            _storeTimer.Stop();
+            _host.Log.Info($"일정산 조회: 점포 거르기 '{StoreQuery}'");
+            if (IsHandleCreated) ShowRange();
+        };
+        Disposed += (_, _) => _storeTimer.Dispose();
         Load += (_, _) => ShowRange();
     }
+
+    private string StoreQuery => _store.Text.Trim();
 
     private static DateBox NewPicker() => new() { Margin = new Padding(0) };
 
     /// <summary>다른 화면에서 들어올 때 고른 기간을 다시 읽는다(그사이 일정산을 했을 수 있음).</summary>
     public void Reload()
     {
+        _loadedRange = null;
         if (IsHandleCreated) ShowRange();
     }
 
@@ -151,6 +172,11 @@ public sealed class DailyCloseLookupView : UserControl
         };
         bar.Controls.Add(latestBtn);
 
+        // 점포 거르기 (2026-12-15 사용자 요청)
+        bar.Controls.Add(BarLabel("점포", new Padding(28, 11, 10, 0)));
+        _store.Width = 220; _store.Margin = new Padding(0);
+        bar.Controls.Add(_store);
+
         // 상태 고르기는 없앰 : 결과 화면 표 위 탭(확인 필요/처리함/일치/0원/전체) 하나로 거른다 (UI 점검 2026-12-15)
         bar.Controls.Add(_rangeNote);
         return bar;
@@ -201,20 +227,28 @@ public sealed class DailyCloseLookupView : UserControl
     {
         DateOnly from = From, to = To;
         int query = ++_query;
-        _host.Log.Info(from == to ? $"일정산 조회: {from:yyyy-MM-dd}" : $"일정산 조회: {from:yyyy-MM-dd} ~ {to:yyyy-MM-dd}");
 
         List<CloseRepository.StoredDay>? days;
-        try
+        if (_loadedRange == (from, to) && _loadedDays is not null) days = _loadedDays;   // 점포만 바꿈
+        else
         {
-            var repo = new CloseRepository(_host.Db);
-            days = await Task.Run(() => repo.LoadDays(from, to));
+            _host.Log.Info(from == to ? $"일정산 조회: {from:yyyy-MM-dd}" : $"일정산 조회: {from:yyyy-MM-dd} ~ {to:yyyy-MM-dd}");
+            try
+            {
+                var repo = new CloseRepository(_host.Db);
+                days = await Task.Run(() => repo.LoadDays(from, to));
+            }
+            catch (Exception ex)
+            {
+                _host.Log.Error("일정산 조회: 결과 읽기", ex);
+                days = null;
+            }
+            if (query != _query || IsDisposed) return;   // 그사이 다른 기간을 골랐음
+            _loadedRange = days is null ? null : (from, to);
+            _loadedDays = days;
         }
-        catch (Exception ex)
-        {
-            _host.Log.Error("일정산 조회: 결과 읽기", ex);
-            days = null;
-        }
-        if (query != _query || IsDisposed) return;   // 그사이 다른 기간을 골랐음
+        // 점포 칸에 적던 중이면 화면을 바꾼 뒤에도 이어서 적을 수 있게
+        bool typing = _store.ContainsFocus;
 
         Control view;
         try
@@ -235,13 +269,14 @@ public sealed class DailyCloseLookupView : UserControl
             view = Message(from, to, "결과를 보여 주지 못했어요.", "다시 해 보고, 또 생기면 왼쪽 메뉴 [문제 기록] 화면을 사진 찍어 보내 주세요.");
         }
         Show(view);
+        if (typing) { _store.Focus(); _store.SelectionStart = _store.Text.Length; }
     }
 
     private ResultsView SingleDay(CloseRepository.StoredDay d)
     {
         var output = new DailyCloseOutput
         {
-            Result = d.Result,
+            Result = ResultFilter.ByStore(d.Result, StoreQuery),
             Days = [new DayResult(d.Date, d.Result) { RanAt = d.RanAt }],
             RunId = 0,
             PanmaeDbTime = d.PanmaeDbTime,
@@ -257,21 +292,14 @@ public sealed class DailyCloseLookupView : UserControl
     {
         var dayResults = days.Select(d => new DayResult(d.Date, d.Result) { RanAt = d.RanAt }).ToList();
         // 확인 필요 건이 위로(상태 순), 같은 상태 안에서는 날짜 순
-        var rows = dayResults.SelectMany(d => d.Result.Rows).OrderBy(r => r.Rank).ToList();
+        var q = StoreQuery;
+        var rows = dayResults.SelectMany(d => d.Result.Rows).Where(r => ResultFilter.MatchesStore(r, q)).OrderBy(r => r.Rank).ToList();
         var result = new ReconcileResult
         {
             CloseDate = from,
             Period = null,
             Rows = rows,
-            Summary = new ReconcileSummary
-            {
-                Total = rows.Count,
-                OkCount = rows.Count(r => r.Status == ReconcileStatus.일치),
-                CheckCount = rows.Count(r => r.Status.NeedsCheck()),
-                ZeroCount = rows.Count(r => r.Status == ReconcileStatus.확인불필요0원),
-                PanSum = rows.Sum(r => r.PanAmount ?? 0m),
-                SevSum = rows.Sum(r => r.SevAmount ?? 0m),
-            },
+            Summary = ResultFilter.Summarize(rows),
         };
         var output = new DailyCloseOutput
         {
@@ -289,7 +317,7 @@ public sealed class DailyCloseLookupView : UserControl
     private ResultsView NewResults(DateOnly from, DateOnly? to, DailyCloseOutput output)
     {
         DetachBar();
-        var rv = new ResultsView(_host, _shell, from, output, _bar, to, _cats) { Dock = DockStyle.Fill };
+        var rv = new ResultsView(_host, _shell, from, output, _bar, to, _cats, StoreQuery) { Dock = DockStyle.Fill };
         SyncStatus(rv.Filter);
         rv.FilterChanged += SyncStatus;
         return rv;
@@ -308,20 +336,25 @@ public sealed class DailyCloseLookupView : UserControl
     /// <summary>조회 조건 막대는 계속 다시 쓰므로, 이전 화면을 버리기 전에 떼어 낸다.</summary>
     private void DetachBar() => _bar.Parent?.Controls.Remove(_bar);
 
+    /// <summary>결과가 없을 때 : 결과 화면과 같은 머리(제목 + 조회 조건 카드) 아래에 안내 카드.</summary>
     private Control Message(DateOnly from, DateOnly to, string title, string hint)
     {
         DetachBar();
         var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, BackColor = AppStyle.PageBg };
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 84));
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        _bar.Anchor = AnchorStyles.Left;
-        root.Controls.Add(_bar, 0, 0);
 
-        var head = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(0, 6, 0, 0), Margin = new Padding(0) };
-        var titleText = from == to ? $"{from:M월 d일} 일정산 결과" : $"{from:M월 d일} ~ {to:M월 d일} 일정산 결과";
-        head.Controls.Add(new Label { Text = titleText, AutoSize = true, Font = AppStyle.PageTitle(), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0, 0, 0, 4) });
-        root.Controls.Add(head, 0, 1);
+        var head = AppStyle.PageHead("일정산 조회", "기간과 점포를 고르면 저장해 둔 일정산 결과를 보여 줘요");
+        head.Anchor = AnchorStyles.Left | AnchorStyles.Top;
+        root.Controls.Add(head, 0, 0);
+
+        var pad = new Padding(20, 12, 20, 12);
+        var barCard = new Card { Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = pad, Margin = new Padding(0, 0, 0, 10) };
+        _bar.Margin = new Padding(0);
+        _bar.Location = new Point(pad.Left, pad.Top);
+        barCard.Controls.Add(_bar);
+        root.Controls.Add(barCard, 0, 1);
 
         var card = new Card { Dock = DockStyle.Top, Height = 120, Padding = new Padding(24, 20, 24, 20), Margin = new Padding(0) };
         var text = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(0) };

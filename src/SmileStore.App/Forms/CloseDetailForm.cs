@@ -1,3 +1,4 @@
+using SmileStore.App.Controls;
 using SmileStore.App.Portal;
 using SmileStore.Core.DailyClose;
 using SmileStore.Core.Firebird;
@@ -40,7 +41,8 @@ internal sealed class CloseDetailForm : Form
         Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false,
         BackColor = AppStyle.MemoYellow, Padding = new Padding(10, 6, 10, 6), Visible = false,
     };
-    private readonly TextBox _memo = new() { Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle, Font = AppStyle.Font(12f), PlaceholderText = "확인메모 (원인/조치) — 적고 닫으면 저장돼요" };
+    // 다른 화면과 같은 둥근 입력칸 (2026-12-15, 예전에는 각진 Windows 입력칸)
+    private readonly AntdUI.Input _memo = AntdKit.Input("확인메모 (원인/조치) — 적고 닫으면 저장돼요", 12f);
     private readonly Label _fetched = new() { AutoSize = true, Font = AppStyle.Font(9f), ForeColor = AppStyle.Faint, Margin = new Padding(0, 14, 0, 0) };
     // 작업 중 진행 글 : 버튼 글자에 넣으면 잘려서 버튼 옆(받은 자료 글 자리)에 따로 보여 준다 (UI 점검 2026-12-15)
     private readonly Label _progress = new() { AutoSize = true, Visible = false, Font = AppStyle.Font(11f, true), ForeColor = AppStyle.Info, Margin = new Padding(0, 11, 0, 0) };
@@ -90,20 +92,20 @@ internal sealed class CloseDetailForm : Form
         if (AppStyle.AppIcon is { } icon) Icon = icon;
         StartPosition = FormStartPosition.CenterParent;
         MinimizeBox = false;
-        BackColor = Color.White;
+        // 다른 화면과 같이 옅은 회색 바탕 + 흰 둥근 카드 (2026-12-15)
+        BackColor = AppStyle.PageBg;
         Font = AppStyle.Body();
         ClientSize = new Size(900, 680);
         MinimumSize = new Size(760, 540);
         Padding = new Padding(28, 20, 28, 14);
 
-        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 7 };
+        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6 };
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));          // 점포 · 구분 · 날짜 · 결과 띠
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 104));     // 금액 3칸
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));          // 한 줄 결론
-        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));      // 품목 표 / 넣을 내용 표
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 106));     // 금액 3칸 (흰 카드 하나)
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));      // 한 줄 결론 + 품목 표 / 넣을 내용 표 (흰 카드 하나)
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));          // 안내 (있을 때만)
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));      // "확인메모"
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));      // 메모 칸
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));      // "확인메모"
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));      // 메모 칸
 
         var head = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(0, 0, 0, 12) };
         head.Controls.Add(new Label
@@ -117,40 +119,58 @@ internal sealed class CloseDetailForm : Form
         head.Controls.Add(_devBand);
         root.Controls.Add(head, 0, 0);
 
-        var cards = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = new Padding(0, 0, 0, 10) };
-        for (int i = 0; i < 3; i++) cards.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.3f));
-        cards.Controls.Add(Card(_panTitle, _panAmt), 0, 0);
-        cards.Controls.Add(Card(_sevTitle, _sevAmt), 1, 0);
-        cards.Controls.Add(Card(_diffTitle, _diffAmt), 2, 0);
-        root.Controls.Add(cards, 0, 1);
+        // 금액 3칸 : 흰 둥근 카드 하나에 세로 줄로 나눔 (일정산 결과 요약 카드와 같은 모양, 2026-12-15)
+        var amountCard = new Card { Dock = DockStyle.Fill, Padding = new Padding(1), Margin = new Padding(0, 0, 0, 12) };
+        var cards = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 5, RowCount = 1, Margin = new Padding(0), BackColor = AppStyle.CardBg };
+        cards.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        cards.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.3f));
+        cards.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 1));
+        cards.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.3f));
+        cards.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 1));
+        cards.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.3f));
+        cards.Controls.Add(AmountCell(_panTitle, _panAmt), 0, 0);
+        cards.Controls.Add(VLine(), 1, 0);
+        cards.Controls.Add(AmountCell(_sevTitle, _sevAmt), 2, 0);
+        cards.Controls.Add(VLine(), 3, 0);
+        cards.Controls.Add(AmountCell(_diffTitle, _diffAmt), 4, 0);
+        amountCard.Controls.Add(cards);
+        root.Controls.Add(amountCard, 0, 1);
 
-        var vbar = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, RowCount = 1, Margin = new Padding(0, 0, 0, 6) };
+        // 한 줄 결론 + 품목 표 : 흰 둥근 카드 하나 (예전에는 바탕에 바로 놓임)
+        var itemCard = new Card { Dock = DockStyle.Fill, Padding = new Padding(16, 10, 16, 10), Margin = new Padding(0) };
+        var itemLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = new Padding(0), BackColor = AppStyle.CardBg };
+        itemLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        itemLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        var vbar = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, RowCount = 1, Margin = new Padding(0, 0, 0, 6), BackColor = AppStyle.CardBg };
         vbar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         vbar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         vbar.Controls.Add(_verdict, 0, 0);
         _sameToggle.LinkClicked += (_, _) => { _showSame = !_showSame; if (_view is not null) ShowView(_view); };
         vbar.Controls.Add(_sameToggle, 1, 0);
-        root.Controls.Add(vbar, 0, 2);
+        itemLayout.Controls.Add(vbar, 0, 0);
 
         // 품목 표와 넣을 내용 표는 같은 자리에서 바꿔 보여 준다
         BuildGrid();
         BuildInputGrid();
-        var grids = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0) };
+        var grids = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0), BackColor = AppStyle.CardBg };
         grids.Controls.Add(_grid);
         grids.Controls.Add(_inputGrid);
-        root.Controls.Add(grids, 0, 3);
-        _notes.Margin = new Padding(0, 8, 0, 0);
-        root.Controls.Add(_notes, 0, 4);
-        root.Controls.Add(new Label { Text = "확인메모", Dock = DockStyle.Fill, Font = AppStyle.Font(11f, true), ForeColor = AppStyle.TextPrimary, TextAlign = ContentAlignment.BottomLeft }, 0, 5);
+        itemLayout.Controls.Add(grids, 0, 1);
+        itemCard.Controls.Add(itemLayout);
+        root.Controls.Add(itemCard, 0, 2);
+        _notes.Margin = new Padding(0, 10, 0, 0);
+        root.Controls.Add(_notes, 0, 3);
+        root.Controls.Add(new Label { Text = "확인메모", Dock = DockStyle.Fill, Font = AppStyle.Font(11f, true), ForeColor = AppStyle.TextPrimary, TextAlign = ContentAlignment.BottomLeft, Padding = new Padding(2, 0, 0, 4) }, 0, 4);
         _memo.Text = row.Memo;
-        root.Controls.Add(_memo, 0, 6);
+        _memo.Dock = DockStyle.Fill; _memo.Margin = new Padding(0);
+        root.Controls.Add(_memo, 0, 5);
 
         // 아래 버튼 : 보통 화면 [포탈에 입고 넣기] [다시 받기] [닫기] / 넣기 화면 [← 돌아가기] [포탈에 저장하기 (N개, 금액)]
         var bar = new TableLayoutPanel { Dock = DockStyle.Bottom, Height = 58, ColumnCount = 6, RowCount = 1, Padding = new Padding(0, 10, 0, 0) };
         bar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         for (int i = 0; i < 5; i++) bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         _close.Height = AppStyle.BtnNormal; AppStyle.FitWidth(_close, 40, 110); _close.DialogResult = DialogResult.OK; _close.Margin = new Padding(8, 0, 0, 0);
-        _refresh.Height = AppStyle.BtnNormal; AppStyle.FitWidth(_refresh, 36);
+        _refresh.Height = AppStyle.BtnNormal; AppStyle.FitWidth(_refresh, 40, 110); _refresh.Margin = new Padding(0);   // [닫기]와 같은 크기·줄 (2026-12-15)
         _refresh.Click += async (_, _) => await RefreshAsync();
         _input.Height = AppStyle.BtnNormal; _input.Margin = new Padding(0, 0, 8, 0);
         _input.ForeColor = AppStyle.Pine;
@@ -205,13 +225,20 @@ internal sealed class CloseDetailForm : Form
         Text = text, Dock = DockStyle.Top, Height = 24, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary,
     };
 
-    private static Control Card(Label title, Label number)
+    private static Control AmountCell(Label title, Label number)
     {
-        var p = new Panel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(0xF6, 0xF7, 0xF9), Padding = new Padding(16, 10, 12, 8), Margin = new Padding(0, 0, 10, 0) };
+        var p = new Panel { Dock = DockStyle.Fill, BackColor = AppStyle.CardBg, Padding = new Padding(20, 14, 12, 10), Margin = new Padding(0) };
         number.BackColor = p.BackColor;
         title.BackColor = p.BackColor;
         p.Controls.Add(number);
         p.Controls.Add(title);
+        return p;
+    }
+
+    /// <summary>금액 칸 사이 세로 줄(위아래 여백을 두고 옅게).</summary>
+    private static Control VLine()
+    {
+        var p = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0, 16, 0, 16), BackColor = AppStyle.Divider };
         return p;
     }
 

@@ -39,9 +39,11 @@ internal sealed class NavItem : Control
 
     protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
     protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
-    protected override void OnMouseClick(MouseEventArgs e) { Activated?.Invoke(this, EventArgs.Empty); base.OnMouseClick(e); }
+    // 누른 메뉴로 초점을 옮긴다(예전에는 처음 초점을 받은 [홈]에 초점이 계속 남았음, 2026-12-15)
+    protected override void OnMouseClick(MouseEventArgs e) { Focus(); Activated?.Invoke(this, EventArgs.Empty); base.OnMouseClick(e); }
     protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
     protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+    protected override void OnChangeUICues(UICuesEventArgs e) { Invalidate(); base.OnChangeUICues(e); }   // Tab을 누르면 테두리가 보이게
     protected override bool IsInputKey(Keys keyData) => keyData is Keys.Enter or Keys.Space || base.IsInputKey(keyData);
     protected override void OnKeyDown(KeyEventArgs e)
     {
@@ -64,8 +66,9 @@ internal sealed class NavItem : Control
             g.FillPath(b, path);
         }
 
-        // 키보드로 고르는 중이면 초록 테두리
-        if (Focused)
+        // 키보드(Tab)로 고르는 중일 때만 초록 테두리. 마우스만 쓸 때는 Windows가 ShowFocusCues를 꺼 둔다
+        // (예전에는 초점만 있으면 그려서 프로그램을 켜면 [홈]에 테두리가 계속 남았음, 2026-12-15)
+        if (Focused && ShowFocusCues)
         {
             int inset = _compact ? 10 : 12;
             using var pen = new Pen(AppStyle.Pine, 2);
