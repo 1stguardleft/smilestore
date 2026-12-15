@@ -17,9 +17,9 @@ public sealed class CourseCatalog
 
     public CourseSource Source { get; }
 
-    /// <summary>코스 대상(세븐일레븐 구분) 매장, 이름 순.</summary>
-    public IEnumerable<PanStore> SevenStores =>
-        _stores.Values.Where(s => s.IsSeven).OrderBy(s => s.Name, StringComparer.CurrentCulture);
+    /// <summary>코스 대상(업체구분 세븐일레븐·개인편의점) 매장, 이름 순.</summary>
+    public IEnumerable<PanStore> CourseStores =>
+        _stores.Values.Where(s => s.IsCourseTarget).OrderBy(s => s.Name, StringComparer.CurrentCulture);
 
     public PanStore? Store(long id) => _stores.GetValueOrDefault(id);
 

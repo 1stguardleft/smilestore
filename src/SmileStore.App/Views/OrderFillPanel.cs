@@ -677,11 +677,11 @@ internal sealed class OrderFillPanel : UserControl
             return;
         }
         var stores = c.StoreIds.Select(id => (Id: id, Store: _catalog.Store(id))).ToList();
-        var targets = stores.Where(s => s.Store is { Code.Length: > 0 }).ToList();
+        var targets = stores.Where(s => s.Store is { IsSeven: true, Code.Length: > 0 }).ToList();   // 파트너포탈은 세븐 매장만 (개인편의점 제외, 2026-12-15)
         if (targets.Count == 0)
         {
-            _host.Log.Warn($"재고 채우기 안 함: {_date:yyyy-MM-dd} {CourseLabel} 세븐 점포코드 있는 매장 없음");
-            Ui.Warn(this, "이 코스 매장에 세븐 점포코드가 없어 재고를 조회할 수 없어요.");
+            _host.Log.Warn($"재고 채우기 안 함: {_date:yyyy-MM-dd} {CourseLabel} 세븐 점포코드 있는 세븐 매장 없음");
+            Ui.Warn(this, "이 코스에 파트너포탈 재고를 조회할 세븐 매장이 없어요.\n개인편의점은 파트너포탈 재고가 없어 재고를 직접 적어 주세요.");
             return;
         }
 
@@ -749,7 +749,8 @@ internal sealed class OrderFillPanel : UserControl
                 Refill();
                 MarkSaved();
 
-                var noCode = stores.Where(s => s.Store is not { Code.Length: > 0 }).Select(s => _catalog.DisplayName(s.Id)).ToList();
+                var noCode = stores.Where(s => s.Store is not { Code.Length: > 0 } && s.Store?.IsPersonal != true).Select(s => _catalog.DisplayName(s.Id)).ToList();
+                var personal = stores.Where(s => s.Store?.IsPersonal == true).Select(s => _catalog.DisplayName(s.Id)).ToList();
                 var skipped = links.Where(l => l.ItemCode is null).ToList();
                 _host.Log.Info($"발주서 재고 채우기: {_date:yyyy-MM-dd} {c.Driver} 채움 {fill.Filled}(0 {fill.Zero}), 그대로 {fill.Kept}, 음수 {fill.Odd.Count}, 기초 음수→0 {fill.BasicZeroed.Count}, " +
                                $"조회 실패 {failed.Count}곳, 점포코드 없음 {noCode.Count}곳, 못 채운 품목 {skipped.Count}개");
@@ -762,11 +763,12 @@ internal sealed class OrderFillPanel : UserControl
                     _host.Log.Info($"  지난달 기초재고 음수 → 0으로 봄: {string.Join(", ", fill.BasicZeroed.Select(o => $"{_catalog.DisplayName(o.StoreId)} {o.Item} {o.Basic:0.##}"))}");
                 if (failed.Count > 0) _host.Log.Warn($"  재고 조회 실패 매장: {string.Join(", ", failed)}");
                 if (noCode.Count > 0) _host.Log.Info($"  세븐 점포코드 없는 매장: {string.Join(", ", noCode)}");
+                if (personal.Count > 0) _host.Log.Info($"  개인편의점(포탈 재고 없음): {string.Join(", ", personal)}");
                 if (skipped.Count > 0) _host.Log.Info($"  못 채운 품목: {string.Join(", ", skipped.Select(l => $"{l.ItemName}({l.Reason})"))}");
                 return new StockFillSummary(stocks.Count, fill.Filled, fill.Zero, fill.Kept,
                     fill.Odd.Select(o => (_catalog.DisplayName(o.StoreId), o.Item, o.Value)).ToList(),
                     failed, noCode, skipped.Select(l => (l.ItemName, l.Reason ?? "")).ToList(),
-                    fill.BasicZeroed.Select(o => (_catalog.DisplayName(o.StoreId), o.Item, o.Basic)).ToList());
+                    fill.BasicZeroed.Select(o => (_catalog.DisplayName(o.StoreId), o.Item, o.Basic)).ToList(), personal);
             }
             catch (SevenDataException ex)
             {

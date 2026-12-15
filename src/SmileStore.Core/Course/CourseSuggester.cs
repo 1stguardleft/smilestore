@@ -27,7 +27,7 @@ public static class CourseSuggester
     public static IReadOnlyList<CourseEntry> Suggest(IReadOnlyList<PanStore> stores, IReadOnlyList<DeliverySlip> slips,
                                                      IReadOnlyList<PanDriver> drivers)
     {
-        var seven = stores.Where(s => s.IsSeven).ToDictionary(s => s.Id);
+        var seven = stores.Where(s => s.IsCourseTarget).ToDictionary(s => s.Id);   // 세븐·개인편의점 (2026-12-15)
         var ids = DriverMap.Build(drivers);
         var names = drivers.GroupBy(d => d.Id).ToDictionary(g => g.Key, g => g.First().Name);
 

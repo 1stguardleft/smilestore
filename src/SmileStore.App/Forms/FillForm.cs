@@ -10,7 +10,8 @@ internal sealed record StockFillSummary(
     IReadOnlyList<string> FailedStores,
     IReadOnlyList<string> NoCodeStores,
     IReadOnlyList<(string Item, string Reason)> Skipped,
-    IReadOnlyList<(string Store, string Item, decimal Basic)> BasicZeroed);
+    IReadOnlyList<(string Store, string Item, decimal Basic)> BasicZeroed,
+    IReadOnlyList<string> PersonalStores);   // 개인편의점 : 파트너포탈 재고가 없어 조회하지 않음 (2026-12-15)
 
 /// <summary>진행 단계 : 글, 끝난 수, 전체 수(0이면 막대가 움직이기만 함).</summary>
 internal readonly record struct StockFillStep(string Text, int Done, int Total);
@@ -264,6 +265,8 @@ internal static class StockFillReport
             issues.Add(new("못 받은 매장", st, "(전체)", "포탈에서 재고를 받지 못했어요", "잠시 뒤 [재고 채우기]를 다시 눌러 주세요", FillTone.Attn, 2));
         foreach (var st in s.NoCodeStores)
             issues.Add(new("점포코드 없음", st, "(전체)", "판매박사 거래처 상호에 세븐 점포코드가 없어요", "재고를 직접 적어 주세요", FillTone.Attn, 3));
+        foreach (var st in s.PersonalStores)
+            issues.Add(new("개인편의점", st, "(전체)", "개인편의점은 파트너포탈 재고가 없어요", "재고를 직접 적어 주세요", FillTone.Muted, 3));
         foreach (var (item, reason) in s.Skipped)
             issues.Add(new("못 채운 품목", "(모든 매장)", item, reason, SkipTodo(reason), FillTone.Muted, 4));
 

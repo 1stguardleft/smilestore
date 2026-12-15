@@ -54,7 +54,7 @@ public sealed class StoreCourseView : UserControl
         head.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));     // 빈칸
         head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));          // 가져오기 버튼 + 그 아래 자료 상태
         // 공통 머리 : 큰 제목 → 그 아래 한 줄 설명 (UI 점검 2026-12-15)
-        var titleBox = AppStyle.PageHead("발주서 작성", "세븐일레븐 매장의 배송 코스와 발주서를 관리해요");
+        var titleBox = AppStyle.PageHead("발주서 작성", "세븐일레븐·개인편의점 매장의 배송 코스와 발주서를 관리해요");
         titleBox.Anchor = AnchorStyles.Left; titleBox.Margin = new Padding(0);
         _pull.Height = 42; AppStyle.FitWidth(_pull, 48); _pull.Anchor = AnchorStyles.Right; _pull.Margin = new Padding(0, 0, 0, 4);
         _pull.Click += async (_, _) => await LoadSourceAsync(pullFirst: true);
@@ -170,7 +170,7 @@ public sealed class StoreCourseView : UserControl
             _coursePanel?.Dispose(); _coursePanel = null;
             _itemPanel?.Dispose(); _itemPanel = null;
             _printPanel?.Dispose(); _printPanel = null;
-            _sourceInfo.Text = $"판매박사 자료 · {SourceTimeText(options)} · 세븐 매장 {source.Stores.Count(s => s.IsSeven)}곳";
+            _sourceInfo.Text = $"판매박사 자료 · {SourceTimeText(options)} · 세븐 매장 {source.Stores.Count(s => s.IsSeven)}곳 · 개인편의점 {source.Stores.Count(s => s.IsPersonal)}곳";
             ShowTab(_tab);
         }
         catch (PanmaeReadException ex)

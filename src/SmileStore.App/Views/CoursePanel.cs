@@ -116,7 +116,8 @@ internal sealed class CoursePanel : UserControl
         _grid.Columns.Add(Col("발주서 이름", 180, readOnly: false));
         _grid.Columns.Add(Col("판매박사 상호", 220, readOnly: true, fill: true));
         _grid.Columns.Add(Col("연락처", 190, readOnly: true));
-        _grid.Columns.Add(Col("확인할 점", 130, readOnly: true));
+        // '확인할 점' 칸은 뺌 (2026-12-15 사용자 결정) : 문제 있는 매장은 이름을 빨갛게, 이유는 마우스를 올리면 풍선 글로
+        _grid.ShowCellToolTips = true;
         _grid.CellEndEdit += OnNameEdited;
 
         var titleRow = new TableLayoutPanel { Dock = DockStyle.Top, Height = 34, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
@@ -178,7 +179,7 @@ internal sealed class CoursePanel : UserControl
         };
         _pool.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0 && e.ColumnIndex != PoolColAdd) Ui.RunSafe(this, _host.Log, "코스에 넣기", AddSelected); };
         var poolTitle = new Label { Text = "코스에 넣을 매장", Dock = DockStyle.Top, Height = 34, Font = AppStyle.Section(), ForeColor = AppStyle.TextPrimary, TextAlign = ContentAlignment.MiddleLeft };
-        var poolHint = new Label { Text = "세븐 매장 중 이 코스에 없는 곳이에요. 코스가 하나도 없는 매장이 위에 나와요.", Dock = DockStyle.Top, Height = 24, Font = AppStyle.Small(), ForeColor = AppStyle.TextSecondary, AutoEllipsis = true };
+        var poolHint = new Label { Text = "세븐·개인편의점 매장 중 이 코스에 없는 곳이에요. 코스가 하나도 없는 매장이 위에 나와요.", Dock = DockStyle.Top, Height = 24, Font = AppStyle.Small(), ForeColor = AppStyle.TextSecondary, AutoEllipsis = true };
         var searchBox = _search; searchBox.Dock = DockStyle.Top; searchBox.Margin = new Padding(0);
         _allDrivers.Dock = DockStyle.Top; _allDrivers.Height = 34; _allDrivers.Padding = new Padding(2, 6, 0, 0);
         _search.TextChanged += (_, _) => FillPool();
@@ -291,9 +292,16 @@ internal sealed class CoursePanel : UserControl
         {
             var id = _current[i];
             var s = _catalog.Store(id);
-            int r = _grid.Rows.Add(i + 1, _catalog.DisplayName(id), s?.FullName ?? "", s?.Contact ?? "", Problem(id, s));
-            _grid.Rows[r].Tag = id;
-            if (Problem(id, s).Length > 0) _grid.Rows[r].Cells[4].Style.ForeColor = AppStyle.CheckRedText;
+            int r = _grid.Rows.Add(i + 1, _catalog.DisplayName(id), s?.FullName ?? "", s?.Contact ?? "");
+            var row = _grid.Rows[r];
+            row.Tag = id;
+            var problem = Problem(id, s);
+            if (problem.Length > 0)
+            {
+                row.Cells[1].Style.ForeColor = AppStyle.CheckRedText;
+                row.Cells[2].Style.ForeColor = AppStyle.CheckRedText;
+                foreach (DataGridViewCell cell in row.Cells) cell.ToolTipText = "확인할 점 : " + problem;
+            }
         }
         if (_grid.Rows.Count > 0)
         {
@@ -308,7 +316,7 @@ internal sealed class CoursePanel : UserControl
     private string Problem(long id, PanStore? s)
     {
         if (s is null) return "판매박사에 없음";
-        if (!s.IsSeven) return $"세븐 아님({s.Vendor})";
+        if (!s.IsCourseTarget) return $"코스 대상 아님({s.Vendor})";
         if (s.Driver.Length > 0 && !IsMine(s)) return $"판매박사 담당 {s.Driver}";
         return "";
     }
@@ -324,7 +332,7 @@ internal sealed class CoursePanel : UserControl
                              .GroupBy(x => x.id)
                              .ToDictionary(g => g.Key, g => string.Join(" ", g.Select(x => (x.c.DriverId == _driver.Id ? "" : x.c.Driver + " ") + DayText.Short(x.c.Day))));
         var q = _search.Text.Trim();
-        var list = _catalog.SevenStores
+        var list = _catalog.CourseStores
             .Where(s => !inCourse.Contains(s.Id))
             .Where(s => _allDrivers.Checked || IsMine(s) || s.Driver.Length == 0)
             .Where(s => q.Length == 0 || s.FullName.Contains(q, StringComparison.OrdinalIgnoreCase)
@@ -518,7 +526,7 @@ internal sealed class CoursePanel : UserControl
         var suggested = CourseSuggester.Suggest(_catalog.Source.Stores, _catalog.Source.Slips, _catalog.Source.Drivers);
         if (suggested.Count == 0)
         {
-            Ui.Warn(this, "최근 8주 판매박사 전표에서 세븐 매장 배송을 찾지 못해 코스를 만들 수 없어요.\n[판매박사 자료 다시 읽기]를 누른 뒤 다시 해 주세요.");
+            Ui.Warn(this, "최근 8주 판매박사 전표에서 세븐·개인편의점 매장 배송을 찾지 못해 코스를 만들 수 없어요.\n[판매박사 자료 다시 읽기]를 누른 뒤 다시 해 주세요.");
             return;
         }
         var summary = string.Join("\n", suggested.GroupBy(c => c.Driver)

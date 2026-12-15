@@ -51,6 +51,12 @@ public sealed class CourseTests : IDisposable
         var noCode = CourseSourceReader.ToStore(2, "본사 창고", "", "거래중지점포", "", "");
         Assert.Equal("", noCode.Code);
         Assert.False(noCode.IsSeven);
+        Assert.False(noCode.IsCourseTarget);
+
+        var personal = CourseSourceReader.ToStore(3, "동네마트", "", "개인편의점", "", "");
+        Assert.False(personal.IsSeven);                                // 파트너포탈 대상 아님
+        Assert.True(personal.IsPersonal);
+        Assert.True(personal.IsCourseTarget);                          // 코스·발주서 대상 (2026-12-15)
     }
 
     [Fact]
@@ -280,6 +286,7 @@ public sealed class CourseTests : IDisposable
             CourseSourceReader.ToStore(1, "New Wave 소공점 10250", "B", "세븐일레븐", "02-1", "010-1"),
             CourseSourceReader.ToStore(2, "계산시장점 18335", "A", "세븐일레븐", "", ""),
             CourseSourceReader.ToStore(3, "옛매장 11111", "C", "거래중지점포", "", ""),
+            CourseSourceReader.ToStore(4, "동네마트", "A", "개인 편의점", "", ""),
         };
         var src = new CourseSource(stores, [new PanDriver(1, "A"), new PanDriver(4, "D")], [], [], new DateOnly(2026, 10, 6), new DateOnly(2026, 11, 30));
         var cat = new CourseCatalog(src, new Dictionary<long, string> { [1] = "N/W소공점" });
@@ -287,7 +294,7 @@ public sealed class CourseTests : IDisposable
         Assert.Equal("N/W소공점", cat.DisplayName(1));
         Assert.Equal("계산시장점", cat.DisplayName(2));
         Assert.Contains("판매박사에 없는 매장", cat.DisplayName(9));
-        Assert.Equal([1L, 2L], cat.SevenStores.Select(s => s.Id));   // 세븐만, 이름 순(영문 이름이 한글보다 앞)
+        Assert.Equal([1L, 2L, 4L], cat.CourseStores.Select(s => s.Id));   // 세븐·개인편의점만, 이름 순(영문 이름이 한글보다 앞)
 
         cat.SetDisplayName(1, "  ");                                  // 비우면 기본 이름
         Assert.Equal("New Wave 소공점", cat.DisplayName(1));
@@ -316,20 +323,22 @@ public sealed class CourseTests : IDisposable
             CourseSourceReader.ToStore(2, "나매장 10002", "A", "세븐일레븐", "", ""),   // 코스 없음
             CourseSourceReader.ToStore(3, "다매장 10003", "A", "거래중지점포", "", ""), // 세븐 아님
             CourseSourceReader.ToStore(4, "라매장 10004", "B", "세븐일레븐", "", ""),   // 기사 다름
+            CourseSourceReader.ToStore(5, "마트", "A", "개인편의점", "", ""),            // 개인편의점은 코스 대상 (알림 없음)
+            CourseSourceReader.ToStore(6, "바마트", "A", "개인편의점", "", ""),          // 코스 없는 개인편의점 → 코스 없음
         };
         var cat = new CourseCatalog(new CourseSource(stores, [new PanDriver(1, "A"), new PanDriver(2, "B")], [], [], default, default), new Dictionary<long, string>());
         var courses = new[]
         {
-            new CourseEntry(1, "A", DayOfWeek.Monday, [1, 3, 4, 9]),
+            new CourseEntry(1, "A", DayOfWeek.Monday, [1, 3, 4, 9, 5]),
             new CourseEntry(2, "B", DayOfWeek.Tuesday, [4]),
         };
 
         var n = CourseChecker.Check(cat, courses);
         Assert.Equal(
-            [(CourseNoticeKind.코스없음, 2L), (CourseNoticeKind.세븐아님, 3L), (CourseNoticeKind.판매박사없음, 9L), (CourseNoticeKind.기사다름, 4L)],
+            [(CourseNoticeKind.코스없음, 2L), (CourseNoticeKind.코스없음, 6L), (CourseNoticeKind.세븐아님, 3L), (CourseNoticeKind.판매박사없음, 9L), (CourseNoticeKind.기사다름, 4L)],
             n.Select(x => (x.Kind, x.StoreId)));
         Assert.Equal("A", Assert.Single(n.Single(x => x.Kind == CourseNoticeKind.기사다름).Courses).Driver);
-        Assert.Contains("코스에 없는 세븐 매장 1곳", CourseChecker.Summary(n));
+        Assert.Contains("코스에 없는 매장 2곳", CourseChecker.Summary(n));
     }
 
     [Fact]

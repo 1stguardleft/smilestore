@@ -3,7 +3,7 @@ namespace SmileStore.Core.Course;
 /// <summary>코스 변경 알림 종류 (requirement 8.3).</summary>
 public enum CourseNoticeKind
 {
-    /// <summary>세븐 매장인데 어느 코스에도 없음 (새 매장 등)</summary>
+    /// <summary>코스 대상 매장(세븐·개인편의점)인데 어느 코스에도 없음 (새 매장 등)</summary>
     코스없음,
     /// <summary>세븐일레븐 구분이 아니게 된(거래중지·이관 등) 매장이 코스에 남아 있음</summary>
     세븐아님,
@@ -27,7 +27,7 @@ public static class CourseChecker
                              .GroupBy(x => x.id)
                              .ToDictionary(g => g.Key, g => (IReadOnlyList<CourseEntry>)g.Select(x => x.c).ToList());
 
-        foreach (var s in catalog.SevenStores)
+        foreach (var s in catalog.CourseStores)
             if (!byStore.ContainsKey(s.Id))
                 list.Add(new CourseNotice(CourseNoticeKind.코스없음, s.Id, s.FullName,
                     s.Driver.Length > 0 ? $"담당 {s.Driver}" : "담당 기사 없음", []));
@@ -41,7 +41,7 @@ public static class CourseChecker
                 list.Add(new CourseNotice(CourseNoticeKind.판매박사없음, id, name, "판매박사 거래처에 없음", inCourses));
                 continue;
             }
-            if (!s.IsSeven)
+            if (!s.IsCourseTarget)
             {
                 list.Add(new CourseNotice(CourseNoticeKind.세븐아님, id, s.FullName, $"지금 구분 : {s.Vendor}", inCourses));
                 continue;
@@ -61,14 +61,14 @@ public static class CourseChecker
     /// <summary>알림 종류 한글 설명.</summary>
     public static string KindText(CourseNoticeKind k) => k switch
     {
-        CourseNoticeKind.코스없음 => "코스에 없는 세븐 매장",
-        CourseNoticeKind.세븐아님 => "세븐이 아닌데 코스에 남은 매장",
+        CourseNoticeKind.코스없음 => "코스에 없는 매장",
+        CourseNoticeKind.세븐아님 => "세븐·개인편의점이 아닌데 코스에 남은 매장",
         CourseNoticeKind.판매박사없음 => "판매박사에 없는데 코스에 남은 매장",
         CourseNoticeKind.기사다름 => "담당 기사가 코스와 다른 매장",
         _ => k.ToString(),
     };
 
-    /// <summary>요약 한 줄 (예 : "코스에 없는 세븐 매장 3곳 · 담당 기사가 코스와 다른 매장 1곳").</summary>
+    /// <summary>요약 한 줄 (예 : "코스에 없는 매장 3곳 · 담당 기사가 코스와 다른 매장 1곳").</summary>
     public static string Summary(IReadOnlyList<CourseNotice> notices) =>
         string.Join(" · ", notices.GroupBy(n => n.Kind).OrderBy(g => g.Key).Select(g => $"{KindText(g.Key)} {g.Count()}곳"));
 

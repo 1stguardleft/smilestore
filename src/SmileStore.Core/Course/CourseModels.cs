@@ -1,7 +1,7 @@
 namespace SmileStore.Core.Course;
 
 /// <summary>
-/// 판매박사 거래처(GOGAEK) 1곳. 코스·발주서 대상은 구분이 세븐일레븐인 매장(requirement 8.2).
+/// 판매박사 거래처(GOGAEK) 1곳. 코스·발주서 대상은 업체구분이 세븐일레븐 또는 개인편의점인 매장(requirement 8.2, 2026-12-15 개인편의점 추가).
 /// </summary>
 /// <param name="Id">거래처 번호 GOGAEKCOUNT (코스 저장 키)</param>
 /// <param name="FullName">판매박사 상호 (예 : "계산시장점 18335")</param>
@@ -14,8 +14,14 @@ namespace SmileStore.Core.Course;
 public sealed record PanStore(long Id, string FullName, string Code, string Name, string Driver,
                               string Vendor, string Tel, string Mobile)
 {
-    /// <summary>코스 대상(업체구분 세븐일레븐)인지.</summary>
+    /// <summary>세븐일레븐 매장인지 (파트너포탈 재고·입고 대상).</summary>
     public bool IsSeven => Vendor.Replace(" ", "") == "세븐일레븐";
+
+    /// <summary>개인편의점인지 (2026-12-15 : 납품하는 곳이 있어 코스·발주서 대상. 파트너포탈 대상은 아님).</summary>
+    public bool IsPersonal => Vendor.Replace(" ", "") == "개인편의점";
+
+    /// <summary>코스·발주서 대상 : 세븐일레븐 또는 개인편의점.</summary>
+    public bool IsCourseTarget => IsSeven || IsPersonal;
 
     /// <summary>발주서 연락처 = 판매박사 휴대폰(HANDPHON) 1개만 (2026-12-13 사용자 요청, 전화 TEL1은 쓰지 않음). 없으면 빈 값.</summary>
     public string Contact => Mobile.Trim();

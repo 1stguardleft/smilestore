@@ -44,7 +44,7 @@ public sealed class CourseSourceReader
             var items = ReadItems(conn, tx, from, today);
             tx.Commit();
 
-            _log?.Info($"코스 자료: 거래처 {stores.Count}곳(세븐 {stores.Count(s => s.IsSeven)}곳), 기사 {drivers.Count}명, " +
+            _log?.Info($"코스 자료: 거래처 {stores.Count}곳(세븐 {stores.Count(s => s.IsSeven)}곳, 개인편의점 {stores.Count(s => s.IsPersonal)}곳), 기사 {drivers.Count}명, " +
                        $"판매 전표 {slips.Count}장, 판매 품목 {items.Count}개");
             return new CourseSource(stores, drivers, slips, items, from, to);
         }

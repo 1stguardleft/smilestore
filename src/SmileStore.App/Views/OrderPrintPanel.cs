@@ -106,11 +106,17 @@ internal sealed class OrderPrintPanel : UserControl
         _grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
         _grid.MultiSelect = false;
         _grid.RowTemplate.Height = 48;
-        _grid.Columns.Add(new DataGridViewCheckBoxColumn { HeaderText = "출력", Width = 70, SortMode = DataGridViewColumnSortMode.NotSortable });
-        _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "코스", Width = 260, ReadOnly = true, SortMode = DataGridViewColumnSortMode.NotSortable, DefaultCellStyle = { Font = AppStyle.Font(11f, true) } });
-        _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "매장 수", Width = 100, ReadOnly = true, SortMode = DataGridViewColumnSortMode.NotSortable, DefaultCellStyle = { Alignment = DataGridViewContentAlignment.MiddleCenter } });
-        _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "쪽 수", Width = 80, ReadOnly = true, SortMode = DataGridViewColumnSortMode.NotSortable, DefaultCellStyle = { Alignment = DataGridViewContentAlignment.MiddleCenter } });
-        _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "확인할 점", ReadOnly = true, AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, SortMode = DataGridViewColumnSortMode.NotSortable });
+        // 칸 정렬 (2026-12-15) : 코스 이름은 제목·글 모두 왼쪽, 숫자 칸(매장 수·쪽 수)은 제목·글 모두 오른쪽으로 맞춤
+        _grid.Columns.Add(new DataGridViewCheckBoxColumn { HeaderText = "출력", Width = 80, SortMode = DataGridViewColumnSortMode.NotSortable,
+            HeaderCell = { Style = { Alignment = DataGridViewContentAlignment.MiddleCenter } } });
+        _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "코스", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, ReadOnly = true, SortMode = DataGridViewColumnSortMode.NotSortable,
+            DefaultCellStyle = { Font = AppStyle.Font(11f, true) }, HeaderCell = { Style = { Alignment = DataGridViewContentAlignment.MiddleLeft } } });
+        _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "매장 수", Width = 140, ReadOnly = true, SortMode = DataGridViewColumnSortMode.NotSortable,
+            DefaultCellStyle = { Alignment = DataGridViewContentAlignment.MiddleRight }, HeaderCell = { Style = { Alignment = DataGridViewContentAlignment.MiddleRight } } });
+        _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "쪽 수", Width = 140, ReadOnly = true, SortMode = DataGridViewColumnSortMode.NotSortable,
+            DefaultCellStyle = { Alignment = DataGridViewContentAlignment.MiddleRight, Padding = new Padding(8, 0, 24, 0) },
+            HeaderCell = { Style = { Alignment = DataGridViewContentAlignment.MiddleRight, Padding = new Padding(8, 0, 24, 0) } } });
+        // '확인할 점' 칸은 뺌 (2026-12-15 사용자 결정) : 같은 내용을 위쪽 노란 띠에 코스 이름과 함께 보여 줌
         _grid.CurrentCellDirtyStateChanged += (_, _) =>
         {
             if (_grid.IsCurrentCellDirty && _grid.CurrentCell is DataGridViewCheckBoxCell) _grid.CommitEdit(DataGridViewDataErrorContexts.Commit);
@@ -239,9 +245,7 @@ internal sealed class OrderPrintPanel : UserControl
         foreach (var c in _dayCourses)
         {
             int pages = (c.StoreIds.Count + OrderSheetLayout.StoresPerPage - 1) / OrderSheetLayout.StoresPerPage;
-            var problem = problemByCourse.TryGetValue((c.DriverId, c.Day), out var n) ? $"확인할 매장 {n}곳 (코스 탭에서 확인)" : "";
-            int r = _grid.Rows.Add(true, $"{c.Driver} {DayText.Short(c.Day)}요일 코스", $"{c.StoreIds.Count}곳", pages, problem);
-            if (problem.Length > 0) _grid.Rows[r].Cells[4].Style.ForeColor = AppStyle.CheckRedText;
+            _grid.Rows.Add(true, $"{c.Driver} {DayText.Short(c.Day)}요일 코스", $"{c.StoreIds.Count}곳", $"{pages}쪽");
         }
         _listTitle.Text = _dayCourses.Count == 0
             ? $"{DayText.Short(d.DayOfWeek)}요일 코스가 없어요 (코스 탭에서 만들 수 있어요)"
@@ -251,14 +255,20 @@ internal sealed class OrderPrintPanel : UserControl
             : $"품목 {used}개가 찍혀요 : {string.Join(", ", _items.Where(i => i.InUse).Select(i => i.Name))}";
         _itemsInfo.ForeColor = used == 0 ? AppStyle.CheckRedText : AppStyle.TextSecondary;
 
-        // 코스에 없는 세븐 매장 등은 위쪽에 알려 둔다(인쇄는 막지 않음)
+        // 코스에 없는 매장 등은 위쪽에 알려 둔다(인쇄는 막지 않음)
         _notice.Controls.Clear();
         _fitNotice = null;
         if (notices.Count == 0) { _notice.Height = 0; }
         else
         {
             var bar = new Card { Dock = DockStyle.Fill, FillColor = AppStyle.AttnBg, EdgeColor = AppStyle.AttnBorder, Padding = new Padding(18, 6, 10, 6), Margin = new Padding(0) };
-            var text = "코스를 확인할 매장이 있어요 :  " + CourseChecker.Summary(notices) + "  →  [코스 (기사 × 요일)] 탭에서 확인할 수 있어요";
+            // 이 날짜 코스 중 확인할 매장이 있는 코스 이름도 함께 (예전 표의 '확인할 점' 칸 대신)
+            var dayProblems = _dayCourses
+                .Where(c => problemByCourse.ContainsKey((c.DriverId, c.Day)))
+                .Select(c => $"{c.Driver} {DayText.Short(c.Day)}요일 코스 {problemByCourse[(c.DriverId, c.Day)]}곳").ToList();
+            var text = "코스를 확인할 매장이 있어요 :  " + CourseChecker.Summary(notices) +
+                       (dayProblems.Count > 0 ? "  (이 날짜 : " + string.Join(", ", dayProblems) + ")" : "") +
+                       "  →  [코스 (기사 × 요일)] 탭에서 확인할 수 있어요";
             var label = new Label { Text = text, Dock = DockStyle.Fill, Font = AppStyle.Font(10f, true), ForeColor = AppStyle.Attn, TextAlign = ContentAlignment.MiddleLeft };
             bar.Controls.Add(label);
             _notice.Padding = new Padding(0, 0, 0, 12);
