@@ -41,13 +41,22 @@ internal sealed class CloseDetailForm : Form
         BackColor = AppStyle.MemoYellow, Padding = new Padding(10, 6, 10, 6), Visible = false,
     };
     private readonly TextBox _memo = new() { Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle, Font = AppStyle.Font(12f), PlaceholderText = "확인메모 (원인/조치) — 적고 닫으면 저장돼요" };
-    private readonly Label _fetched = new() { AutoSize = true, Font = AppStyle.Font(9f), ForeColor = AppStyle.Faint, Anchor = AnchorStyles.Left, Margin = new Padding(0, 14, 0, 0) };
+    private readonly Label _fetched = new() { AutoSize = true, Font = AppStyle.Font(9f), ForeColor = AppStyle.Faint, Margin = new Padding(0, 14, 0, 0) };
+    // 작업 중 진행 글 : 버튼 글자에 넣으면 잘려서 버튼 옆(받은 자료 글 자리)에 따로 보여 준다 (UI 점검 2026-12-15)
+    private readonly Label _progress = new() { AutoSize = true, Visible = false, Font = AppStyle.Font(11f, true), ForeColor = AppStyle.Info, Margin = new Padding(0, 11, 0, 0) };
     private readonly AntdUI.Button _refresh = AppStyle.SecondaryButton("다시 받기");
     private readonly AntdUI.Button _input = AppStyle.SecondaryButton("포탈에 입고 넣기");
     private readonly AntdUI.Button _back = AppStyle.SecondaryButton("← 돌아가기");
-    private readonly AntdUI.Button _go = AppStyle.PineButton("포탈에 입력");
-    private readonly AntdUI.Button _close = AppStyle.PineButton("닫기");
+    // 포탈 자료를 바꾸는 유일한 버튼 : 빨강으로 [닫기]와 확실히 구분 (UI 점검 2026-12-15)
+    private readonly AntdUI.Button _go = AppStyle.DangerButton("포탈에 저장하기");
+    private readonly AntdUI.Button _close = AppStyle.SecondaryButton("닫기");
+    private readonly Label _devBand = AppStyle.NoticeBand("개발 모드예요. 이 PC의 판매박사 자료(예전 자료일 수 있음)로 실제 파트너포탈에 저장해요.", "danger");
     private string? _barcodeError;   // 판매박사 품목코드(바코드)를 읽지 못했을 때 노란 칸에 보여 줄 안내
+    // 바코드 = 판매박사 품목코드 (requirement 5.8). 창을 연 뒤 뒤에서 읽는다(창이 멈춰 보이지 않게, UI 점검 2026-12-15)
+    private IReadOnlyDictionary<long, string> _barcodes = new Dictionary<long, string>();
+    private bool _barcodeLoading;
+    private const string BarcodeErrorText = "판매박사 품목코드(바코드)를 읽지 못해 품목을 세븐 상품과 짝짓지 못했어요. 판매박사 서버에 연결되는지 확인한 뒤 [다시 받기]를 눌러 주세요.";
+    private const string UnknownErrorTail = "계속 안 되면 [문제 기록] 화면을 사진 찍어 보내 주세요.";
 
     // 넣기 화면 상태 : 미리 보기에 쓴 판매박사 품목·바코드·계획 (null이면 보통 화면)
     private sealed record InputState(WarhQuery Query, PanStoreDayItems Pan, IReadOnlyDictionary<long, string> Barcodes, WarhInputPlan Plan);
@@ -103,6 +112,9 @@ internal sealed class CloseDetailForm : Form
         });
         head.Controls.Add(_when);
         head.Controls.Add(_banner);
+        _devBand.Visible = false;
+        _devBand.Margin = new Padding(0, 8, 0, 0);
+        head.Controls.Add(_devBand);
         root.Controls.Add(head, 0, 0);
 
         var cards = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = new Padding(0, 0, 0, 10) };
@@ -133,23 +145,27 @@ internal sealed class CloseDetailForm : Form
         _memo.Text = row.Memo;
         root.Controls.Add(_memo, 0, 6);
 
-        // 아래 버튼 : 보통 화면 [포탈에 입고 넣기] [다시 받기] [닫기] / 넣기 화면 [← 돌아가기] [포탈에 입력 (N개, 금액)]
+        // 아래 버튼 : 보통 화면 [포탈에 입고 넣기] [다시 받기] [닫기] / 넣기 화면 [← 돌아가기] [포탈에 저장하기 (N개, 금액)]
         var bar = new TableLayoutPanel { Dock = DockStyle.Bottom, Height = 58, ColumnCount = 6, RowCount = 1, Padding = new Padding(0, 10, 0, 0) };
         bar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         for (int i = 0; i < 5; i++) bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        _close.Width = 120; _close.Height = 44; _close.DialogResult = DialogResult.OK; _close.Margin = new Padding(8, 0, 0, 0);
-        _refresh.Height = 44; AppStyle.FitWidth(_refresh, 36);
+        _close.Height = AppStyle.BtnNormal; AppStyle.FitWidth(_close, 40, 110); _close.DialogResult = DialogResult.OK; _close.Margin = new Padding(8, 0, 0, 0);
+        _refresh.Height = AppStyle.BtnNormal; AppStyle.FitWidth(_refresh, 36);
         _refresh.Click += async (_, _) => await RefreshAsync();
-        _input.Height = 44; _input.Margin = new Padding(0, 0, 8, 0);
+        _input.Height = AppStyle.BtnNormal; _input.Margin = new Padding(0, 0, 8, 0);
         _input.ForeColor = AppStyle.Pine;
         _input.Font = AppStyle.Font(10.5f, true);
         AppStyle.FitWidth(_input, 36);
         _input.Click += async (_, _) => await PreviewInputAsync();
-        _back.Height = 44; _back.Margin = new Padding(0, 0, 8, 0); AppStyle.FitWidth(_back, 36);
+        _back.Height = AppStyle.BtnNormal; _back.Margin = new Padding(0, 0, 8, 0); AppStyle.FitWidth(_back, 36);
         _back.Click += (_, _) => LeaveInput();
-        _go.Height = 44; _go.Margin = new Padding(0);
+        _go.Height = AppStyle.BtnNormal; _go.Margin = new Padding(0);
         _go.Click += async (_, _) => await SaveInputAsync();
-        bar.Controls.Add(_fetched, 0, 0);
+        // 왼쪽 칸 : 평소엔 받은 자료 시각, 작업 중엔 진행 글 (둘 중 하나만 보임)
+        var info = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = new Padding(0) };
+        info.Controls.Add(_fetched);
+        info.Controls.Add(_progress);
+        bar.Controls.Add(info, 0, 0);
         bar.Controls.Add(_input, 1, 0);
         bar.Controls.Add(_refresh, 2, 0);
         bar.Controls.Add(_close, 3, 0);
@@ -161,11 +177,13 @@ internal sealed class CloseDetailForm : Form
         Controls.Add(root);
         Controls.Add(bar);
         SetMode(input: false);
+        _barcodeLoading = true;   // 창을 먼저 보이고(Shown) 뒤에서 바코드를 읽은 뒤 품목을 다시 그린다
         ShowView(LoadDetail());
+        UpdateButtons();
         if (_row.PortalInputAt is { } done)
             ShowBanner($"{done:M/d HH:mm} 포탈에 입고를 넣은 건이에요. " + AmountCheck(_row.PortalAmount, _row.PanAmount) + " 다음 일정산에서 다시 맞춰 봐요.",
                        _row.PortalAmount is { } a0 && _row.PanAmount is { } p0 && a0 != Math.Round(p0) ? Tone.Warn : Tone.Info);
-        Shown += (_, _) => { _grid.ClearSelection(); _memo.Focus(); };
+        Shown += async (_, _) => { _grid.ClearSelection(); _memo.Focus(); await LoadBarcodesAsync(); };
         Resize += (_, _) => FitWrapWidth();
 
         // 포탈에 넣는 중에는 닫지 않음 (저장 결과를 확인·기록해야 함)
@@ -252,21 +270,64 @@ internal sealed class CloseDetailForm : Form
         var pan = _row.PanDate is { } p ? repo.GetPan(_row.StoreCode, _row.Kind, p) : null;
         var sevDate = _row.SevDate ?? _row.PanDate;
         var sev = sevDate is { } s ? repo.GetSev(_row.StoreCode, s) : null;
-        // 바코드 = 판매박사 품목코드 (requirement 5.8, 2026-12-12 변경)
-        IReadOnlyDictionary<long, string> barcodes;
+        // 바코드는 미리 읽어 둔 것(_barcodes)을 쓴다 : 판매박사 서버 읽기는 LoadBarcodesAsync·다시 받기에서 뒤에서
+        return CloseDetailBuilder.Build(_row, pan, sev, _barcodes);
+    }
+
+    /// <summary>
+    /// 창을 연 뒤 판매박사 품목코드(바코드)를 뒤에서 읽고 품목을 다시 그린다 (UI 점검 2026-12-15).
+    /// 창을 열 때라 비상 창은 띄우지 않는다 : 서버(개발 모드는 db 폴더 파일)에서 조용히 읽고, 못 읽으면 안내만.
+    /// </summary>
+    private async Task LoadBarcodesAsync()
+    {
+        _barcodeLoading = true;
+        UpdateButtons();
+        ShowProgress("판매박사 바코드 읽는 중…");
         try
         {
-            // 창을 열 때라 비상 창은 띄우지 않는다 : 서버(개발 모드는 db 폴더 파일)에서 조용히 읽고, 못 읽으면 안내만
-            barcodes = _host.ReadPanBarcodes(_host.CreateDefaultOptions());
-            _barcodeError = null;
+            PanmaeDbOptions opt;
+            try { opt = _host.CreateDefaultOptions(); }   // 설정 읽기(화면 스레드)
+            catch (PanmaeReadException ex)
+            {
+                _host.Log.Warn($"일정산 상세: 판매박사 품목코드(바코드) 읽기 실패 - {ex.Message.Replace('\n', ' ')}");
+                (_barcodes, _barcodeError) = (new Dictionary<long, string>(), BarcodeErrorText);
+                return;
+            }
+            // 서버 읽기는 뒤에서 : 화면은 건드리지 않고 결과만 돌려받는다
+            var (codes, error) = await Task.Run(() => ReadBarcodes(opt));
+            (_barcodes, _barcodeError) = (codes, error);
         }
+        catch (Exception ex)
+        {
+            _host.Log.Error("일정산 상세: 판매박사 품목코드(바코드) 읽기", ex);
+            (_barcodes, _barcodeError) = (new Dictionary<long, string>(), BarcodeErrorText);
+        }
+        finally
+        {
+            _barcodeLoading = false;
+            if (!IsDisposed)
+            {
+                ShowProgress(null);
+                UpdateButtons();
+                // 넣기 화면으로 바뀌지 않았을 때만 품목을 다시 그림
+                if (!_inputGrid.Visible)
+                {
+                    try { ShowView(LoadDetail()); }
+                    catch (Exception ex) { _host.Log.Error("일정산 상세 품목 다시 그리기", ex); }
+                }
+            }
+        }
+    }
+
+    /// <summary>판매박사 품목코드(바코드) 읽기. 화면을 건드리지 않아 뒤(Task.Run)에서 불러도 된다. 못 읽으면 (빈 목록, 안내).</summary>
+    private (IReadOnlyDictionary<long, string> Codes, string? Error) ReadBarcodes(PanmaeDbOptions opt)
+    {
+        try { return (_host.ReadPanBarcodes(opt), null); }
         catch (PanmaeReadException ex)
         {
             _host.Log.Warn($"일정산 상세: 판매박사 품목코드(바코드) 읽기 실패 - {ex.Message.Replace('\n', ' ')}");
-            barcodes = new Dictionary<long, string>();
-            _barcodeError = "판매박사 품목코드(바코드)를 읽지 못해 품목을 세븐 상품과 짝짓지 못했어요. 판매박사 서버에 접속되는지 확인한 뒤 [다시 받기]를 눌러 주세요.";
+            return (new Dictionary<long, string>(), BarcodeErrorText);
         }
-        return CloseDetailBuilder.Build(_row, pan, sev, barcodes);
     }
 
     private static string Won(decimal? v) => v is { } d ? d.ToString("#,0") + "원" : "-";
@@ -286,6 +347,7 @@ internal sealed class CloseDetailForm : Form
         _close.Visible = !input;
         _back.Visible = input;
         _go.Visible = input && _pending is { Plan.CanSave: true };
+        _devBand.Visible = _go.Visible && _host.IsDevelopment;   // 개발 모드에서도 실제 포탈에 저장함(2026-12-13) : 빨간 띠로 경고
         _sameToggle.Visible = !input && _sameToggle.Visible;
         _panTitle.Text = "판매박사";
         _sevTitle.Text = input ? "세븐 (넣은 뒤 예상)" : "세븐";
@@ -321,7 +383,7 @@ internal sealed class CloseDetailForm : Form
         foreach (var (t, c) in lines.Take(max))
             _notes.Controls.Add(new Label { Text = t, AutoSize = true, Font = AppStyle.Font(10.5f), ForeColor = c, Margin = new Padding(0, 1, 0, 1) });
         if (lines.Count > max)
-            _notes.Controls.Add(new Label { Text = $"… 그 밖에 {lines.Count - max}개 (logs 폴더 기록 참고)", AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary });
+            _notes.Controls.Add(new Label { Text = $"… 그 밖에 {lines.Count - max}개 (자세한 내용은 [문제 기록] 화면)", AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary });
         _notes.Visible = lines.Count > 0;
         _notes.ResumeLayout();
         FitWrapWidth();
@@ -332,6 +394,7 @@ internal sealed class CloseDetailForm : Form
     {
         int w = Math.Max(300, ClientSize.Width - Padding.Horizontal - 30);
         _banner.MaximumSize = new Size(w, 0);
+        _devBand.MaximumSize = new Size(w, 0);
         foreach (Control c in _notes.Controls) c.MaximumSize = new Size(w - 20, 0);
     }
 
@@ -359,6 +422,20 @@ internal sealed class CloseDetailForm : Form
         _diffAmt.Text = diff == 0 ? "0원" : SignedWon(diff);
         _diffAmt.ForeColor = diff == 0 ? AppStyle.OkGreenText : AppStyle.CheckRedText;
         if (sev is null && InputAt is not null) { _diffAmt.Text = "-"; _diffAmt.ForeColor = AppStyle.TextSecondary; }
+
+        string At(DateTime? t) => t is { } x ? x.ToString("M/d HH:mm") : "없음";
+        _fetched.Text = $"받은 자료 : 판매박사 {At(v.Pan?.FetchedAt)} · 세븐 {At(v.Sev?.FetchedAt)}";
+
+        // 바코드를 읽는 동안은 품목을 짝짓지 못해 틀린 차이가 보이므로 표를 비워 둔다
+        if (_barcodeLoading)
+        {
+            _verdict.Text = "품목을 맞춰 보는 중이에요…";
+            _verdict.ForeColor = AppStyle.TextSecondary;
+            _sameToggle.Visible = false;
+            _grid.Rows.Clear();
+            SetNotes([], 2);
+            return;
+        }
 
         // 한 줄 결론 + 다른 품목만 (같은 품목은 눌러서 보기)
         var differ = v.Lines.Where(l => !sevOk || l.Differs).ToList();
@@ -410,9 +487,6 @@ internal sealed class CloseDetailForm : Form
             .Concat(v.Notes.Where(n => !n.StartsWith("세븐 입고 이력이 없는 건이라")))
             .Select(n => (n, AppStyle.TextPrimary)).ToList();
         SetNotes(notes, 2);
-
-        string At(DateTime? t) => t is { } x ? x.ToString("M/d HH:mm") : "없음";
-        _fetched.Text = $"받은 자료 : 판매박사 {At(v.Pan?.FetchedAt)} · 세븐 {At(v.Sev?.FetchedAt)}";
     }
 
     /// <summary>참고 칸 : 판매박사 상품 이름이 다를 때·바코드 미등록·조정·반품·전표 여러 장.</summary>
@@ -424,21 +498,40 @@ internal sealed class CloseDetailForm : Form
         return string.Join(" · ", parts);
     }
 
-    /// <summary>작업 중에는 버튼을 막고, 진행 글자를 누른 버튼에 보여 준다.</summary>
+    /// <summary>작업 중에는 버튼을 막는다. 진행 글은 <see cref="ShowProgress"/>로 버튼 옆에.</summary>
     private void SetBusy(bool busy)
     {
         _busy = busy;
-        foreach (var b in new[] { _refresh, _input, _back, _go, _close }) b.Enabled = !busy;
+        if (!busy) ShowProgress(null);
+        UpdateButtons();
         _memo.Enabled = !busy;
         UseWaitCursor = busy;
+    }
+
+    /// <summary>버튼 켜기/끄기 : 작업 중엔 모두, 바코드 읽는 중엔 [닫기]만 빼고.</summary>
+    private void UpdateButtons()
+    {
+        bool off = _busy || _barcodeLoading;
+        foreach (var b in new[] { _refresh, _input, _back, _go }) b.Enabled = !off;
+        _close.Enabled = !_busy;
+    }
+
+    /// <summary>진행 글을 버튼 옆에 보여 준다(받은 자료 글 대신). null이면 숨기고 받은 자료 글을 다시 보임.</summary>
+    private void ShowProgress(string? text)
+    {
+        _progress.Visible = text is not null;
+        _progress.Text = text ?? "";
+        _fetched.Visible = text is null;
     }
 
     /// <summary>지금 자료로 다시 받는다 : 판매박사는 서버(비상 때 이 PC DB), 세븐은 포탈 조회만(로그인 30초쯤).</summary>
     private async Task RefreshAsync()
     {
-        if (_busy) return;
+        if (_busy || _barcodeLoading) return;
         var old = _refresh.Text;
         SetBusy(true);
+        _refresh.Text = "받는 중…";   // 버튼 글은 짧게, 자세한 진행은 옆 글(ShowProgress)
+        ShowProgress("판매박사 서버 연결 중…");
         try
         {
             var panOpt = await PanmaeGate.AcquireAsync(_host, this, "일정산 상세 다시 받기");
@@ -446,12 +539,14 @@ internal sealed class CloseDetailForm : Form
             var repo = new CloseDetailRepository(_host.Db);
             var row = _row;
             _host.Log.Info($"일정산 상세 다시 받기: {row.StoreName}({row.StoreCode}) {row.Kind} 출고 {row.PanDate:yyyy-MM-dd} 입고 {row.SevDate:yyyy-MM-dd}");
-            var progress = new Progress<string>(s => _refresh.Text = s);
+            var progress = new Progress<string>(s => ShowProgress(s));
             var (pan, wants) = CloseDetailBuilder.Targets([row with { Status = ReconcileStatus.금액다름 }]);
+            (IReadOnlyDictionary<long, string> Codes, string? Error) bc = (_barcodes, _barcodeError);
             await Task.Run(async () =>
             {
                 ((IProgress<string>)progress).Report("판매박사 읽는 중...");
                 repo.SavePan(new PanmaeItemReader(panOpt, _host.Log).ReadStoreDays(pan), DateTime.Now);
+                bc = ReadBarcodes(panOpt);   // 바코드도 뒤에서 다시 읽음(화면 스레드에서 읽으면 창이 멈춤)
                 if (wants.Count == 0) return;
                 var today = DateOnly.FromDateTime(DateTime.Today);
                 var got = await _host.Portal.UseAsync(async client =>
@@ -483,6 +578,7 @@ internal sealed class CloseDetailForm : Form
                 }, new Progress<string>(s => ((IProgress<string>)progress).Report(s + "...")));
                 repo.SaveSev(got);
             });
+            (_barcodes, _barcodeError) = bc;
             ShowView(LoadDetail());
             if (InputAt is { } done)
                 ShowBanner($"{done:M/d HH:mm} 포탈에 입고를 넣은 건이에요. " + AmountCheck(InputAmount, row.PanAmount) + " 다음 일정산에서 다시 맞춰 봐요.",
@@ -497,8 +593,9 @@ internal sealed class CloseDetailForm : Form
         }
         catch (Exception ex)
         {
+            // 원문은 로그에만 (UI 점검 2026-12-15)
             _host.Log.Error("일정산 상세 다시 받기", ex);
-            Ui.Error(this, $"자료를 다시 받지 못했습니다.\n\n{ex.Message}\n\n문제가 계속되면 개발자에게 logs 폴더의 기록을 전달해 주세요.");
+            Ui.Error(this, "자료를 다시 받지 못했어요.\n\n잠시 뒤 [다시 받기]를 한 번 더 눌러 주세요. " + UnknownErrorTail);
         }
         finally
         {
@@ -516,17 +613,18 @@ internal sealed class CloseDetailForm : Form
 
     private async Task PreviewInputAsync()
     {
-        if (_busy || !CanInput(_row)) return;
+        if (_busy || _barcodeLoading || !CanInput(_row)) return;
         var shipDate = _row.PanDate!.Value;
         var old = _input.Text;
         SetBusy(true);
         ShowBanner(null);
-        var report = (IProgress<string>)new Progress<string>(s => _input.Text = s);
+        _input.Text = "준비 중…";   // 버튼 글은 짧게, 자세한 진행은 옆 글
+        var report = (IProgress<string>)new Progress<string>(s => ShowProgress(s));
         try
         {
             _host.Log.Info($"포탈 입고 넣기 시작: {Where}" + (_host.IsDevelopment ? " (개발 모드)" : ""));
             // 포탈에 쓰는 작업이라 비상(이 PC의 오래됐을 수 있는 자료)으로는 하지 않음 (requirement 5.3)
-            report.Report("판매박사 서버 접속 중...");
+            report.Report("판매박사 서버 연결 중...");
             var panOpt = await PanmaeGate.AcquireAsync(_host, this, "포탈에 입고 넣기", PanmaeNeed.Write);
             if (panOpt is null) return;
             report.Report("판매박사 읽는 중...");
@@ -551,7 +649,7 @@ internal sealed class CloseDetailForm : Form
         catch (Exception ex)
         {
             _host.Log.Error("포탈 입고 넣기 미리 보기", ex);
-            Ui.Error(this, $"포탈에 넣을 내용을 만들지 못했습니다.\n\n{ex.Message}\n\n문제가 계속되면 개발자에게 logs 폴더의 기록을 전달해 주세요.");
+            Ui.Error(this, "포탈에 넣을 내용을 만들지 못했어요.\n\n포탈 자료는 바뀌지 않았어요. " + UnknownErrorTail);
         }
         finally
         {
@@ -574,7 +672,7 @@ internal sealed class CloseDetailForm : Form
 
         if (plan.CanSave)
         {
-            _verdict.Text = $"{date.Month}월 {date.Day}일 입고로 상품 {changes.Count}개를 포탈에 넣어요. 아래 내용을 확인하고 [포탈에 입력]을 눌러 주세요.";
+            _verdict.Text = $"{date.Month}월 {date.Day}일 입고로 상품 {changes.Count}개를 포탈에 넣어요. 아래 내용을 확인하고 [포탈에 저장하기]를 눌러 주세요.";
             _verdict.ForeColor = AppStyle.TextPrimary;
         }
         else
@@ -606,21 +704,20 @@ internal sealed class CloseDetailForm : Form
         if (_inputGrid.Rows.Count == 0) _inputGrid.Rows.Add("(품목 없음)", "", "", "", "", "");
         _inputGrid.ClearSelection();
 
-        // 안내 : 개발 모드 → 못 넣는 이유 → 주의
+        // 안내 : 못 넣는 이유 → 주의 (개발 모드 경고는 위 빨간 띠 _devBand, SetMode에서)
         var notes = new List<(string, Color)>();
-        if (_host.IsDevelopment && plan.CanSave)
-            notes.Add(("개발 모드예요. 이 PC의 판매박사 DB(예전 자료일 수 있음) 기준으로 실제 파트너포탈에 넣어요.", AppStyle.CheckRedText));
         notes.AddRange(plan.Blockers.Select(b => ("● " + b, AppStyle.CheckRedText)));
         if (_row.PanAmount is { } rp && Math.Round(rp) != plan.PanTotal)
             notes.Add(($"주의 : 일정산 때 판매박사 금액({rp:N0}원)과 지금 판매박사 금액({plan.PanTotal:N0}원)이 달라요. 전표가 바뀌었을 수 있어요.", AppStyle.Attn));
         notes.AddRange(plan.Warnings.Select(w => ("주의 : " + w, AppStyle.Attn)));
         SetNotes(notes, 6);
 
-        _go.Text = $"포탈에 입력 ({changes.Count}개, {plan.PortalTotal:N0}원)";
+        _go.Text = $"포탈에 저장하기 ({changes.Count}개, {plan.PortalTotal:N0}원)";
         AppStyle.FitWidth(_go, 40);
         _fetched.Text = $"판매박사·포탈 {DateTime.Now:M/d HH:mm} 기준 · 넣은 결과는 다음 일정산에서 다시 맞춰 봐요";
         SetMode(input: true);
-        (plan.CanSave ? _go : _back).Focus();
+        // 처음 포커스는 늘 [← 돌아가기] : Enter 한 번으로 포탈에 저장되지 않게 (UI 점검 2026-12-15)
+        _back.Focus();
     }
 
     /// <summary>[← 돌아가기] : 넣지 않고 보통 화면으로.</summary>
@@ -637,10 +734,21 @@ internal sealed class CloseDetailForm : Form
     private async Task SaveInputAsync()
     {
         if (_busy || _pending is not { Plan.CanSave: true } st) return;
+        // 포탈 데이터를 바꾸는 유일한 일 : 한 번 더 묻는다(처음 포커스는 [취소], requirement 5.8 사용자 확인 후에만 저장)
+        var count = st.Plan.Changes.Count;
+        if (!Ui.ConfirmDanger(this, "포탈에 입고 넣기",
+                $"세븐 포탈에 입고 {count}개({st.Plan.PortalTotal:N0}원)를 저장할까요?\n저장하면 포탈 자료가 바뀌어요. 잘못 넣었으면 포탈에서 직접 고쳐야 해요.",
+                "포탈에 저장"))
+        {
+            _host.Log.Info($"포탈 입고 넣기 확인 창에서 취소: {Where}");
+            _back.Focus();
+            return;
+        }
         var dev = _host.IsDevelopment;
         var old = _go.Text;
         SetBusy(true);
-        var report = (IProgress<string>)new Progress<string>(s => _go.Text = s);
+        _go.Text = "저장 중…";   // 버튼 글은 짧게, 자세한 진행은 옆 글
+        var report = (IProgress<string>)new Progress<string>(s => ShowProgress(s));
         IReadOnlyList<WarhChange> sending = [];
         WarhList? before = null;
         try
@@ -667,6 +775,8 @@ internal sealed class CloseDetailForm : Form
                            string.Join(", ", sending.Select(c => $"{c.ItemName}({c.Barcode}) {c.OldQty}→{c.NewQty}")) + (dev ? " (개발 모드)" : ""));
             PortalInputAt = at;
             _pending = null;
+            _barcodes = st.Barcodes;   // 넣을 때 읽은 최신 바코드로 품목을 다시 그림
+            _barcodeError = null;
 
             // 넣은 뒤 포탈을 다시 조회 (조회만, 2026-12-13 사용자 요청) : 상품 목록 + [조회] 탭 합계 금액(포탈이 계산한 금액)
             // 못 받아도 입력은 성공으로 두고 저장 응답 목록을 쓴다
@@ -702,9 +812,11 @@ internal sealed class CloseDetailForm : Form
             SetMode(input: false);
             ShowView(LoadDetail());
             bool same = PortalAmount is { } got && got == st.Plan.PanTotal;
-            ShowBanner($"✓ {at:M/d HH:mm} 포탈에 입고를 넣었어요 (상품 {sending.Count}개). " + AmountCheck(PortalAmount, st.Plan.PanTotal) +
-                       (rtChanged.Count > 0 ? $" 그런데 반품수량이 넣기 전과 달라 보여요({string.Join(", ", rtChanged)}). 포탈 화면에서 반품을 확인해 주세요." : "") +
-                       " 다음 일정산에서 다시 맞춰 봐요.", rtChanged.Count == 0 && (PortalAmount is null || same) ? Tone.Ok : Tone.Warn);
+            // 띠 글은 1~2문장으로 짧게 (자세한 금액·반품 내용은 로그에)
+            ShowBanner(rtChanged.Count > 0
+                    ? $"✓ {at:M/d HH:mm} 포탈에 입고를 넣었어요. 그런데 반품수량이 달라 보여요. 포탈 화면에서 반품을 확인해 주세요."
+                    : $"✓ {at:M/d HH:mm} 포탈에 입고 {sending.Count}개를 넣었어요. " + AmountCheck(PortalAmount, st.Plan.PanTotal),
+                rtChanged.Count == 0 && (PortalAmount is null || same) ? Tone.Ok : Tone.Warn);
             NotifyInputChanged();
         }
         catch (Exception ex)
@@ -718,10 +830,13 @@ internal sealed class CloseDetailForm : Form
             _pending = null;
             SetMode(input: false);
             if (_view is not null) ShowView(_view);
-            var msg = "포탈에 넣지 못했어요. " + ex.Message.Replace("\n", " ") +
+            // 알 수 없는 오류의 원문은 로그에만 (UI 점검 2026-12-15)
+            var msg = "포탈에 넣지 못했어요. " + (known ? ex.Message.Replace("\n", " ") : "뜻밖의 문제가 생겼어요.") +
                       (sending.Count == 0 ? "" : " 포탈에 들어갔는지 [다시 받기]로 확인해 주세요. (다시 넣으려 해도 포탈에 이미 수량이 있으면 넣지 않아요.)");
             ShowBanner(msg, Tone.Bad);
-            if (!known) Ui.Error(this, $"{msg}\n\n문제가 계속되면 개발자에게 logs 폴더의 기록을 전달해 주세요.");
+            if (!known)
+                Ui.Error(this, "포탈에 넣지 못했어요.\n\n" +
+                               (sending.Count == 0 ? "포탈 자료는 바뀌지 않았어요. " : "포탈에 들어갔는지 [다시 받기]로 확인해 주세요. ") + UnknownErrorTail);
         }
         finally
         {

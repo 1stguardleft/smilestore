@@ -122,21 +122,21 @@ internal static class AppStyle
     public static AntdUI.Button PineButton(string text)
     {
         Controls.AntdKit.EnsureTheme();
-        return new() { Text = text, Type = AntdUI.TTypeMini.Primary, Font = Font(11.5f, true), Height = 46, Radius = 10, WaveSize = 0 };
+        return new() { Text = text, Type = AntdUI.TTypeMini.Primary, Font = Font(11.5f, true), Height = BtnBig, Radius = 10, WaveSize = 0 };
     }
 
     /// <summary>지우기처럼 되돌리기 어려운 일 버튼(빨간 바탕 + 흰 글씨).</summary>
     public static AntdUI.Button DangerButton(string text)
     {
         Controls.AntdKit.EnsureTheme();
-        return new() { Text = text, Type = AntdUI.TTypeMini.Error, Font = Font(10.5f, true), Height = 36, Radius = 8, WaveSize = 0, ForeColor = Color.White };
+        return new() { Text = text, Type = AntdUI.TTypeMini.Error, Font = Font(10.5f, true), Height = BtnNormal, Radius = 8, WaveSize = 0, ForeColor = Color.White };
     }
 
     /// <summary>흰 바탕 + 옅은 테두리 버튼.</summary>
     public static AntdUI.Button SecondaryButton(string text)
     {
         Controls.AntdKit.EnsureTheme();
-        return new() { Text = text, Font = Font(10f), Height = 36, Radius = 8, WaveSize = 0, BorderWidth = 1, ForeColor = TextPrimary };
+        return new() { Text = text, Font = Font(10.5f), Height = BtnNormal, Radius = 8, WaveSize = 0, BorderWidth = 1, ForeColor = TextPrimary };
     }
 
     /// <summary>탭·종류 선택 버튼의 켜짐/꺼짐 모양.</summary>
@@ -154,7 +154,10 @@ internal static class AppStyle
     /// <summary>글자 폭에 맞춰 버튼 너비를 정한다(좌우 여백 포함, 최소 너비).</summary>
     public static void FitWidth(Control b, int padding = 36, int min = 72)
     {
-        var size = TextRenderer.MeasureText(b.Text, Font(b.Font.Size, true));
+        // b.Font는 이미 픽셀 단위 글꼴이라 그대로 잰다(예전에는 크기를 pt로 다시 넘겨 1.33배 넓게 쟀음, UI 점검 2026-12-15)
+        var f = b.Font;
+        using var bold = f.Bold ? null : new Font(f, FontStyle.Bold);   // 굵게 바뀌어도 잘리지 않게 굵은 글꼴로 잰다
+        var size = TextRenderer.MeasureText(b.Text, bold ?? f);
         b.Width = Math.Max(min, size.Width + padding);
     }
 
@@ -187,6 +190,42 @@ internal static class AppStyle
 
     public static Label PageHeader(string title)
         => new() { Text = title, Font = PageTitle(), ForeColor = TextPrimary, Dock = DockStyle.Top, Height = 52, TextAlign = ContentAlignment.MiddleLeft };
+
+    // 버튼 높이는 둘만 쓴다(UI 점검 2026-12-15) : 그 화면의 할 일(초록) 큰 버튼 48 / 나머지 40
+    public const int BtnBig = 48, BtnNormal = 40;
+
+    /// <summary>
+    /// 모든 화면 공통 머리(UI 점검 2026-12-15) : 큰 제목 → 그 아래 한 줄 설명. 위에서 아래로 쌓는 FlowLayoutPanel을 돌려준다.
+    /// 오른쪽 버튼 등은 화면에서 따로 붙인다.
+    /// </summary>
+    public static FlowLayoutPanel PageHead(string title, string? subtitle)
+    {
+        var flow = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(0, 0, 0, 12), BackColor = Color.Transparent };
+        flow.Controls.Add(new Label { Text = title, AutoSize = true, Font = PageTitle(), ForeColor = TextPrimary, Margin = new Padding(0, 0, 0, 4) });
+        if (!string.IsNullOrEmpty(subtitle))
+            flow.Controls.Add(new Label { Text = subtitle, AutoSize = true, Font = Font(10.5f), ForeColor = TextSecondary, Margin = new Padding(1, 0, 0, 0) });
+        return flow;
+    }
+
+    /// <summary>
+    /// 눈에 띄는 색 띠(경고·비상·주의 안내). 글이 길면 줄을 바꾼다(MaximumSize 폭은 부모 크기에 맞춰 화면에서 정함).
+    /// kind : "warn"(노랑) / "danger"(빨강) / "ok"(초록) / "info"(파랑 계열 옅은 바탕)
+    /// </summary>
+    public static Label NoticeBand(string text, string kind = "warn")
+    {
+        var (fore, back) = kind switch
+        {
+            "danger" => (CheckRedText, CheckRedBg),
+            "ok" => (OkGreenText, OkGreenBg),
+            "info" => (Info, AccentSoft),
+            _ => (Attn, AttnBadgeBg),
+        };
+        return new Label
+        {
+            Text = text, AutoSize = true, Font = Font(11f, true), ForeColor = fore, BackColor = back,
+            Padding = new Padding(14, 9, 14, 9), Margin = new Padding(0, 0, 0, 10), MaximumSize = new Size(1100, 0),
+        };
+    }
 
     /// <summary>표 공통 모양: 밝은 머리글, 넉넉한 줄 높이, 옅은 가로선.</summary>
     public static void StyleGrid(DataGridView grid)

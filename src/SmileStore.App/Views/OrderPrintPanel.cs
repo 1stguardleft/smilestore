@@ -8,7 +8,7 @@ using SmileStore.Core.Storage;
 namespace SmileStore.App.Views;
 
 /// <summary>
-/// 발주서 출력 (requirement 8.5·8.6) : 배송 날짜 → 그 요일 코스 목록 → [발주서 작성하기](재고·출고·반품 채우고 인쇄) / [엑셀 파일로 저장](코스마다 1개, 채운 값 포함).
+/// 발주서 출력 (requirement 8.5·8.6) : 배송 날짜 → 그 요일 코스 목록 → [발주서 작성하기](재고·반품·출고 채우고 인쇄) / [엑셀로 저장](코스마다 1개, 채운 값 포함).
 /// </summary>
 internal sealed class OrderPrintPanel : UserControl
 {
@@ -54,6 +54,15 @@ internal sealed class OrderPrintPanel : UserControl
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 330));
 
         root.Controls.Add(_notice, 0, 0);
+        // 배치 중에 높이를 바꾸면 다시 배치되지 않아 처음 열 때 띠 아래가 비었다 → 배치가 끝난 뒤에 맞춘다 (2026-12-15)
+        bool queued = false;
+        _notice.Resize += (_, _) =>
+        {
+            if (!IsHandleCreated) { _fitNotice?.Invoke(); return; }
+            if (queued) return;
+            queued = true;
+            BeginInvoke(() => { queued = false; _fitNotice?.Invoke(); });
+        };
         root.SetColumnSpan(_notice, 2);
 
         // ---- 왼쪽 카드 ----
@@ -81,7 +90,7 @@ internal sealed class OrderPrintPanel : UserControl
         listRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         _listTitle.Dock = DockStyle.Fill;
         listRow.Controls.Add(_listTitle, 0, 0);
-        _toggleAll.Anchor = AnchorStyles.Right;
+        _toggleAll.Anchor = AnchorStyles.Right; _toggleAll.Height = 36; _toggleAll.Margin = new Padding(0);
         _toggleAll.Click += (_, _) =>
         {
             bool all = _grid.Rows.Cast<DataGridViewRow>().All(r => r.Cells[ColCheck].Value is true);
@@ -129,7 +138,7 @@ internal sealed class OrderPrintPanel : UserControl
 
         // ---- 오른쪽 : 고른 발주서 + 인쇄·저장 ----
         var side = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(0) };
-        var actions = new Card { Width = 330, Height = 330, Padding = new Padding(22, 18, 22, 14), Margin = new Padding(0, 0, 0, 16) };
+        var actions = new Card { Width = 330, Height = 356, Padding = new Padding(22, 18, 22, 14), Margin = new Padding(0, 0, 0, 16) };
         var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(0) };
         int inner = 330 - 44;
         flow.Controls.Add(new Label { Text = "고른 발주서", AutoSize = true, Font = AppStyle.Font(9.5f, true), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 0, 0, 4) });
@@ -138,11 +147,13 @@ internal sealed class OrderPrintPanel : UserControl
         var print = AppStyle.PineButton("발주서 작성하기  →");
         print.Width = inner; print.Height = 54; print.Font = AppStyle.Font(12.5f, true); print.Margin = new Padding(0, 0, 0, 6);
         print.Click += (_, _) => Ui.RunSafe(this, _host.Log, "발주서 작성 열기", OpenFill);
-        var printHint = new Label { Text = "발주서 양식 화면에서 재고·출고·반품을 채운 뒤 인쇄해요", AutoSize = true, MaximumSize = new Size(inner, 0), Font = AppStyle.Font(9.5f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 0, 0, 12) };
-        var excel = AppStyle.SecondaryButton("엑셀 파일로 저장");
-        excel.Width = inner; excel.Height = 44; excel.Margin = new Padding(0, 0, 0, 6);
+        var printHint = new Label { Text = "발주서 양식 화면에서 재고·반품·출고를 채운 뒤 인쇄해요", AutoSize = true, MaximumSize = new Size(inner, 0), Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 0, 0, 12) };
+        var excel = AppStyle.SecondaryButton("엑셀로 저장");
+        excel.Width = inner; excel.Height = AppStyle.BtnNormal; excel.Margin = new Padding(0, 0, 0, 6);
         excel.Click += (_, _) => Ui.RunSafe(this, _host.Log, "발주서 엑셀 저장", SaveExcel);
-        var folder = new Label { Text = "저장 폴더 열기", AutoSize = false, Width = inner, Height = 34, TextAlign = ContentAlignment.MiddleCenter, Font = AppStyle.Font(10f, true), ForeColor = AppStyle.Pine, Cursor = Cursors.Hand, Margin = new Padding(0) };
+        // 글자 링크 대신 진짜 버튼(Tab으로도 갈 수 있게, UI 점검 2026-12-15)
+        var folder = AppStyle.SecondaryButton("저장 폴더 열기");
+        folder.Width = inner; folder.Height = AppStyle.BtnNormal; folder.Margin = new Padding(0);
         folder.Click += (_, _) => Ui.RunSafe(this, _host.Log, "발주서 폴더 열기", OpenFolder);
         flow.Controls.Add(print);
         flow.Controls.Add(printHint);
@@ -159,7 +170,9 @@ internal sealed class OrderPrintPanel : UserControl
     }
 
     private readonly Label _picked = new() { AutoSize = true, Font = AppStyle.Font(16f, true), ForeColor = AppStyle.TextPrimary };
-    private readonly Label _toggleAll = new() { AutoSize = true, Font = AppStyle.Font(10f, true), ForeColor = AppStyle.Pine, Cursor = Cursors.Hand, Margin = new Padding(0) };
+    private readonly AntdUI.Button _toggleAll = AppStyle.SecondaryButton("모두 고르기");
+    /// <summary>위쪽 노란 안내 높이를 글 줄 수에 맞추는 일(안내가 없으면 null).</summary>
+    private Action? _fitNotice;
 
     /// <summary>체크한 코스 수와 쪽 수를 오른쪽에 보여 준다.</summary>
     private void UpdatePicked()
@@ -174,6 +187,7 @@ internal sealed class OrderPrintPanel : UserControl
         _picked.Text = $"코스 {n}개 · {pages}쪽";
         bool all = _grid.Rows.Count > 0 && n == _grid.Rows.Count;
         _toggleAll.Text = all ? "모두 풀기" : "모두 고르기";
+        AppStyle.FitWidth(_toggleAll, 40, 100);
         _toggleAll.Visible = _grid.Rows.Count > 0;
     }
 
@@ -182,7 +196,7 @@ internal sealed class OrderPrintPanel : UserControl
     {
         var card = new Card { Width = 330, Height = 330, Padding = new Padding(22, 14, 22, 12), Margin = new Padding(0) };
         var cap = new Label { Text = $"발주서 모양 (A4 1쪽 · 최대 {OrderSheetLayout.StoresPerPage}매장)", Dock = DockStyle.Top, Height = 26, Font = AppStyle.Font(9.5f, true), ForeColor = AppStyle.TextSecondary };
-        var hint = new Label { Text = "작성 화면에서 채운 재고·출고가 찍혀요", Dock = DockStyle.Bottom, Height = 24, TextAlign = ContentAlignment.MiddleCenter, Font = AppStyle.Font(9.5f), ForeColor = AppStyle.TextSecondary };
+        var hint = new Label { Text = "작성 화면에서 채운 재고·반품·출고가 찍혀요", Dock = DockStyle.Bottom, Height = 24, TextAlign = ContentAlignment.MiddleCenter, Font = AppStyle.Font(9.5f), ForeColor = AppStyle.TextSecondary };
         var pic = new Panel { Dock = DockStyle.Fill, BackColor = AppStyle.CardBg };
         pic.Paint += (_, e) =>
         {
@@ -239,18 +253,25 @@ internal sealed class OrderPrintPanel : UserControl
 
         // 코스에 없는 세븐 매장 등은 위쪽에 알려 둔다(인쇄는 막지 않음)
         _notice.Controls.Clear();
+        _fitNotice = null;
         if (notices.Count == 0) { _notice.Height = 0; }
         else
         {
             var bar = new Card { Dock = DockStyle.Fill, FillColor = AppStyle.AttnBg, EdgeColor = AppStyle.AttnBorder, Padding = new Padding(18, 6, 10, 6), Margin = new Padding(0) };
-            bar.Controls.Add(new Label
-            {
-                Text = "코스를 확인할 매장이 있어요 :  " + CourseChecker.Summary(notices) + "  →  [코스 (기사 × 요일)] 탭에서 확인할 수 있어요",
-                Dock = DockStyle.Fill, Font = AppStyle.Font(10f, true), ForeColor = AppStyle.Attn, TextAlign = ContentAlignment.MiddleLeft,
-            });
-            _notice.Height = 62;
+            var text = "코스를 확인할 매장이 있어요 :  " + CourseChecker.Summary(notices) + "  →  [코스 (기사 × 요일)] 탭에서 확인할 수 있어요";
+            var label = new Label { Text = text, Dock = DockStyle.Fill, Font = AppStyle.Font(10f, true), ForeColor = AppStyle.Attn, TextAlign = ContentAlignment.MiddleLeft };
+            bar.Controls.Add(label);
             _notice.Padding = new Padding(0, 0, 0, 12);
             _notice.Controls.Add(bar);
+            // 글이 길면 줄을 바꾸고 그만큼 띠를 높인다 (예전에는 한 줄 고정이라 뒤가 잘렸음, UI 점검 2026-12-15)
+            _fitNotice = () =>
+            {
+                int w = Math.Max(200, _notice.Width - bar.Padding.Horizontal - 8);
+                int textH = TextRenderer.MeasureText(text, label.Font, new Size(w, 0), TextFormatFlags.WordBreak).Height;
+                int h = Math.Max(62, textH + bar.Padding.Vertical + 16 + _notice.Padding.Vertical);
+                if (_notice.Height != h) { _notice.Height = h; _notice.Parent?.PerformLayout(); }
+            };
+            _fitNotice();
         }
         _result.Text = "";
         UpdatePicked();

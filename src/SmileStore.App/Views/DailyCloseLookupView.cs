@@ -11,6 +11,8 @@ namespace SmileStore.App.Views;
 /// 일정산 조회 : 기간(시작 ~ 끝 날짜)과 상태를 고르면 그 기간의 날짜별 결과를 프로그램 DB(SQLite)에서 읽어
 /// 일정산 결과 화면과 똑같이 보여 준다. 여러 날짜면 합쳐서 한 표로 보여 준다(2026-12-11 : 결과 엑셀 대신 DB).
 /// 확인메모 입력·삭제, 확인 완료 체크, 엑셀로 저장도 결과 화면과 같다(메모·확인 완료는 각 행의 원래 날짜로 저장).
+/// UI 점검 2026-12-15 : 상태 고르기(체크 8개 드롭다운)를 없애고 결과 화면의 탭(확인 필요/처리함/일치/0원/전체) 하나로 거른다.
+/// 고른 탭은 기간을 바꿔도 그대로 이어진다. 31일 제한으로 다른 쪽 날짜를 바꾸면 막대 끝에 짧게 알려 준다.
 /// </summary>
 public sealed class DailyCloseLookupView : UserControl
 {
@@ -23,12 +25,11 @@ public sealed class DailyCloseLookupView : UserControl
     private readonly FlowLayoutPanel _bar;
     private readonly DateBox _from = NewPicker();
     private readonly DateBox _to = NewPicker();
-    private readonly AntdUI.Button _status = AppStyle.SecondaryButton("상태");
-    private readonly ToolStripDropDown _statusDrop = new() { AutoClose = true, Padding = new Padding(0) };
-    private readonly Dictionary<RowCategory, AntdUI.Checkbox> _checks = new();
-    private bool _syncing;                 // 날짜·상태를 코드로 맞추는 중이면 다시 조회하지 않음
+    // 31일 제한으로 날짜를 바꿨을 때 알려 주는 짧은 글(막대 끝)
+    private readonly Label _rangeNote = new() { AutoSize = true, Font = AppStyle.Font(10f, true), ForeColor = AppStyle.Attn, Margin = new Padding(14, 11, 0, 0) };
+    private bool _syncing;                 // 날짜를 코드로 맞추는 중이면 다시 조회하지 않음
     private int _query;                    // 마지막 조회 번호(늦게 끝난 이전 조회 결과는 버림)
-    private HashSet<RowCategory>? _cats;   // 고른 항목들(null = 처음 열 때 기본 : 확인할 건, 없으면 전체)
+    private HashSet<RowCategory>? _cats;   // 결과 화면에서 고른 탭(null = 처음 열 때 기본 : 확인 필요, 없으면 전체)
 
     public DailyCloseLookupView(AppHost host, MainForm shell)
     {
@@ -69,6 +70,7 @@ public sealed class DailyCloseLookupView : UserControl
         _syncing = true;
         try { _from.Value = from.Date; _to.Value = to.Date; }
         finally { _syncing = false; }
+        _rangeNote.Text = "";   // 31일 제한 안내는 그때 한 번만
     }
 
     /// <summary>시작·끝 날짜 하나를 바꾸면 순서와 최대 기간을 맞춘 뒤 다시 조회한다.</summary>
@@ -76,33 +78,44 @@ public sealed class DailyCloseLookupView : UserControl
     {
         if (_syncing) return;
         DateTime f = _from.Value.Date, t = _to.Value.Date;
+        string note = "";
         if (fromChanged)
         {
             if (t < f) t = f;
-            if ((t - f).TotalDays >= MaxDays) t = f.AddDays(MaxDays - 1);
+            if ((t - f).TotalDays >= MaxDays)
+            {
+                t = f.AddDays(MaxDays - 1);
+                note = $"한 번에 {MaxDays}일까지 볼 수 있어 끝 날짜를 {t:M월 d일}로 맞췄어요";
+            }
         }
         else
         {
             if (f > t) f = t;
-            if ((t - f).TotalDays >= MaxDays) f = t.AddDays(-(MaxDays - 1));
+            if ((t - f).TotalDays >= MaxDays)
+            {
+                f = t.AddDays(-(MaxDays - 1));
+                note = $"한 번에 {MaxDays}일까지 볼 수 있어 시작 날짜를 {f:M월 d일}로 맞췄어요";
+            }
         }
         SetRange(f, t);
+        _rangeNote.Text = note;   // SetRange가 지운 뒤에 넣음
+        if (note.Length > 0) _host.Log.Info($"일정산 조회: {note}");
         if (IsHandleCreated) ShowRange();
     }
 
     private FlowLayoutPanel BuildBar()
     {
         var bar = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = new Padding(0) };
-        bar.Controls.Add(BarLabel("기간", new Padding(0, 9, 10, 0)));
+        bar.Controls.Add(BarLabel("기간", new Padding(0, 11, 10, 0)));
 
         // ‹ › : 지금 기간 길이만큼 앞뒤로 옮김(하루면 하루씩)
-        var prev = AppStyle.SecondaryButton(((char)0xE76B).ToString()); prev.Width = 38; prev.Height = 34; prev.Font = AppStyle.IconFont(10f); prev.Margin = new Padding(0, 0, 8, 0);
-        var next = AppStyle.SecondaryButton(((char)0xE76C).ToString()); next.Width = 38; next.Height = 34; next.Font = AppStyle.IconFont(10f); next.Margin = new Padding(8, 0, 0, 0);
+        var prev = AppStyle.SecondaryButton(((char)0xE76B).ToString()); prev.Width = 40; prev.Height = AppStyle.BtnNormal; prev.Font = AppStyle.IconFont(10f); prev.Margin = new Padding(0, 0, 8, 0);
+        var next = AppStyle.SecondaryButton(((char)0xE76C).ToString()); next.Width = 40; next.Height = AppStyle.BtnNormal; next.Font = AppStyle.IconFont(10f); next.Margin = new Padding(8, 0, 0, 0);
         prev.Click += (_, _) => Shift(-1);
         next.Click += (_, _) => Shift(1);
         bar.Controls.Add(prev);
         bar.Controls.Add(_from);
-        bar.Controls.Add(BarLabel("~", new Padding(6, 9, 6, 0)));
+        bar.Controls.Add(BarLabel("~", new Padding(6, 11, 6, 0)));
         bar.Controls.Add(_to);
         bar.Controls.Add(next);
 
@@ -138,113 +151,9 @@ public sealed class DailyCloseLookupView : UserControl
         };
         bar.Controls.Add(latestBtn);
 
-        bar.Controls.Add(BarLabel("상태", new Padding(22, 9, 10, 0)));
-        _status.AutoSize = false; _status.Height = 34; _status.Margin = new Padding(0);
-        _status.TextAlign = ContentAlignment.MiddleLeft;
-        BuildStatusDrop();
-        _status.Click += (_, _) =>
-        {
-            if (_statusDrop.Visible) { _statusDrop.Close(); return; }
-            RefreshStatusCounts();
-            _statusDrop.Show(_status, new Point(0, _status.Height));
-        };
-        UpdateStatusButton();
-        bar.Controls.Add(_status);
+        // 상태 고르기는 없앰 : 결과 화면 표 위 탭(확인 필요/처리함/일치/0원/전체) 하나로 거른다 (UI 점검 2026-12-15)
+        bar.Controls.Add(_rangeNote);
         return bar;
-    }
-
-    /// <summary>
-    /// 상태 여러 개 고르기 (2026-12-13 두 묶음) : "대사 결과" 체크 칸 + "처리" 체크 칸 + [모두 고르기] [모두 풀기].
-    /// 두 묶음을 모두 만족하는 줄만 보임(처리를 하나도 고르지 않으면 처리와 관계없이). 체크하면 바로 표에 반영.
-    /// </summary>
-    private void BuildStatusDrop()
-    {
-        var panel = new FlowLayoutPanel
-        {
-            FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true,
-            BackColor = Color.White, Padding = new Padding(14, 10, 14, 10),
-        };
-        void Group(string title, RowCategory[] cats, int top)
-        {
-            panel.Controls.Add(new Label { Text = title, AutoSize = true, Font = AppStyle.Font(9.5f, true), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, top, 0, 2) });
-            foreach (var c in cats)
-            {
-                var cb = AntdKit.Check(ResultsView.CategoryText(c), 11f); cb.ForeColor = AppStyle.TextPrimary; cb.Margin = new Padding(8, 3, 0, 3);
-                cb.CheckedChanged += (_, _) => OnStatusChecked();
-                _checks[c] = cb;
-                panel.Controls.Add(cb);
-            }
-        }
-        Group("대사 결과", ResultsView.ResultCategories, 0);
-        Group("처리 (확인 필요 건만)", ResultsView.ProcessCategories, 10);
-        var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, WrapContents = false, AutoSize = true, Margin = new Padding(0, 10, 0, 0) };
-        var all = SmallButton("모두 고르기"); all.Margin = new Padding(0, 0, 8, 0);
-        var none = SmallButton("모두 풀기"); none.Margin = new Padding(0);
-        all.Click += (_, _) => SetChecks(ResultsView.AllCategories, notify: true);
-        none.Click += (_, _) => SetChecks([], notify: true);
-        buttons.Controls.Add(all);
-        buttons.Controls.Add(none);
-        panel.Controls.Add(buttons);
-
-        var host = new ToolStripControlHost(panel) { AutoSize = false, Margin = new Padding(0), Padding = new Padding(0) };
-        host.Size = panel.PreferredSize;
-        _statusDrop.Items.Add(host);
-        // 체크 칸을 눌러도 닫히지 않게(바깥을 누르면 닫힘)
-        _statusDrop.Closing += (_, e) => { if (e.CloseReason == ToolStripDropDownCloseReason.ItemClicked) e.Cancel = true; };
-    }
-
-    /// <summary>체크 칸 글자에 지금 결과의 건수를 붙인다.</summary>
-    private void RefreshStatusCounts()
-    {
-        var rv = CurrentResults;
-        foreach (var (c, cb) in _checks)
-            cb.Text = rv is null ? ResultsView.CategoryText(c) : $"{ResultsView.CategoryText(c)}  ({rv.CountOf(c):N0}건)";
-        if (_statusDrop.Items.Count > 0 && _statusDrop.Items[0] is ToolStripControlHost h) h.Size = h.Control.PreferredSize;
-    }
-
-    private void OnStatusChecked()
-    {
-        if (_syncing) return;
-        _cats = [.. _checks.Where(kv => kv.Value.Checked).Select(kv => kv.Key)];
-        UpdateStatusButton();
-        _host.Log.Info($"일정산 조회: 상태 {StatusText()}");
-        if (CurrentResults is { } rv) rv.SetFilter(_cats);
-    }
-
-    private void SetChecks(IEnumerable<RowCategory> cats, bool notify)
-    {
-        var set = cats.ToHashSet();
-        _syncing = true;
-        try { foreach (var (c, cb) in _checks) cb.Checked = set.Contains(c); }
-        finally { _syncing = false; }
-        if (notify) OnStatusChecked();
-        else { _cats = set; UpdateStatusButton(); }
-    }
-
-    private string StatusText()
-    {
-        static string Part(List<RowCategory> picked, int all) => picked.Count switch
-        {
-            0 => "",
-            _ when picked.Count == all => "",
-            1 => ResultsView.CategoryText(picked[0]),
-            _ => $"{ResultsView.CategoryText(picked[0])} 외 {picked.Count - 1}개",
-        };
-        var res = ResultsView.ResultCategories.Where(c => _cats?.Contains(c) == true).ToList();
-        var pro = ResultsView.ProcessCategories.Where(c => _cats?.Contains(c) == true).ToList();
-        if (res.Count == 0) return "고른 상태 없음";
-        var checkOnly = res.Count == 3 && res.All(c => c is RowCategory.금액불일치 or RowCategory.세븐없음 or RowCategory.판매박사없음);
-        if (checkOnly && pro.SequenceEqual([RowCategory.확인전])) return "확인할 건";
-        if (checkOnly && pro.Count == 2 && !pro.Contains(RowCategory.확인전)) return "처리한 건";
-        var a = res.Count == ResultsView.ResultCategories.Length ? "전체" : Part(res, ResultsView.ResultCategories.Length);
-        var b = Part(pro, ResultsView.ProcessCategories.Length);
-        return b.Length == 0 ? a : $"{a} · {b}";
-    }
-
-    private void UpdateStatusButton()
-    {
-        _status.Text = _cats is null ? "확인할 건  ▾" : $"{StatusText()}  ▾";
-        AppStyle.FitWidth(_status, 36, 160);
     }
 
     private static Label BarLabel(string text, Padding margin) => new()
@@ -255,7 +164,7 @@ public sealed class DailyCloseLookupView : UserControl
     private static AntdUI.Button SmallButton(string text)
     {
         var b = AppStyle.SecondaryButton(text);
-        b.AutoSize = false; b.Height = 34; AppStyle.FitWidth(b, 32);
+        b.AutoSize = false; b.Height = AppStyle.BtnNormal; AppStyle.FitWidth(b, 32);
         return b;
     }
 
@@ -269,8 +178,8 @@ public sealed class DailyCloseLookupView : UserControl
 
     private ResultsView? CurrentResults => _body.Controls.OfType<ResultsView>().FirstOrDefault();
 
-    /// <summary>상태 고르기를 결과 화면의 필터와 맞춘다(결과 화면 탭을 눌렀을 때).</summary>
-    private void SyncStatus(IReadOnlySet<RowCategory> cats) => SetChecks(cats, notify: false);
+    /// <summary>결과 화면에서 고른 탭을 기억한다(기간을 바꿔 다시 읽어도 같은 탭으로 보이게).</summary>
+    private void SyncStatus(IReadOnlySet<RowCategory> cats) => _cats = [.. cats];
 
     /// <summary>결과가 있는 가장 최근 날짜(upTo 이후·오늘 이후는 제외). SQLite에서 찾는다.</summary>
     private DateOnly? LatestResultDay(DateOnly? upTo = null)
@@ -311,7 +220,7 @@ public sealed class DailyCloseLookupView : UserControl
         try
         {
             if (days is null)
-                view = Message(from, to, "일정산 결과를 읽지 못했어요.", "자세한 내용은 로그 메뉴에 남겨 두었어요.");
+                view = Message(from, to, "일정산 결과를 읽지 못했어요.", "다시 해 보고, 또 생기면 왼쪽 메뉴 [문제 기록] 화면을 사진 찍어 보내 주세요.");
             else if (days.Count == 0)
                 view = from == to
                     ? Message(from, to, $"{from.Month}월 {from.Day}일 일정산 결과가 없어요.",
@@ -323,7 +232,7 @@ public sealed class DailyCloseLookupView : UserControl
         catch (Exception ex)
         {
             _host.Log.Error("일정산 조회: 화면 만들기", ex);
-            view = Message(from, to, "결과를 보여 주지 못했어요.", "자세한 내용은 로그 메뉴에 남겨 두었어요.");
+            view = Message(from, to, "결과를 보여 주지 못했어요.", "다시 해 보고, 또 생기면 왼쪽 메뉴 [문제 기록] 화면을 사진 찍어 보내 주세요.");
         }
         Show(view);
     }

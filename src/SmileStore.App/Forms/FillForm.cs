@@ -122,9 +122,16 @@ internal sealed class FillForm : Form
     private void ShowError(string message)
     {
         _body.Controls.Clear();
-        _body.Controls.Add(new Label { Dock = DockStyle.Fill, Text = message, Font = AppStyle.Font(11f), ForeColor = AppStyle.TextPrimary });
+        var text = new Label { Dock = DockStyle.Fill, Text = message, Font = AppStyle.Font(11f), ForeColor = AppStyle.TextPrimary };
+        _body.Controls.Add(text);
         _body.Controls.Add(new Label { Dock = DockStyle.Top, Height = 46, Text = _texts.Failed, Font = AppStyle.Font(15f, true), ForeColor = AppStyle.CheckRedText });
-        ClientSize = new Size(640, 300);
+        // 안내 글 줄 수에 맞춰 창 높이를 정하고, 크기도 바꿀 수 있게 (긴 안내가 잘리지 않게, UI 점검 2026-12-15)
+        int w = 640;
+        int textH = TextRenderer.MeasureText(message, text.Font, new Size(w - Padding.Horizontal - 8, 0), TextFormatFlags.WordBreak).Height;
+        FormBorderStyle = FormBorderStyle.Sizable;
+        MinimumSize = Size.Empty;
+        ClientSize = new Size(w, Math.Min(Screen.FromControl(this).WorkingArea.Height - 80, Padding.Vertical + 46 + textH + 24 + 62));
+        MinimumSize = Size;
     }
 
     private static (Color Fill, Color Fore) Colors(FillTone t) => t switch
@@ -160,7 +167,8 @@ internal sealed class FillForm : Form
             AutoSize = true, MaximumSize = new Size(ClientSize.Width - 80, 0), Margin = new Padding(0, 0, 0, 12),
             Font = AppStyle.Font(10.5f), ForeColor = AppStyle.TextSecondary, Text = r.Subtitle,
         });
-        var cards = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 14) };
+        // 창이 좁으면 카드가 다음 줄로 넘어가게
+        var cards = new FlowLayoutPanel { AutoSize = true, WrapContents = true, MaximumSize = new Size(ClientSize.Width - Padding.Horizontal, 0), Margin = new Padding(0, 0, 0, 14) };
         foreach (var c in r.Cards)
         {
             var (fill, fore) = Colors(c.Tone);
@@ -220,12 +228,13 @@ internal sealed class FillForm : Form
 
     private static Control Card(string title, int value, Color fill, Color fore, string? sub = null)
     {
-        var p = new Panel { Width = 136, Height = 104, BackColor = fill, Margin = new Padding(0, 0, 10, 0), Padding = new Padding(14, 10, 10, 8) };
+        // 너비·글씨를 넉넉히 ("배송 수량 그대로" 같은 긴 제목, 두 줄 설명도 잘리지 않게, UI 점검 2026-12-15)
+        var p = new Panel { Width = 160, Height = 126, BackColor = fill, Margin = new Padding(0, 0, 10, 10), Padding = new Padding(12, 10, 8, 8) };
         // Fill을 먼저 넣어야 위·아래 칸을 뺀 나머지를 차지한다
         p.Controls.Add(new Label { Dock = DockStyle.Fill, Text = value.ToString("#,0"), Font = AppStyle.Font(22f, true), ForeColor = fore, BackColor = fill, TextAlign = ContentAlignment.MiddleLeft });
         if (sub is not null)
-            p.Controls.Add(new Label { Dock = DockStyle.Bottom, Height = 18, Text = sub, Font = AppStyle.Font(8.5f), ForeColor = AppStyle.TextSecondary, BackColor = fill });
-        p.Controls.Add(new Label { Dock = DockStyle.Top, Height = 20, Text = title, Font = AppStyle.Font(10f, true), ForeColor = AppStyle.TextSecondary, BackColor = fill });
+            p.Controls.Add(new Label { Dock = DockStyle.Bottom, Height = 36, Text = sub, Font = AppStyle.Font(9.5f), ForeColor = AppStyle.TextSecondary, BackColor = fill });
+        p.Controls.Add(new Label { Dock = DockStyle.Top, Height = 22, Text = title, Font = AppStyle.Font(10f, true), ForeColor = AppStyle.TextSecondary, BackColor = fill });
         return p;
     }
 }
@@ -273,7 +282,7 @@ internal static class StockFillReport
     private static string SkipTodo(string reason) => ShortReason(reason) switch
     {
         "바코드 없음" => "판매박사 상품의 품목코드 칸에 세븐 바코드를 넣어 주세요",
-        "판매박사 상품 연결 없음" => "[품목] 탭에서 판매박사 상품을 연결해 주세요",
+        "판매박사 상품 연결 없음" => "[발주서 품목] 탭에서 판매박사 상품을 연결해 주세요",
         "같은 포탈 상품을 다른 품목이 씀" => "최근 팔린 품목에만 재고를 넣었어요",
         "포탈 상품 목록에 없음" => "바코드가 맞는지 확인해 주세요",
         _ => "",

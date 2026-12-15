@@ -34,6 +34,19 @@ public sealed class HomeEventRepository
         return (long)cmd.ExecuteScalar()!;
     }
 
+    /// <summary>일정 고치기(종류·내용·매달 반복). 날짜(반복 일정은 시작일)는 그대로 둔다.</summary>
+    public void Update(long id, string kind, string content, bool repeatMonthly)
+    {
+        using var conn = _db.OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE home_event SET kind = $k, content = $c, repeat_monthly = $r WHERE id = $id";
+        cmd.Parameters.AddWithValue("$k", kind);
+        cmd.Parameters.AddWithValue("$c", content);
+        cmd.Parameters.AddWithValue("$r", repeatMonthly ? 1 : 0);
+        cmd.Parameters.AddWithValue("$id", id);
+        cmd.ExecuteNonQuery();
+    }
+
     public void Delete(long id)
     {
         using var conn = _db.OpenConnection();

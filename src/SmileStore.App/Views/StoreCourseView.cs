@@ -53,10 +53,10 @@ public sealed class StoreCourseView : UserControl
         head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));          // 제목 (줄어들지 않음)
         head.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));     // 빈칸
         head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));          // 가져오기 버튼 + 그 아래 자료 상태
-        var titleBox = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Anchor = AnchorStyles.Left, Margin = new Padding(0) };
-        titleBox.Controls.Add(new Label { Text = "세븐일레븐 매장의 배송 코스와 발주서를 관리해요", AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 0, 0, 2) });
-        titleBox.Controls.Add(new Label { Text = "발주서 작성", AutoSize = true, Font = AppStyle.PageTitle(), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0) });
-        _pull.Height = 42; AppStyle.FitWidth(_pull, 44); _pull.Anchor = AnchorStyles.Right; _pull.Margin = new Padding(0, 0, 0, 4);
+        // 공통 머리 : 큰 제목 → 그 아래 한 줄 설명 (UI 점검 2026-12-15)
+        var titleBox = AppStyle.PageHead("발주서 작성", "세븐일레븐 매장의 배송 코스와 발주서를 관리해요");
+        titleBox.Anchor = AnchorStyles.Left; titleBox.Margin = new Padding(0);
+        _pull.Height = 42; AppStyle.FitWidth(_pull, 48); _pull.Anchor = AnchorStyles.Right; _pull.Margin = new Padding(0, 0, 0, 4);
         _pull.Click += async (_, _) => await LoadSourceAsync(pullFirst: true);
         head.Controls.Add(titleBox, 0, 0);
         var right = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Anchor = AnchorStyles.Right, Margin = new Padding(12, 0, 0, 0) };
@@ -182,7 +182,7 @@ public sealed class StoreCourseView : UserControl
         catch (Exception ex)
         {
             _host.Log.Error("매장·코스 자료 읽기", ex);
-            var msg = $"판매박사 자료를 읽는 중 문제가 발생했습니다.\n\n{ex.Message}\n\n문제가 계속되면 개발자에게 logs 폴더의 기록을 전달해 주세요.";
+            var msg = "판매박사 자료를 읽는 중 문제가 생겼어요.\n잠시 뒤 [다시 읽기]를 눌러 보세요. 계속되면 개발자에게 알려 주세요 (문제 기록에 남겨 두었어요).";
             if (_catalog is null) ShowMessage(msg, "다시 읽기");
             else Ui.Error(this, msg);
         }
@@ -220,13 +220,16 @@ public sealed class StoreCourseView : UserControl
     private void ShowMessage(string text, string? retry)
     {
         CloseFill();
-        var card = new Card { Width = 620, Height = retry is null ? 120 : 220, Padding = new Padding(24) };
+        // 높이는 글 줄 수에 맞춘다(긴 안내도 잘리지 않게, UI 점검 2026-12-15)
+        var card = new Card { Width = 620, Padding = new Padding(24) };
         var label = new Label { Text = text, Dock = DockStyle.Fill, Font = AppStyle.Font(11f), ForeColor = AppStyle.TextPrimary, TextAlign = ContentAlignment.MiddleCenter };
+        int textH = TextRenderer.MeasureText(text, label.Font, new Size(card.Width - card.Padding.Horizontal - 8, 0), TextFormatFlags.WordBreak).Height;
+        card.Height = card.Padding.Vertical + Math.Max(48, textH + 24) + (retry is null ? 0 : AppStyle.BtnBig + 12);
         card.Controls.Add(label);
         if (retry is not null)
         {
             var b = AppStyle.PineButton(retry);
-            b.Dock = DockStyle.Bottom;
+            b.Dock = DockStyle.Bottom; b.Height = AppStyle.BtnBig;
             b.Click += async (_, _) => await LoadSourceAsync(pullFirst: false);
             card.Controls.Add(b);
         }

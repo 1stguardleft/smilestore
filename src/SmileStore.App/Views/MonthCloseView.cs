@@ -15,6 +15,7 @@ public sealed class MonthCloseView : UserControl
     private readonly Label _monthText = new() { AutoSize = true, Font = AppStyle.Font(15f, true), ForeColor = AppStyle.TextPrimary, Anchor = AnchorStyles.Left, Margin = new Padding(10, 0, 10, 0) };
     private readonly AntdUI.Button _fetch = AppStyle.PineButton("마감 내역 가져오기 (파트너포탈)");
     private readonly Panel _body = new() { Dock = DockStyle.Fill, AutoScroll = true, Margin = new Padding(0) };
+    private readonly AntdUI.Button _next = AppStyle.SecondaryButton("›");   // 이번 달이면 누를 수 없게 (UI 점검 2026-12-15)
 
     // 이번 실행에서 받은 결과 (달 → 일반·주류). 다시 그 달로 오면 바로 보여 준다.
     private readonly Dictionary<DateOnly, (CloseList General, CloseList Liquor, DateTime At)> _cache = new();
@@ -35,13 +36,12 @@ public sealed class MonthCloseView : UserControl
     private void Build()
     {
         var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, BackColor = AppStyle.PageBg };
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 86));
+        // 모든 화면 공통 머리 : 큰 제목 → 그 아래 한 줄 설명 (UI 점검 2026-12-15)
+        var titleBox = AppStyle.PageHead("월정산 수행", "세븐일레븐 파트너포탈의 직납 마감 내역을 달마다 확인해요 (조회만)");
+        titleBox.Anchor = AnchorStyles.Left | AnchorStyles.Top;
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, Math.Max(72, titleBox.PreferredSize.Height + titleBox.Margin.Vertical)));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 68));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-
-        var titleBox = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Anchor = AnchorStyles.Left, Margin = new Padding(0) };
-        titleBox.Controls.Add(new Label { Text = "세븐일레븐 파트너포탈의 직납 마감 내역을 달마다 확인해요 (조회만)", AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 0, 0, 2) });
-        titleBox.Controls.Add(new Label { Text = "월정산 수행", AutoSize = true, Font = AppStyle.PageTitle(), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0) });
         root.Controls.Add(titleBox, 0, 0);
 
         // 정산월 고르기 + 가져오기
@@ -55,12 +55,12 @@ public sealed class MonthCloseView : UserControl
         var prev = AppStyle.SecondaryButton("‹");
         prev.Width = 48; prev.Height = 44; prev.Font = AppStyle.Font(13f, true); prev.Anchor = AnchorStyles.Left; prev.Margin = new Padding(0);
         prev.Click += (_, _) => { _month = _month.AddMonths(-1); ShowMonth(); };
-        var next = AppStyle.SecondaryButton("›");
+        var next = _next;
         next.Width = 48; next.Height = 44; next.Font = AppStyle.Font(13f, true); next.Anchor = AnchorStyles.Left; next.Margin = new Padding(0);
         next.Click += (_, _) =>
         {
             var today = DateOnly.FromDateTime(DateTime.Today);
-            if (_month.AddMonths(1) > new DateOnly(today.Year, today.Month, 1)) return;   // 이번 달까지만
+            if (_month.AddMonths(1) > new DateOnly(today.Year, today.Month, 1)) return;   // 이번 달까지만 (버튼도 꺼 둠)
             _month = _month.AddMonths(1);
             ShowMonth();
         };
@@ -83,6 +83,8 @@ public sealed class MonthCloseView : UserControl
     private void ShowMonth()
     {
         _monthText.Text = $"{_month.Year}년 {_month.Month}월 정산";
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        _next.Enabled = _month < new DateOnly(today.Year, today.Month, 1);   // 이번 달보다 뒤로는 못 감
         if (_cache.TryGetValue(_month, out var c)) ShowResult(c.General, c.Liquor, c.At);
         else ShowEmpty("[마감 내역 가져오기]를 누르면 파트너포탈에서 이 달 마감 내역을 받아 보여 줘요.", AppStyle.TextSecondary);
     }
@@ -120,7 +122,7 @@ public sealed class MonthCloseView : UserControl
         {
             _host.Log.Error("월정산 마감 내역 조회", ex);
             if (_month == month)
-                ShowEmpty($"마감 내역을 가져오는 중 문제가 발생했습니다.\n\n{ex.Message}\n\n문제가 계속되면 개발자에게 logs 폴더의 기록을 전달해 주세요.", AppStyle.CheckRedText);
+                ShowEmpty("마감 내역을 가져오는 중 문제가 생겼어요.\n\n한 번 더 해 보고, 또 생기면 왼쪽 메뉴 [문제 기록] 화면을 사진 찍어 보내 주세요.", AppStyle.CheckRedText);
         }
         finally
         {
@@ -135,8 +137,19 @@ public sealed class MonthCloseView : UserControl
         _shown = null;
         _body.SuspendLayout();
         ClearBody();
-        var card = new Card { Dock = DockStyle.Top, Height = 160, Padding = new Padding(28, 24, 28, 20) };
-        card.Controls.Add(new Label { Dock = DockStyle.Fill, Text = text, Font = AppStyle.Font(11.5f), ForeColor = color });
+        // 글 길이에 맞춰 카드 높이를 정한다(긴 안내도 잘리지 않게)
+        var card = new Card { Dock = DockStyle.Top, Padding = new Padding(28, 24, 28, 20) };
+        var label = new Label { AutoSize = true, Text = text, Font = AppStyle.Font(11.5f), ForeColor = color, Margin = new Padding(0) };
+        card.Controls.Add(label);
+        void FitEmpty(int outer)
+        {
+            int w = Math.Max(240, outer - card.Padding.Horizontal - 8);
+            if (label.MaximumSize.Width == w) return;
+            label.MaximumSize = new Size(w, 0);
+            card.Height = Math.Max(120, label.GetPreferredSize(new Size(w, 0)).Height + card.Padding.Vertical + 4);
+        }
+        FitEmpty(_body.ClientSize.Width);
+        card.Resize += (_, _) => FitEmpty(card.Width);
         _body.Controls.Add(card);
         _body.ResumeLayout();
     }
@@ -153,13 +166,13 @@ public sealed class MonthCloseView : UserControl
         var flow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(0), BackColor = AppStyle.PageBg };
         _shown = (general, liquor, at);
         _shownWidth = _body.ClientSize.Width;
-        int width = Math.Clamp(_body.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - 4, 760, 1200);
+        int width = Math.Clamp(_body.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - 4, 520, 1200);   // 좁은 창에서도 가로 스크롤이 덜 생기게
 
         flow.Controls.Add(GeneralCard(general, width));
         flow.Controls.Add(LiquorCard(liquor, width));
         flow.Controls.Add(new Label
         {
-            AutoSize = true, Margin = new Padding(4, 8, 0, 0), Font = AppStyle.Font(9.5f), ForeColor = AppStyle.Faint,
+            AutoSize = true, Margin = new Padding(4, 8, 0, 0), Font = AppStyle.Font(10f), ForeColor = AppStyle.Faint,
             Text = $"파트너포탈 직납 마감 내역 · {at:M/d HH:mm} 받음 · 조회만 했어요",
         });
         _body.Controls.Add(flow);
@@ -268,10 +281,14 @@ public sealed class MonthCloseView : UserControl
 
     private static Control Stat(string title, decimal value, string? sub, Color fill, Color fore)
     {
-        var p = new Panel { Width = 214, Height = 104, BackColor = fill, Margin = new Padding(0, 0, 12, 8), Padding = new Padding(16, 12, 12, 10) };
-        p.Controls.Add(new Label { Dock = DockStyle.Fill, Text = $"{value:#,0}원", Font = AppStyle.Font(17f, true), ForeColor = fore, BackColor = fill, TextAlign = ContentAlignment.MiddleLeft });
+        // 금액이 커도 잘리지 않게 글 폭을 재서 칸을 넓힌다 (UI 점검 2026-12-15)
+        var text = $"{value:#,0}원";
+        var valueFont = AppStyle.Font(17f, true);
+        int need = Math.Max(TextRenderer.MeasureText(text, valueFont).Width, TextRenderer.MeasureText(title, AppStyle.Font(10f, true)).Width);
+        var p = new Panel { Width = Math.Max(214, need + 16 + 12 + 8), Height = 108, BackColor = fill, Margin = new Padding(0, 0, 12, 8), Padding = new Padding(16, 12, 12, 10) };
+        p.Controls.Add(new Label { Dock = DockStyle.Fill, Text = text, Font = valueFont, ForeColor = fore, BackColor = fill, TextAlign = ContentAlignment.MiddleLeft });
         if (sub is not null)
-            p.Controls.Add(new Label { Dock = DockStyle.Bottom, Height = 18, Text = sub, Font = AppStyle.Font(8.5f), ForeColor = AppStyle.TextSecondary, BackColor = fill });
+            p.Controls.Add(new Label { Dock = DockStyle.Bottom, Height = 20, Text = sub, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, BackColor = fill });
         p.Controls.Add(new Label { Dock = DockStyle.Top, Height = 22, Text = title, Font = AppStyle.Font(10f, true), ForeColor = AppStyle.TextSecondary, BackColor = fill });
         return p;
     }

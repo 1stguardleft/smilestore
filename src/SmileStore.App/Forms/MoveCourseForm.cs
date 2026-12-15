@@ -47,7 +47,18 @@ internal sealed class MoveCourseForm : Form
         grid.Controls.Add(_day, 1, 2);
 
         var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 48, FlowDirection = FlowDirection.RightToLeft };
-        var ok = AppStyle.PineButton("옮기기"); ok.Width = 110; ok.Height = 42; ok.DialogResult = DialogResult.OK;
+        var ok = AppStyle.PineButton("옮기기"); ok.Width = 110; ok.Height = 42;
+        // 지금 코스와 같은 곳을 고르면 아무 일도 안 일어나므로 알려 주고 창을 그대로 둔다 (UI 점검 2026-12-15)
+        ok.Click += (_, _) =>
+        {
+            if (Driver.Id == currentDriver.Id && Day == currentDay)
+            {
+                Ui.Info(this, "지금 있는 코스와 같은 코스예요.\n다른 기사나 다른 요일을 골라 주세요.");
+                return;
+            }
+            DialogResult = DialogResult.OK;
+            Close();
+        };
         var cancel = AppStyle.SecondaryButton("취소"); cancel.Width = 90; cancel.Height = 42; cancel.DialogResult = DialogResult.Cancel;
         bar.Controls.Add(ok);
         bar.Controls.Add(cancel);

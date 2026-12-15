@@ -17,7 +17,8 @@ internal sealed class PanSlipHistoryForm : Form
     private readonly DateBox _to = new(10.5f);
     private readonly DataGridView _slips = NewGrid();
     private readonly DataGridView _attempts = NewGrid();
-    private readonly Label _summary = new() { AutoSize = true, Font = AppStyle.Font(10.5f, true), ForeColor = AppStyle.TextPrimary, Margin = new Padding(16, 10, 0, 0) };
+    // 요약이 길면 두 줄로 (UI 점검 2026-12-15)
+    private readonly Label _summary = new() { AutoSize = true, MaximumSize = new Size(640, 0), Font = AppStyle.Font(10.5f, true), ForeColor = AppStyle.TextPrimary, Margin = new Padding(16, 4, 0, 0) };
 
     public PanSlipHistoryForm(PanSlipInsertRepository repo, AppLog log)
     {
@@ -58,7 +59,7 @@ internal sealed class PanSlipHistoryForm : Form
 
         var hint = new Label
         {
-            Dock = DockStyle.Bottom, Height = 30, Font = AppStyle.Small(), ForeColor = AppStyle.TextSecondary, TextAlign = ContentAlignment.MiddleLeft,
+            Dock = DockStyle.Bottom, Height = 50, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, TextAlign = ContentAlignment.MiddleLeft,   // 좁으면 두 줄로
             Text = "'지금 상태'는 그 날짜·코스의 판매박사 전표 미리 보기를 마지막으로 열었을 때 확인한 것이에요. 판매박사에서 지운 전표는 미리 보기를 다시 열면 '지워짐'으로 바뀌어요.",
         };
         var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 54, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(0, 8, 0, 0) };
@@ -114,7 +115,7 @@ internal sealed class PanSlipHistoryForm : Form
         catch (Exception ex)
         {
             _log.Error("판매박사 전송 이력 읽기", ex);
-            Ui.Error(this, $"전송 이력을 읽지 못했어요.\n\n{ex.Message}\n\n문제가 계속되면 개발자에게 logs 폴더의 기록을 전달해 주세요.");
+            Ui.Error(this, "전송 이력을 읽지 못했어요.\n잠시 뒤 [조회]를 다시 눌러 보세요. 계속되면 개발자에게 알려 주세요 (문제 기록에 남겨 두었어요).");
         }
     }
 
@@ -136,6 +137,9 @@ internal sealed class PanSlipHistoryForm : Form
         g.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
         g.MultiSelect = false;
         g.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+        // 긴 글(내용·넣은 곳)은 잘리지 않고 줄을 바꿔 보이게 (UI 점검 2026-12-15)
+        g.DefaultCellStyle.WrapMode = DataGridViewTriState.True;
+        g.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.AllCells;
         return g;
     }
 

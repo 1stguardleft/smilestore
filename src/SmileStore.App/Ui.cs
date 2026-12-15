@@ -35,43 +35,82 @@ internal static class Ui
         return AntdUI.Modal.open(cfg) == DialogResult.OK;
     }
 
+    /// <summary>고르기 창 버튼 종류 : 보통(흰색) / 권장(초록) / 위험(빨강, 지우기·데이터 바꾸기).</summary>
+    public enum ChoiceKind { Normal, Recommended, Danger }
+
+    /// <summary>고르기 창 버튼 하나.</summary>
+    public readonly record struct Choice(string Text, ChoiceKind Kind = ChoiceKind.Normal);
+
     /// <summary>
-    /// 버튼 여러 개 중 고르기. 고른 버튼 순서(0부터)를 돌려주고, 창을 닫거나 [취소]면 -1.
-    /// 마지막 버튼이 [취소] 역할(Esc). 버튼은 같은 너비.
+    /// 버튼 여러 개 중 고르기(옛 모양 호환). 마지막 버튼이 [취소] 역할, 나머지는 권장(초록).
+    /// 새 코드는 제목·버튼 종류를 받는 아래 함수를 쓴다.
     /// </summary>
     public static int Choose(IWin32Window? owner, string msg, params string[] buttons)
+        => Choose(owner, Title, msg, buttons[^1],
+            buttons[..^1].Select(b => new Choice(b, ChoiceKind.Recommended)).ToArray());
+
+    /// <summary>
+    /// 고르기 창(UI 점검 2026-12-15). 제목에 질문 요지, 위험한 선택지는 빨강, 처음 포커스와 Esc·Enter 기본은 [취소].
+    /// 고른 선택지 순서(0부터)를 돌려주고, [취소]·창 닫기면 -1.
+    /// 크기는 모두 픽셀 고정(글꼴도 픽셀 고정이라 화면 배율과 관계없이 비율이 같음, AppStyle.Font).
+    /// </summary>
+    public static int Choose(IWin32Window? owner, string title, string msg, string cancelText, params Choice[] choices)
     {
         using var f = new Form
         {
-            Text = Title, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false,
+            Text = string.IsNullOrWhiteSpace(title) ? Title : title,
+            FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false,
             StartPosition = FormStartPosition.CenterParent, ShowInTaskbar = false, BackColor = Color.White,
             Font = AppStyle.Font(11f), AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
         };
         if (AppStyle.AppIcon is { } icon) f.Icon = icon;
-        // 여백은 root 안쪽에 둔다(Form.Padding은 도킹하지 않은 컨트롤에 안 먹어 글·버튼이 왼쪽 끝에 붙었음, 2026-12-13)
-        var root = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(28, 22, 28, 20) };
-        var text = new Label { Text = msg, AutoSize = true, MaximumSize = new Size(f.LogicalToDeviceUnits(520), 0), Margin = new Padding(0, 0, 0, 18) };
-        root.Controls.Add(text);
-        var bar = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+        // 여백은 root 안쪽에 둔다(Form.Padding은 도킹하지 않은 컨트롤에 안 먹음, 2026-12-13)
+        var root = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(28, 24, 28, 22) };
+        // 첫 줄은 질문(굵게), 나머지는 설명
+        var lines = msg.Split('\n', 2);
+        var head = new Label { Text = lines[0], AutoSize = true, MaximumSize = new Size(560, 0), Font = AppStyle.Font(12.5f, true), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0, 0, 0, 10) };
+        root.Controls.Add(head);
+        if (lines.Length > 1 && lines[1].Trim().Length > 0)
+            root.Controls.Add(new Label { Text = lines[1].Trim('\n'), AutoSize = true, MaximumSize = new Size(560, 0), Font = AppStyle.Font(11f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 0, 0, 6) });
+
+        var bar = new FlowLayoutPanel { AutoSize = true, WrapContents = false, FlowDirection = FlowDirection.LeftToRight, Margin = new Padding(0, 16, 0, 0) };
         int result = -1;
-        for (int i = 0; i < buttons.Length; i++)
+        var cancel = AppStyle.SecondaryButton(cancelText);
+        cancel.Font = AppStyle.Font(11f);
+        cancel.Click += (_, _) => { result = -1; f.Close(); };
+        for (int i = 0; i < choices.Length; i++)
         {
             int index = i;
-            var b = i == buttons.Length - 1 ? AppStyle.SecondaryButton(buttons[i]) : AppStyle.PineButton(buttons[i]);
-            b.Height = 44; b.Width = f.LogicalToDeviceUnits(150); b.Margin = new Padding(i == 0 ? 0 : 8, 0, 0, 0);
-            b.Click += (_, _) => { result = index == buttons.Length - 1 ? -1 : index; f.Close(); };
+            var c = choices[i];
+            var b = c.Kind switch
+            {
+                ChoiceKind.Danger => AppStyle.DangerButton(c.Text),
+                ChoiceKind.Recommended => AppStyle.PineButton(c.Text),
+                _ => AppStyle.SecondaryButton(c.Text),
+            };
+            b.Font = AppStyle.Font(11f, c.Kind != ChoiceKind.Normal);
+            b.Height = 44; AppStyle.FitWidth(b, 40, 120); b.Margin = new Padding(8, 0, 0, 0);
+            b.Click += (_, _) => { result = index; f.Close(); };
             bar.Controls.Add(b);
         }
+        cancel.Height = 44; AppStyle.FitWidth(cancel, 40, 100); cancel.Margin = new Padding(8, 0, 0, 0);
+        bar.Controls.Add(cancel);   // [취소]는 맨 오른쪽(윈도우 관례), 처음 포커스
         root.Controls.Add(bar);
-        // 버튼 묶음은 가운데 : 글이 더 넓으면 남는 너비의 절반만큼 왼쪽을 띄운다
-        int gap = text.PreferredSize.Width - bar.PreferredSize.Width;
-        if (gap > 0) bar.Margin = new Padding(gap / 2, 0, 0, 0);
+        // 버튼 묶음은 오른쪽 정렬 : 글이 더 넓으면 남는 너비만큼 왼쪽을 띄운다
+        int textW = root.Controls.Cast<Control>().Where(c => c != bar).Max(c => c.PreferredSize.Width);
+        int gap = textW - bar.PreferredSize.Width;
+        if (gap > 0) bar.Margin = new Padding(gap, 16, 0, 0);
         f.Controls.Add(root);
         f.KeyPreview = true;
-        f.KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) f.Close(); };
+        f.KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) { result = -1; f.Close(); } };
+        f.Shown += (_, _) => cancel.Focus();   // 잘못 Enter를 눌러도 아무 일 없게
         f.ShowDialog(FormOf(owner) ?? owner);
         return result;
     }
+
+    /// <summary>되돌리기 어려운 일(지우기·데이터 바꾸기) 확인 : 빨간 실행 버튼 + [취소](기본). 고르면 true.</summary>
+    public static bool ConfirmDanger(IWin32Window? owner, string title, string msg, string okText, string cancelText = "취소")
+        => Choose(owner, title, msg, cancelText, new Choice(okText, ChoiceKind.Danger)) == 0;
 
     private static void Show(IWin32Window? owner, string msg, AntdUI.TType icon, MessageBoxIcon fallback)
     {
@@ -125,8 +164,8 @@ internal static class Ui
         {
             log?.Error($"[{actionName}] 오류", ex);
             Error(owner,
-                $"{actionName} 중 문제가 발생했습니다.\n\n{ex.Message}\n\n" +
-                "문제가 계속되면 개발자에게 logs 폴더의 기록을 전달해 주세요.");
+                $"{actionName} 중 문제가 생겼어요.\n\n" +
+                "한 번 더 해 보고, 또 생기면 왼쪽 메뉴 [문제 기록] 화면을 사진 찍어 보내 주세요.");
         }
         return false;
     }

@@ -14,7 +14,8 @@ namespace SmileStore.App.Views;
 
 /// <summary>
 /// 일정산 준비·실행 화면(사용자 제공 아티팩트 디자인 기준).
-/// 제목 → ① 정산할 날짜(+정산 기간 표) → ② 시작 전 확인 → ③ 자료 확인 → 진행 순서 → 실행 버튼 (UI 정리안 2026-12-11).
+/// 제목(오른쪽에 실행 버튼) → ① 기준 출고일(+정산 기간 표) → ② 시작 전 확인 → ③ 자료 확인 → 진행 순서 (UI 정리안 2026-12-11).
+/// UI 점검 2026-12-15 : 실행 버튼을 맨 아래에서 제목 줄 오른쪽으로 올림(스크롤 없이 보이게).
 /// 판매박사 전표는 DB, 세븐 입고/반품은 파트너포탈 자동. (엑셀 직접 넣기 링크는 2026-12-06 사용자 요청으로 화면에서 없앰. 읽기 코드는 남겨 둠)
 /// 레이아웃은 FlowLayoutPanel/Dock Top + 카드별 2x2 TableLayoutPanel(Anchor=Right) 등 검증된 패턴만 사용.
 /// 2026-12-11 : 카드·날짜 고르기·버튼·상태 배지·체크를 AntdUI로 바꿈(AntdKit). 진행 단계(RunProgress)와 안내 창(Ui)은 그대로.
@@ -33,16 +34,18 @@ public sealed class DailyCloseView : UserControl
     };
     private DateTime _lastDate;
     private readonly Label _dateBig = new() { AutoSize = true, Font = AppStyle.Font(24f, true), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0) };
-    // 정산 기간 표 : 판매박사 출고일 · 세븐 입고일 · 정산하는 날(실행 뒤에는 정산 대상일)
+    // 정산 기간 표 : 판매박사 출고일 · 세븐 입고일 · 정산일(실행 뒤에는 기준 출고일)
     private readonly PeriodTable _period = new();
     private bool _running;
     private readonly AntdUI.Tag _panState = AntdKit.Tag();
     private readonly AntdUI.Tag _sevState = AntdKit.Tag();
-    private readonly Label _panMeta = new() { AutoSize = true, Font = AppStyle.Font(9.5f), ForeColor = AppStyle.Faint, Margin = new Padding(0) };
-    private readonly Label _sevMeta = new() { AutoSize = true, Font = AppStyle.Font(9.5f), ForeColor = AppStyle.Faint, Margin = new Padding(0) };
-    private readonly AntdUI.Button _connTest = AntdKit.Secondary("연결 테스트");
+    private readonly Label _panMeta = new() { AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0) };
+    private readonly Label _sevMeta = new() { AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0) };
+    // 예전 이름 "연결 테스트" : 실제로는 포탈 자료를 30초~1분 받아 엑셀로 저장하므로 하는 일 그대로 이름을 바꿈(UI 점검 2026-12-15)
+    private readonly AntdUI.Button _connTest = AntdKit.Secondary("세븐 자료 미리 받기");
 
-    private readonly Label _bottomHint = new() { AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary };
+    // 실행 버튼 아래 한 줄 : 날짜 안내, 실행 중 진행 상황·결과
+    private readonly Label _bottomHint = new() { AutoSize = true, Font = AppStyle.Font(10.5f), ForeColor = AppStyle.TextSecondary, TextAlign = ContentAlignment.MiddleRight };
     private readonly AntdUI.Button _run = AntdKit.Primary("일정산 실행");
 
     private bool _useExcel;
@@ -50,7 +53,7 @@ public sealed class DailyCloseView : UserControl
     // 진행 상태 카드의 단계 번호
     private const int StepPull = 0, StepPan = 1, StepSev = 2, StepClose = 3, StepDetail = 4;
     private readonly RunProgress _progress = new(
-        ["판매박사 서버 접속", "판매박사 전표 읽기", "세븐일레븐 자료 내려받기", "대사 · 결과 저장", "확인 필요 건 품목 저장"]) { Margin = new Padding(0, 0, 0, 14) };
+        ["판매박사 서버 접속", "판매박사 전표 읽기", "세븐일레븐 자료 내려받기", "맞춰 보기 · 결과 저장", "확인 필요 건 품목 저장"]) { Margin = new Padding(0, 0, 0, 14) };
 
     public DailyCloseView(AppHost host, MainForm shell)
     {
@@ -58,7 +61,7 @@ public sealed class DailyCloseView : UserControl
         _host = host;
         _shell = shell;
         BackColor = AppStyle.PageBg;
-        // 정산 대상일 = 기준 출고일(사용자가 고름). 오늘 전표는 아직 다 안 들어왔으므로 어제까지만 고를 수 있다
+        // 기준 출고일(사용자가 고름). 오늘 전표는 아직 다 안 들어왔으므로 어제까지만 고를 수 있다
         _date.MaxDate = DateTime.Today.AddDays(-1);
         _date.Value = _lastDate = DailyCloseService.DefaultTargetDate().ToDateTime(TimeOnly.MinValue);
         _useExcel = false; // 기본은 자동(DB·포탈). 자동이 안 되면 링크로 엑셀 전환.
@@ -81,13 +84,12 @@ public sealed class DailyCloseView : UserControl
     {
         var root = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, Padding = new Padding(0) };
 
-        // 위에서 아래로 ① 날짜 → ② 시작 전 확인 → ③ 자료 확인 → 진행 순서 → 실행 (UI 정리안 2026-12-11)
+        // 위에서 아래로 제목(+실행 버튼) → ① 날짜 → ② 시작 전 확인 → ③ 자료 확인 → 진행 순서
         root.Controls.Add(BuildHeader());
         root.Controls.Add(BuildDateCard());
         root.Controls.Add(BuildReminder());
         root.Controls.Add(BuildSourcesCard());
         root.Controls.Add(_progress);   // 실행 전에는 진행 순서를, 실행 중·후에는 단계별 상태를 보여 줌
-        root.Controls.Add(BuildBottomBar());
 
         // 화면 폭에 맞춰 늘어나되 MaxW를 넘지 않게
         void Fit()
@@ -102,15 +104,39 @@ public sealed class DailyCloseView : UserControl
         Controls.Add(root);
     }
 
-    private static Control BuildHeader()
+    /// <summary>
+    /// 머리 : 왼쪽 제목 → 설명(AppStyle.PageHead), 오른쪽 [일정산 실행] 큰 버튼, 그 아래 한 줄 안내(진행 상황).
+    /// (UI 점검 2026-12-15 : 실행 버튼이 맨 아래라 1536×864 화면에서 스크롤해야 보였음)
+    /// </summary>
+    private Control BuildHeader()
     {
-        var flow = new FlowLayoutPanel { Height = 70, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(0, 0, 0, 8) };
-        flow.Controls.Add(new Label { Text = "세븐일레븐 입고와 판매박사 전표를 맞춰 봐요", AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 0, 0, 2) });
-        flow.Controls.Add(new Label { Text = "일정산 수행", AutoSize = true, Font = AppStyle.PageTitle(), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0) });
-        return flow;
+        var grid = new TableLayoutPanel { Height = 104, ColumnCount = 2, RowCount = 2, Margin = new Padding(0, 0, 0, 8) };
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+        var head = AppStyle.PageHead("일정산 수행", "세븐일레븐 입고와 판매박사 전표를 맞춰 봐요");
+        head.Anchor = AnchorStyles.Left | AnchorStyles.Top;
+        head.Margin = new Padding(0);
+        grid.Controls.Add(head, 0, 0);
+
+        _run.IconSvg = PlaySvg;
+        _run.AutoSize = false; _run.Size = new Size(220, AppStyle.BtnBig); _run.Font = AppStyle.Font(13f, true);
+        _run.Anchor = AnchorStyles.Right | AnchorStyles.Top; _run.Margin = new Padding(12, 4, 0, 0);
+        grid.Controls.Add(_run, 1, 0);
+
+        _bottomHint.Text = ""; // 날짜 안내, 실행 중 진행 상황·결과를 보여 준다
+        _bottomHint.Anchor = AnchorStyles.Right | AnchorStyles.Top;
+        _bottomHint.Margin = new Padding(0, 6, 0, 0);
+        grid.Controls.Add(_bottomHint, 0, 1);
+        grid.SetColumnSpan(_bottomHint, 2);
+        // 안내가 길어도 화면 밖으로 나가지 않게 줄을 바꿈
+        grid.SizeChanged += (_, _) => _bottomHint.MaximumSize = new Size(Math.Max(200, grid.Width - 8), 0);
+        return grid;
     }
 
-    /// <summary>① 정산할 날짜 : 큰 날짜 + 이동 버튼, 아래에 정산 기간 표(판매박사 출고일 · 세븐 입고일 · 정산하는 날).</summary>
+    /// <summary>① 기준 출고일 : 큰 날짜 + 이동 버튼, 아래에 정산 기간 표(판매박사 출고일 · 세븐 입고일 · 정산일).</summary>
     private Control BuildDateCard()
     {
         var card = AntdKit.Card(178, new Padding(22, 16, 22, 18));
@@ -124,7 +150,7 @@ public sealed class DailyCloseView : UserControl
         grid.Controls.Add(new StepBadge(1) { Anchor = AnchorStyles.Left }, 0, 0);
 
         var left = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Anchor = AnchorStyles.Left, Margin = new Padding(0) };
-        left.Controls.Add(new Label { Text = "정산할 날짜 (기본은 어제)", AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(2, 0, 0, 0) });
+        left.Controls.Add(new Label { Text = "기준 출고일 (기본은 어제)", AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(2, 0, 0, 0) });
         left.Controls.Add(_dateBig);
         grid.Controls.Add(left, 1, 0);
 
@@ -148,29 +174,34 @@ public sealed class DailyCloseView : UserControl
         return card;
     }
 
-    /// <summary>② 시작 전 확인 : 체크 항목 모양의 안내(실행을 막지는 않음).</summary>
+    /// <summary>
+    /// ② 시작 전 확인 : 실행 전에 한 번 떠올리도록 하는 안내 글(실행을 막지 않음).
+    /// (UI 점검 2026-12-15 : 예전 체크 칸은 눌러도 아무 데도 쓰이지 않아 헷갈려서 글로 바꿈)
+    /// </summary>
     private Control BuildReminder()
     {
-        var card = AntdKit.Card(96, new Padding(22, 14, 22, 12));
+        var card = AntdKit.Card(86, new Padding(22, 12, 22, 10));   // 스크롤이 생기지 않게 낮춤(2026-12-15)
         var grid = AntdKit.CardLayout(2, 2);
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 46));
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));   // AntdUI 체크는 글자보다 키가 커서 칸을 넉넉히
+        grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         var badge = new StepBadge(2) { Anchor = AnchorStyles.Left };
         grid.Controls.Add(badge, 0, 0);
         grid.SetRowSpan(badge, 2);
-        var check = new AntdUI.Checkbox
+        var ask = new Label
         {
-            Text = "메인 PC 판매박사 전표를 먼저 고쳐 두었어요", AutoSize = true, Anchor = AnchorStyles.Left | AnchorStyles.Bottom,
-            Font = AppStyle.Font(11.5f, true), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0), Cursor = Cursors.Hand,
+            Text = "실행 전에 확인해 주세요 : 메인 PC 판매박사 전표를 거래명세서대로 고쳐 두었나요?", AutoSize = true,
+            Anchor = AnchorStyles.Left | AnchorStyles.Top, Font = AppStyle.Font(11.5f, true), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0, 2, 0, 4),
         };
-        grid.Controls.Add(check, 1, 0);
-        grid.Controls.Add(new Label
+        grid.Controls.Add(ask, 1, 0);
+        var why = new Label
         {
-            Text = "수정된 거래명세서대로 고친 다음에 정산해야 결과가 맞아요.", Dock = DockStyle.Fill, TextAlign = ContentAlignment.TopLeft,
-            AutoEllipsis = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Padding = new Padding(28, 2, 0, 0), Margin = new Padding(0),
-        }, 1, 1);
+            Text = "고친 다음에 정산해야 결과가 맞아요.", AutoSize = true, Anchor = AnchorStyles.Left | AnchorStyles.Top,
+            Font = AppStyle.Font(10.5f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0),
+        };
+        grid.Controls.Add(why, 1, 1);
+        grid.SizeChanged += (_, _) => ask.MaximumSize = new Size(Math.Max(200, grid.Width - 50), 0);
         card.Controls.Add(grid);
         return card;
     }
@@ -178,7 +209,8 @@ public sealed class DailyCloseView : UserControl
     /// <summary>③ 자료 확인 : 판매박사 전표 · 세븐 입고·반품 두 줄(상태 배지, 연결 테스트).</summary>
     private Control BuildSourcesCard()
     {
-        var card = AntdKit.Card(228, new Padding(22, 14, 22, 8));
+        // 설명·메타 줄이 글 높이대로 늘어나므로(잘리지 않게) 카드 높이를 넉넉히
+        var card = AntdKit.Card(250, new Padding(22, 12, 22, 6));   // 1920×1080에서 스크롤이 생겨 낮춤(2026-12-15)
         var grid = AntdKit.CardLayout(2, 4);
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 46));
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -194,11 +226,11 @@ public sealed class DailyCloseView : UserControl
         grid.Controls.Add(head, 1, 0);
 
         grid.Controls.Add(SourceRow("판매박사 전표",
-            "판매박사 서버에서 그달 1일부터 정산할 날짜까지 세븐일레븐 전표를 바로 읽어요. 서버에 접속하지 못하면 그때 비상 방법을 물어요.",
+            "그달 1일부터 기준 출고일까지 세븐일레븐 전표를 판매박사 서버에서 읽어요.",
             _panMeta, _panState, null), 1, 1);
         grid.Controls.Add(new Panel { Dock = DockStyle.Fill, BackColor = AppStyle.Divider, Margin = new Padding(0) }, 1, 2);
         grid.Controls.Add(SourceRow("세븐일레븐 입고 · 반품",
-            "파트너포탈 [직납 입고 내역 조정]에서 그달 1일부터 오늘까지(그달 말일까지) 입고 · 반품을 내려받아요.",
+            "그달 1일부터 오늘(정산일)까지 입고 · 반품을 파트너포탈에서 받아요.",
             _sevMeta, _sevState, _connTest), 1, 3);
 
         card.Controls.Add(grid);
@@ -209,21 +241,31 @@ public sealed class DailyCloseView : UserControl
     {
         var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 3, Margin = new Padding(0), Padding = new Padding(0, 8, 0, 8), BackColor = AppStyle.CardBg };
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));   // 연결 테스트
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));   // 세븐 자료 미리 받기
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));   // 상태 배지
-        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
-        grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
+        // 줄 높이는 글 높이대로(UI 점검 2026-12-15 : 고정 높이라 글 아랫부분·밑줄 글자가 잘렸음)
+        grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        grid.Controls.Add(new Label { Text = title, AutoSize = true, Font = AppStyle.Font(12f, true), ForeColor = AppStyle.TextPrimary, Anchor = AnchorStyles.Left, Margin = new Padding(0) }, 0, 0);
-        grid.Controls.Add(new Label { Text = desc, Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0) }, 0, 1);
+        grid.Controls.Add(new Label { Text = title, AutoSize = true, Font = AppStyle.Font(12f, true), ForeColor = AppStyle.TextPrimary, Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 0, 4) }, 0, 0);
+        var descLabel = new Label { Text = desc, AutoSize = true, Anchor = AnchorStyles.Left | AnchorStyles.Top, Font = AppStyle.Font(10.5f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 0, 0, 4) };
+        grid.Controls.Add(descLabel, 0, 1);
         meta.Anchor = AnchorStyles.Left | AnchorStyles.Top;
-        meta.Margin = new Padding(0, 2, 0, 0);
+        meta.Margin = new Padding(0, 0, 0, 2);
         grid.Controls.Add(meta, 0, 2);
+        // 글이 길면 잘라 내지 않고 줄을 바꿈(오른쪽 버튼·배지 자리를 뺀 폭)
+        grid.SizeChanged += (_, _) =>
+        {
+            int w = Math.Max(200, grid.Width - (action is null ? 140 : 340));
+            descLabel.MaximumSize = new Size(w, 0);
+            meta.MaximumSize = new Size(w, 0);
+        };
 
         if (action is not null)
         {
-            action.AutoSize = false; action.Size = new Size(120, 40); action.Anchor = AnchorStyles.Right; action.Margin = new Padding(12, 0, 0, 0);
+            action.AutoSize = false; action.Height = AppStyle.BtnNormal; AppStyle.FitWidth(action, 36, 120);
+            action.Anchor = AnchorStyles.Right; action.Margin = new Padding(12, 0, 0, 0);
             grid.Controls.Add(action, 1, 0);
             grid.SetRowSpan(action, 3);
         }
@@ -234,26 +276,7 @@ public sealed class DailyCloseView : UserControl
         return grid;
     }
 
-    private Control BuildBottomBar()
-    {
-        var grid = new TableLayoutPanel { Height = 76, ColumnCount = 2, RowCount = 1, Margin = new Padding(0, 0, 0, 0) };
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-
-        var left = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Anchor = AnchorStyles.Left, Margin = new Padding(2, 0, 0, 0) };
-        _bottomHint.Text = ""; // 날짜 안내, 실행 중 진행 상황·결과를 보여 준다
-        _bottomHint.Margin = new Padding(0, 0, 0, 6);
-        left.Controls.Add(_bottomHint);
-        grid.Controls.Add(left, 0, 0);
-
-        _run.IconSvg = PlaySvg;
-        _run.AutoSize = false; _run.Size = new Size(230, 56); _run.Font = AppStyle.Font(13f, true); _run.Anchor = AnchorStyles.Right; _run.Margin = new Padding(0);
-        grid.Controls.Add(_run, 1, 0);
-        return grid;
-    }
-
-    /// <summary>고른 정산 대상일(날짜만). 값이 비어 있으면 직전에 고른 날짜.</summary>
+    /// <summary>고른 기준 출고일(날짜만). 값이 비어 있으면 직전에 고른 날짜.</summary>
     private DateTime SelectedDate => (_date.Value ?? _lastDate).Date;
 
     /// <summary>고를 수 있는 마지막 날(어제).</summary>
@@ -270,18 +293,18 @@ public sealed class DailyCloseView : UserControl
         // 고른 날짜가 곧 기준 출고일. 그 날 전표가 없으면 실행할 때 마지막 전표 날로 바꿀지 묻는다
         var p = ExpectedPeriod(d);
         var today = DateOnly.FromDateTime(DateTime.Today);
-        _period.Set(0, "판매박사 출고일", $"{p.PanFrom:M/d} ~ {p.PanTo:M/d}");
-        _period.Set(1, "세븐 입고일", $"{p.SevFrom:M/d} ~ {p.SevTo:M/d}");
-        _period.Set(2, "정산하는 날", $"{today:M/d} ({DowText(today)}) 오늘");
-        if (!_running) _bottomHint.Text = $"{d.Month}월 {d.Day}일 기준으로 정산해요. 끝나면 결과 화면이 열려요.";
+        _period.Set(0, "판매박사 출고일", $"{p.PanFrom:M월 d일} ~ {p.PanTo:M월 d일}");
+        _period.Set(1, "세븐 입고일", $"{p.SevFrom:M월 d일} ~ {p.SevTo:M월 d일}");
+        _period.Set(2, "정산일", $"{today:M월 d일} ({DowText(today)}) 오늘");
+        if (!_running) _bottomHint.Text = $"기준 출고일 {d.Month}월 {d.Day}일로 정산해요. 끝나면 결과 화면이 열려요.";
     }
 
     /// <summary>실행 뒤 실제 정산 기간으로 표를 채운다(마지막 전표 날로 바꿨을 수 있음).</summary>
     private void ShowPeriod(ClosePeriod p)
     {
-        _period.Set(0, "판매박사 출고일", $"{p.PanFrom:M/d} ~ {p.PanTo:M/d}");
-        _period.Set(1, "세븐 입고일", $"{p.SevFrom:M/d} ~ {p.SevTo:M/d}");
-        _period.Set(2, "정산 대상일", $"{p.BaseShipDate:M/d} ({DowText(p.BaseShipDate)})");
+        _period.Set(0, "판매박사 출고일", $"{p.PanFrom:M월 d일} ~ {p.PanTo:M월 d일}");
+        _period.Set(1, "세븐 입고일", $"{p.SevFrom:M월 d일} ~ {p.SevTo:M월 d일}");
+        _period.Set(2, "기준 출고일", $"{p.BaseShipDate:M월 d일} ({DowText(p.BaseShipDate)})");
     }
 
     private static string DowText(DateOnly d) => d.DayOfWeek switch
@@ -321,7 +344,7 @@ public sealed class DailyCloseView : UserControl
     private sealed class PeriodTable : Control
     {
         private readonly (string Caption, string Value)[] _cells = [("", ""), ("", ""), ("", "")];
-        private static readonly Font CaptionFont = AppStyle.Font(9.5f);
+        private static readonly Font CaptionFont = AppStyle.Font(10f);
         private static readonly Font ValueFont = AppStyle.Font(12f, true);
 
         public PeriodTable()
@@ -374,18 +397,19 @@ public sealed class DailyCloseView : UserControl
         if (_useExcel)
         {
             SetState(_panState, SourceState.Excel, "엑셀 사용");
-            _panMeta.Text = "넣는곳 폴더의 판매박사 엑셀을 사용합니다.";
+            _panMeta.Text = "넣는곳 폴더의 판매박사 엑셀을 써요.";
             SetState(_sevState, SourceState.Excel, "엑셀 사용");
-            _sevMeta.Text = "넣는곳 폴더의 세븐일레븐 엑셀을 사용합니다.";
+            _sevMeta.Text = "넣는곳 폴더의 세븐일레븐 엑셀을 써요.";
         }
         else
         {
+            // 사무원에게는 파일 이름·서버 주소를 보이지 않는다(UI 점검 2026-12-15). 주소·경로는 실행할 때 로그에 남음
             if (!_host.UsesDevFile)
             {
                 var sv = _host.PanmaeServerFromSettings();
                 bool svOk = PanmaeAccess.ServerSetupProblem(sv) is null;
                 SetState(_panState, svOk ? SourceState.Ready : SourceState.Problem, svOk ? "준비됨" : "설정 필요");
-                _panMeta.Text = svOk ? $"판매박사 서버에서 바로 읽음 · {sv.Host}" : "판매박사 서버 주소가 없습니다. 설정에서 확인하세요.";
+                _panMeta.Text = svOk ? "판매박사 서버에서 바로 읽어요" : "판매박사 서버 주소가 없어요. 설정에서 확인해 주세요.";
             }
             else
             {
@@ -393,14 +417,14 @@ public sealed class DailyCloseView : UserControl
                 bool dbOk = !string.IsNullOrWhiteSpace(dbPath) && File.Exists(dbPath);
                 SetState(_panState, dbOk ? SourceState.Ready : SourceState.Problem, dbOk ? "준비됨" : "설정 필요");
                 _panMeta.Text = dbOk
-                    ? $"DB 수정 {File.GetLastWriteTime(dbPath!):M월 d일 HH:mm} · {Path.GetFileName(dbPath)}"
-                    : "판매박사 DB 경로가 없습니다. 설정에서 확인하세요.";
+                    ? $"개발 모드 판매박사 자료 · {File.GetLastWriteTime(dbPath!):M월 d일 HH:mm} 기준"
+                    : "판매박사 자료를 찾지 못했어요. 설정에서 확인해 주세요.";
             }
 
             var id = _host.Settings.Get(SettingsRepository.KeyPortalId);
             bool sevOk = !string.IsNullOrWhiteSpace(id) && _host.Settings.HasPortalPassword();
             SetState(_sevState, sevOk ? SourceState.Ready : SourceState.Problem, sevOk ? "준비됨" : "설정 필요");
-            _sevMeta.Text = sevOk ? $"저장된 계정으로 자동 로그인 · 아이디 {id}" : "포탈 아이디/비밀번호가 없습니다. 설정에서 입력하세요.";
+            _sevMeta.Text = sevOk ? $"저장된 계정으로 자동 로그인해요 · 아이디 {id}" : "포탈 아이디·비밀번호가 없어요. 설정에서 넣어 주세요.";
         }
     }
 
@@ -418,8 +442,8 @@ public sealed class DailyCloseView : UserControl
     }
 
     /// <summary>
-    /// 파트너포탈에서 정산 대상일 기준 세븐 기간(그달 1일 ~ 오늘, 그달 말일까지) 자료를 실제로 내려받아 본다(판매박사 DB 없이 포탈만 확인).
-    /// 받은 엑셀은 정산 대상일 날짜의 완료 폴더에 저장된다(일정산 때와 같은 폴더).
+    /// [세븐 자료 미리 받기] (예전 이름 "연결 테스트") : 파트너포탈에서 기준 출고일 기준 세븐 기간(그달 1일 ~ 오늘, 그달 말일까지)
+    /// 자료를 실제로 내려받아 본다(판매박사 없이 포탈만 확인). 받은 엑셀은 기준 출고일 날짜의 완료 폴더에 저장된다(일정산 때와 같은 폴더).
     /// </summary>
     private async void OnConnTest(object? sender, EventArgs e)
     {
@@ -438,37 +462,42 @@ public sealed class DailyCloseView : UserControl
         var oldText = _connTest.Text;
         _connTest.Enabled = false;
         _run.Enabled = false;
-        _connTest.Text = "확인 중...";
+        _connTest.Text = "받는 중...";
         _connTest.Loading = true;
-        _bottomHint.Text = $"파트너포탈에서 {from:M월 d일} ~ {to:M월 d일} 자료를 받는 중입니다... (30초~1분)";
+        _bottomHint.Text = $"세븐 자료({from:M월 d일} ~ {to:M월 d일})를 받는 중이에요... (30초~1분 걸려요)";
         try
         {
-            _host.Log.Info($"===== 포탈 연결 테스트 버튼: 입고일 {from:yyyy-MM-dd} ~ {to:yyyy-MM-dd} =====");
+            _host.Log.Info($"===== 세븐 자료 미리 받기 버튼: 입고일 {from:yyyy-MM-dd} ~ {to:yyyy-MM-dd}, 저장 {portalPath} =====");
             var downloader = new PlaywrightSevenDownloader(_host.Settings, _host.DataRootDir, _host.Log)
             {
-                Progress = new Progress<string>(s => _bottomHint.Text = $"파트너포탈 · {s}..."),
+                Progress = new Progress<string>(s => _bottomHint.Text = $"세븐 자료 · {s}..."),
                 FolderDate = folderDate,
             };
             var rows = await Task.Run(() => downloader.GetAsync(from, to));
             int inCnt = rows.Count(r => r.PurchaseKind == "입고");
             int rtCnt = rows.Count(r => r.PurchaseKind == "반품");
-            _bottomHint.Text = $"포탈 연결 성공 — 입고 {inCnt}건, 반품 {rtCnt}건";
-            Ui.Info(this,
-                $"파트너포탈에서 {from:M월 d일} ~ {to:M월 d일} 자료를 받았습니다.\n\n" +
-                $"입고 {inCnt}건 (합계 {rows.Where(r => r.PurchaseKind == "입고").Sum(r => r.Amount):N0}원)\n" +
-                $"반품 {rtCnt}건 (합계 {rows.Where(r => r.PurchaseKind == "반품").Sum(r => r.Amount):N0}원)\n\n" +
-                $"받은 엑셀 : 완료\\{folderDate:yyyy-MM-dd}\\ 폴더");
+            _bottomHint.Text = $"세븐 자료를 받았어요 — 입고 {inCnt}건, 반품 {rtCnt}건";
+            if (Ui.Confirm(this,
+                    $"세븐 자료를 받았어요 ({from:M월 d일} ~ {to:M월 d일}).\n\n" +
+                    $"입고 {inCnt}건 · 합계 {rows.Where(r => r.PurchaseKind == "입고").Sum(r => r.Amount):N0}원\n" +
+                    $"반품 {rtCnt}건 · 합계 {rows.Where(r => r.PurchaseKind == "반품").Sum(r => r.Amount):N0}원\n\n" +
+                    "받은 엑셀 파일이 있는 폴더를 열어 볼까요?"))
+            {
+                var dir = Path.GetDirectoryName(portalPath);
+                if (!string.IsNullOrEmpty(dir)) Ui.OpenFolder(dir);
+            }
         }
         catch (SevenDataException ex)
         {
-            _bottomHint.Text = "포탈 연결 확인 실패";
+            _bottomHint.Text = "세븐 자료를 받지 못했어요";
             Ui.Warn(this, ex.Message);
         }
         catch (Exception ex)
         {
-            _host.Log.Error("포탈 연결 테스트", ex);
-            _bottomHint.Text = "포탈 연결 확인 중 오류";
-            Ui.Error(this, $"포탈 연결 확인 중 문제가 발생했습니다.\n\n{ex.Message}\n\n문제가 계속되면 개발자에게 logs 폴더의 기록을 전달해 주세요.");
+            _host.Log.Error("세븐 자료 미리 받기", ex);
+            _bottomHint.Text = "세븐 자료를 받지 못했어요";
+            Ui.Error(this, "세븐 자료를 받는 중에 문제가 생겼어요.\n\n" +
+                           "한 번 더 해 보고, 또 생기면 왼쪽 메뉴 [문제 기록] 화면을 사진 찍어 보내 주세요.");
         }
         finally
         {
@@ -510,11 +539,11 @@ public sealed class DailyCloseView : UserControl
         var target = DateOnly.FromDateTime(SelectedDate);
         var today = DateOnly.FromDateTime(DateTime.Today);   // 정산일 = 실행하는 날
         var mode = _useExcel ? "엑셀 직접 넣기" : _host.IsDevelopment ? "자동(개발 모드)" : "자동";
-        _host.Log.Info($"===== 일정산 실행 버튼: 정산 대상일 {target:yyyy-MM-dd}({target.DayOfWeek}), 정산일(오늘) {today:yyyy-MM-dd}, 방식 {mode} =====");
+        _host.Log.Info($"===== 일정산 실행 버튼: 기준 출고일 {target:yyyy-MM-dd}({target.DayOfWeek}), 정산일(오늘) {today:yyyy-MM-dd}, 방식 {mode} =====");
         if (target >= today)
         {
             // 프로그램을 켜 둔 채 자정이 지난 경우 등
-            Ui.Warn(this, "정산 대상일은 어제까지 고를 수 있어요.\n날짜를 다시 골라 주세요.");
+            Ui.Warn(this, "기준 출고일은 어제까지 고를 수 있어요.\n날짜를 다시 골라 주세요.");
             _date.MaxDate = DateTime.Today.AddDays(-1);
             return;
         }
@@ -538,7 +567,7 @@ public sealed class DailyCloseView : UserControl
             _progress.Fail(current, stepDetail ?? reason);
             _progress.Finish(false, $"일정산을 끝내지 못했어요 — {reason}");
             _bottomHint.Text = $"중단 — {reason}";
-            _host.Log.Warn($"일정산 중단 (정산 대상일 {target:yyyy-MM-dd}, 단계 {current + 1}): {reason}");
+            _host.Log.Warn($"일정산 중단 (기준 출고일 {target:yyyy-MM-dd}, 단계 {current + 1}): {reason}");
         }
 
         try
@@ -558,30 +587,33 @@ public sealed class DailyCloseView : UserControl
                     return;
                 }
                 _progress.Done(StepPull, panOpt.IsServer ? "판매박사 서버에 접속했어요"
-                    : panOpt.Emergency ? $"비상 — 이 PC 자료({panOpt.DataTime:M/d HH:mm} 기준)로 진행"
+                    : panOpt.Emergency ? $"비상 — 이 PC 자료({panOpt.DataTime:M월 d일 HH:mm} 기준)로 진행"
                     : "개발 모드 · db 폴더 파일");
             }
 
-            // 2) 판매박사 전표 : 그달 1일 ~ 정산 대상일 전표를 읽는다. 대상일에 세븐 전표가 없으면 마지막 전표 날로 바꿀지 묻는다
-            Begin(StepPan, _useExcel ? "넣는곳의 판매박사 엑셀을 읽는 중..." : "판매박사 DB에서 전표를 읽는 중...");
+            // 2) 판매박사 전표 : 그달 1일 ~ 기준 출고일 전표를 읽는다. 그날 세븐 전표가 없으면 마지막 전표 날로 바꿀지 묻는다
+            Begin(StepPan, _useExcel ? "넣는곳의 판매박사 엑셀을 읽는 중..." : "판매박사 전표를 읽는 중...");
             var (allPan, lastShip, panmaeTime, source) = await Task.Run(() => GatherPan(target, panOpt));
+            _host.Log.Info($"판매박사 자료: {source.Replace('\n', ' ')}");
             var baseDate = target;
             if (lastShip != target)
             {
-                _progress.Detail(StepPan, $"{target:M/d}에 전표 없음 — {lastShip:M/d}로 바꿀지 확인 중");
-                _host.Log.Info($"정산 대상일 {target:yyyy-MM-dd}에 세븐 전표 없음, 마지막 전표 날 {lastShip:yyyy-MM-dd}");
-                if (!Ui.Confirm(this,
-                        $"{target:M월 d일}({DowText(target)})에는 판매박사 세븐일레븐 전표가 없어요.\n\n" +
-                        $"전표가 있는 마지막 날은 {lastShip:M월 d일}({DowText(lastShip)})이에요.\n" +
-                        $"{source}\n\n" +
-                        $"{lastShip:M월 d일} 기준으로 정산할까요?\n" +
-                        "(연휴가 아닌데 날짜가 많이 앞서면 오래된 판매박사 자료일 수 있어요)"))
+                _progress.Detail(StepPan, $"{target:M월 d일}에 전표 없음 — {lastShip:M월 d일}로 바꿀지 확인 중");
+                _host.Log.Info($"기준 출고일 {target:yyyy-MM-dd}에 세븐 전표 없음, 마지막 전표 날 {lastShip:yyyy-MM-dd}");
+                // 짧은 질문 + 두 날짜만 (UI 점검 2026-12-15 : 읽은 자료 경로·시각은 위 로그로)
+                int pick = Ui.Choose(this, "기준 출고일 바꾸기",
+                    $"{lastShip:M월 d일}({DowText(lastShip)}) 기준으로 정산할까요?\n" +
+                    $"고른 날 {target:M월 d일}({DowText(target)})에는 판매박사 세븐일레븐 전표가 없어요.\n" +
+                    $"전표가 있는 마지막 날은 {lastShip:M월 d일}({DowText(lastShip)})이에요.",
+                    "그만두기",
+                    new Ui.Choice($"{lastShip:M월 d일}로 정산", Ui.ChoiceKind.Recommended));
+                if (pick != 0)
                 {
-                    _host.Log.Info("정산 대상일 변경 안내에서 사용자가 정산 취소");
-                    Stop("정산 대상일 확인에서 정산을 취소했어요", $"{target:M/d} 전표 없음 — 사용자가 취소");
+                    _host.Log.Info("기준 출고일 변경 안내에서 사용자가 정산 취소");
+                    Stop("기준 출고일을 바꾸지 않고 그만뒀어요", $"{target:M월 d일} 전표 없음 — 그만둠");
                     return;
                 }
-                _host.Log.Info($"정산 대상일을 {lastShip:yyyy-MM-dd}로 바꿔 진행");
+                _host.Log.Info($"기준 출고일을 {lastShip:yyyy-MM-dd}로 바꿔 진행");
                 baseDate = lastShip;
             }
             var period = new ClosePeriod(today, baseDate);
@@ -589,7 +621,7 @@ public sealed class DailyCloseView : UserControl
             _host.Log.Info($"정산 기간: {period.Describe()} · 판매박사 전표 {pan.Count}건, 합계 {pan.Sum(r => r.Amount):N0}원");
             int panSeven = pan.Count(p => ReconcileRules.IncludeVendor(p.Vendor));
             _progress.Done(StepPan,
-                $"정산 대상일 {period.BaseShipDate:M/d} · 출고일 {period.PanFrom:M/d}~{period.PanTo:M/d} 전표 {panSeven}건");
+                $"기준 출고일 {period.BaseShipDate:M월 d일} · 출고일 {period.PanFrom:M월 d일}~{period.PanTo:M월 d일} 전표 {panSeven}건");
             ShowPeriod(period);
 
             // 덮어쓸 포탈 엑셀이 열려 있으면 오래 기다리기 전에 바로 안내
@@ -609,10 +641,10 @@ public sealed class DailyCloseView : UserControl
             });
             var sev = await Task.Run(() => GatherSev(period, portalStep));
             int inCnt = sev.Count(r => r.PurchaseKind == "입고"), rtCnt = sev.Count(r => r.PurchaseKind == "반품");
-            _progress.Done(StepSev, $"입고일 {period.SevFrom:M/d}~{period.SevTo:M/d} · 입고 {inCnt}건 · 반품 {rtCnt}건");
+            _progress.Done(StepSev, $"입고일 {period.SevFrom:M월 d일}~{period.SevTo:M월 d일} · 입고 {inCnt}건 · 반품 {rtCnt}건");
 
-            // 4) 대사 · 결과 저장
-            Begin(StepClose, "판매박사와 세븐 금액을 행 단위로 맞춰 보고 결과를 저장하는 중...");
+            // 4) 대사(맞춰 보기) · 결과 저장
+            Begin(StepClose, "판매박사와 세븐 금액을 맞춰 보고 결과를 저장하는 중...");
             var output = await Task.Run(() =>
                 new DailyCloseService(_host.Db, _host.Log).Run(period, pan, sev, panmaeTime, panOpt?.Emergency == true));
             var sum = output.Result.Summary;
@@ -646,8 +678,9 @@ public sealed class DailyCloseView : UserControl
         catch (Exception ex)
         {
             _host.Log.Error($"일정산 실행 (단계 {current + 1})", ex);
-            Stop("예상치 못한 오류", ex.Message);
-            Ui.Error(this, $"일정산 중 문제가 발생했습니다.\n\n{ex.Message}\n\n문제가 계속되면 개발자에게 logs 폴더의 기록을 전달해 주세요.");
+            Stop("예상하지 못한 문제가 생겼어요", "예상하지 못한 문제 — [문제 기록]에 남겼어요");
+            Ui.Error(this, "일정산 중에 문제가 생겼어요.\n\n" +
+                           "한 번 더 해 보고, 또 생기면 왼쪽 메뉴 [문제 기록] 화면을 사진 찍어 보내 주세요.");
         }
         finally
         {
@@ -683,16 +716,16 @@ public sealed class DailyCloseView : UserControl
         var scan = ScanInbox();
         _host.Log.Info($"넣는곳 판매박사 엑셀 {scan.pan.Count}개: {string.Join(", ", scan.pan.Select(Path.GetFileName))}");
         if (scan.pan.Count == 0)
-            throw new ReconcileException("넣는곳에 판매박사 자료 엑셀이 없습니다.\n판매박사 전표 목록을 넣어 주세요.");
+            throw new ReconcileException("넣는곳에 판매박사 자료 엑셀이 없어요.\n판매박사 전표 목록을 넣어 주세요.");
         if (scan.pan.Count > 1)
-            throw new ReconcileException("판매박사 자료 엑셀이 여러 개입니다.\n이번 정산 대상 1개만 남겨 주세요.");
+            throw new ReconcileException("판매박사 자료 엑셀이 여러 개예요.\n이번에 쓸 1개만 남겨 주세요.");
         var all = ExcelInputReader.ReadPan(scan.pan[0]);
         _host.Log.Info($"넣는곳 판매박사 엑셀 읽음: {all.Count}행");
         var seven = all.Where(r => !string.IsNullOrWhiteSpace(r.StoreName) && ReconcileRules.IncludeVendor(r.Vendor));
         if (ClosePeriod.LastShipDateOnOrBefore(seven.Select(r => r.Date), target) is not { } b)
             throw new ReconcileException(
-                $"판매박사 엑셀에 정산 대상일({target:M월 d일})까지의 세븐일레븐 전표가 없습니다.\n" +
-                "그달 1일부터 정산 대상일까지의 전표 목록을 넣어 주세요.");
+                $"판매박사 엑셀에 기준 출고일({target:M월 d일})까지의 세븐일레븐 전표가 없어요.\n" +
+                "그달 1일부터 기준 출고일까지의 전표 목록을 넣어 주세요.");
         return (all, b, File.GetLastWriteTime(scan.pan[0]), $"읽은 엑셀 : {Path.GetFileName(scan.pan[0])}");
     }
 
@@ -711,7 +744,7 @@ public sealed class DailyCloseView : UserControl
         var scan = ScanInbox();
         _host.Log.Info($"넣는곳 세븐일레븐 엑셀 {scan.sev.Count}개: {string.Join(", ", scan.sev.Select(Path.GetFileName))}");
         if (scan.sev.Count == 0)
-            throw new SevenDataException("넣는곳에 세븐일레븐 자료 엑셀이 없습니다.\n파트너포탈 [직납 입고 내역 조정] › [조회] 탭에서 내려받은 엑셀을 넣어 주세요.");
+            throw new SevenDataException("넣는곳에 세븐일레븐 자료 엑셀이 없어요.\n파트너포탈 [직납 입고 내역 조정] › [조회] 탭에서 내려받은 엑셀을 넣어 주세요.");
         var rows = new ManualSevenProvider(scan.sev).GetAsync(period.SevFrom, period.SevTo).GetAwaiter().GetResult();
         _host.Log.Info($"넣는곳 세븐일레븐 엑셀 읽음: 입고일 {period.SevFrom:M/d}~{period.SevTo:M/d} {rows.Count}행");
         return rows;
@@ -756,7 +789,7 @@ public sealed class DailyCloseView : UserControl
                 int n = 0;
                 foreach (var (code, name, date) in targets)
                 {
-                    progress.Report($"세븐 품목 받는 중 {++n}/{targets.Count} · {name} {date:M/d}");
+                    progress.Report($"세븐 품목 받는 중 {++n}/{targets.Count} · {name} {date:M월 d일}");
                     try
                     {
                         var list = await client.Api.RetrieveAsync(WarhQuery.ForDate(code, name, date, today));

@@ -62,8 +62,10 @@ internal sealed class PanSlipPreviewForm : Form
         });
         top.Controls.Add(new Label
         {
-            AutoSize = true, Font = AppStyle.Font(9f), ForeColor = AppStyle.Faint, Margin = new Padding(1, 0, 0, 8),
-            Text = $"계산 기준 : {dbText}" + (actions.CanInsert ? $"  ·  넣을 곳 : {actions.Target}" : ""),
+            // 자료 기준·넣을 곳은 꼭 읽어야 하므로 보통 크기 굵은 글씨, 길면 줄 바꿈 (UI 점검 2026-12-15)
+            AutoSize = true, MaximumSize = new Size(ClientSize.Width - Padding.Horizontal - 10, 0),
+            Font = AppStyle.Font(10.5f, true), ForeColor = AppStyle.TextSecondary, Margin = new Padding(1, 0, 0, 8),
+            Text = $"계산 기준 : {dbText}" + (actions.CanInsert ? $"\n넣을 곳 : {actions.Target}" : ""),
         });
         if (!actions.CanInsert)
             top.Controls.Add(Notice("미리 보기만 할 수 있어요." + (actions.DisabledReason is { } why ? $" {why}" : ""), AppStyle.Attn, AppStyle.AttnBadgeBg));
@@ -128,13 +130,13 @@ internal sealed class PanSlipPreviewForm : Form
         var insert = AppStyle.PineButton(actions.CanInsert && count > 0
             ? $"판매박사에 넣기 ({count}장, {toInsert.Sum(s => s.Total):N0}원)"
             : actions.CanInsert ? "넣을 전표 없음" : "판매박사에 넣기 (꺼져 있음)");
-        insert.Height = 44; AppStyle.FitWidth(insert, 40);
+        insert.Height = 44; AppStyle.FitWidth(insert, 48);
         insert.Enabled = _insertAllowed = actions.CanInsert && count > 0;
         _insertBtn = insert;
         insert.Margin = new Padding(0, 0, 10, 0);
         insert.Click += async (_, _) => await RunAsync(insert, () => InsertAsync(insert));
         var history = AppStyle.SecondaryButton("전송 이력 보기");
-        history.Height = 44; AppStyle.FitWidth(history, 40); history.Margin = new Padding(0, 0, 10, 0);
+        history.Height = 44; AppStyle.FitWidth(history, 48); history.Margin = new Padding(0, 0, 10, 0);
         history.Click += (_, _) => _actions.OpenHistory(this);
         bar.Controls.Add(close);
         bar.Controls.Add(insert);
@@ -157,12 +159,14 @@ internal sealed class PanSlipPreviewForm : Form
     {
         var list = _plan.ToInsert.ToList();
         int ins = list.Count(s => s.Kind == PanSlipKind.입고), ret = list.Count - ins;
-        if (!Ui.Confirm(this,
-                $"판매박사에 전표 {list.Count}장을 넣을까요?\n\n" +
-                $"· 날짜 {_plan.Date:yyyy-MM-dd} · 입고 {ins}장 · 반품 {ret}장 · 합계 {list.Sum(s => s.Total):N0}원\n" +
+        // 판매박사 DB를 바꾸는 일 : 빨간 버튼 확인 창, 처음 포커스는 [취소] (UI 점검 2026-12-15)
+        if (!Ui.ConfirmDanger(this, "판매박사에 전표 넣기",
+                $"판매박사에 전표 {list.Count}장({list.Sum(s => s.Total):N0}원)을 넣을까요?\n" +
+                "넣은 전표는 판매박사 화면에서 직접 지워야 해요.\n\n" +
+                $"· 날짜 {_plan.Date:M월 d일} · 입고 {ins}장 · 반품 {ret}장\n" +
                 $"· 넣을 곳 : {_actions.Target}\n\n" +
                 "넣기 직전에 판매박사를 다시 읽어 미리 보기와 같을 때만 넣어요.\n" +
-                "넣는 동안 판매박사에서 전표를 입력하지 마세요."))
+                "넣는 동안 판매박사에서 전표를 입력하지 마세요.", "판매박사에 넣기"))
         {
             _actions.Log.Info($"판매박사 전표 넣기 확인 창 : 사용자가 넣지 않음 ({_plan.Date:yyyy-MM-dd} {list.Count}장)");
             _actions.Cancelled();
@@ -195,7 +199,7 @@ internal sealed class PanSlipPreviewForm : Form
         {
             UseWaitCursor = false;
             _actions.Log.Error("판매박사 전표 미리 보기 창 작업", ex);
-            Ui.Error(this, $"판매박사 전표 작업 중 문제가 발생했습니다.\n\n{ex.Message}\n\n문제가 계속되면 개발자에게 logs 폴더의 기록을 전달해 주세요.");
+            Ui.Error(this, "판매박사 전표를 넣는 중 문제가 생겼어요.\n판매박사에서 전표가 들어갔는지 먼저 확인해 주세요. 계속되면 개발자에게 알려 주세요 (문제 기록에 남겨 두었어요).");
         }
         finally
         {

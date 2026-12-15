@@ -74,24 +74,26 @@ public static class OrderFill
     /// <item>예상 판매량 = (전전주 + 지난주) ÷ 2 (전전주를 못 구하면 지난주만)</item>
     /// <item>출고 = 예상 판매량 + 안전재고 − 오늘 재고 (반올림, 0보다 작으면 0)</item>
     /// </list>
-    /// 오늘 재고나 지난주 재고를 몰라 계산할 수 없으면 지난주 출고(배송 수량)를 그대로 쓴다.
+    /// 재고·반품 빈칸은 0으로 본다(2026-12-15 사용자 결정 : 수기 재고 입력에서 다 팔린 칸을 비워 두는 실수 방지).
+    /// 전전주 배송(Out2)이 없으면 지난주 판매량만 쓴다.
     /// 판매량이 0보다 작게 나오면(중간 추가 납품 등) 0으로 본다. 결과가 0이면 비운다(null).
+    /// 지난주·전전주 모두 배송이 없고 판매량도 0이면(매장이 다루지 않는 품목) 안전재고만큼 잡지 않고 비운다.
     /// </summary>
     public static OutEstimate EstimateOut(int? stockNow, int? returnNow, OutHistory h, int safetyStock)
     {
         if (h.Out1 is not { } out1) return new(null, OutBasis.None);
-        if (stockNow is not { } s0 || h.Stock1 is not { } s1)
-            return new(out1 > 0 ? out1 : null, OutBasis.LastDelivery);
+        int s0 = stockNow ?? 0, s1 = h.Stock1 ?? 0;
 
         decimal sales1 = Math.Max(0, s1 + out1 - s0 - (returnNow ?? 0));
         decimal avg = sales1;
         var basis = OutBasis.OneWeek;
-        if (h.Out2 is { } out2 && h.Stock2 is { } s2)
+        if (h.Out2 is { } out2)
         {
-            decimal sales2 = Math.Max(0, s2 + out2 - s1 - (h.Return1 ?? 0));
+            decimal sales2 = Math.Max(0, (h.Stock2 ?? 0) + out2 - s1 - (h.Return1 ?? 0));
             avg = (sales1 + sales2) / 2m;
             basis = OutBasis.TwoWeeks;
         }
+        if (avg == 0 && out1 == 0 && (h.Out2 ?? 0) == 0) return new(null, basis);
         int q = (int)Math.Max(0, Math.Round(avg + safetyStock - s0, MidpointRounding.AwayFromZero));
         return new(q > 0 ? q : null, basis);
     }

@@ -137,7 +137,7 @@ internal sealed class CoursePanel : UserControl
         AntdUI.Button Tool(string text, Action act, bool danger = false)
         {
             var b = AppStyle.SecondaryButton(text);
-            b.Height = 36; AppStyle.FitWidth(b, 28, 64); b.Margin = new Padding(0, 0, 6, 0);
+            b.Height = 36; AppStyle.FitWidth(b, 40, 64); b.Margin = new Padding(0, 0, 6, 0);
             if (danger) b.ForeColor = AppStyle.CheckRedText;
             b.Click += (_, _) => Ui.RunSafe(this, _host.Log, $"코스 {text.Trim()}", act);
             toolbar.Controls.Add(b);
@@ -184,17 +184,20 @@ internal sealed class CoursePanel : UserControl
         _search.TextChanged += (_, _) => FillPool();
         _allDrivers.CheckedChanged += (_, _) => FillPool();
 
-        var poolButtons = new TableLayoutPanel { Dock = DockStyle.Bottom, Height = 54, ColumnCount = 2, RowCount = 1, Margin = new Padding(0), Padding = new Padding(0, 10, 8, 0) };
-        poolButtons.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-        poolButtons.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        // 1줄 : [고른 매장 코스에 넣기](주 버튼, 너비 전체) / 2줄 : 오른쪽 끝에 작게 [전표로 코스 다시 만들기](모든 코스를 바꾸므로 빨간 글씨, 떨어뜨려 둠, UI 점검 2026-12-15)
+        var poolButtons = new TableLayoutPanel { Dock = DockStyle.Bottom, Height = 108, ColumnCount = 1, RowCount = 2, Margin = new Padding(0), Padding = new Padding(0, 10, 8, 0) };
+        poolButtons.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        poolButtons.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
         poolButtons.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         var addPicked = AppStyle.PineButton("고른 매장 코스에 넣기");
-        addPicked.Dock = DockStyle.Fill; addPicked.Height = 42; addPicked.Font = AppStyle.Font(10.5f, true); addPicked.Margin = new Padding(0, 0, 6, 0);
+        addPicked.Dock = DockStyle.Fill; addPicked.Height = AppStyle.BtnBig; addPicked.Font = AppStyle.Font(11f, true); addPicked.Margin = new Padding(0);
         addPicked.Click += (_, _) => Ui.RunSafe(this, _host.Log, "코스 코스에 넣기", AddSelected);
-        _remake.Dock = DockStyle.Fill; _remake.Height = 42; _remake.Margin = new Padding(6, 0, 0, 0);
+        _remake.Height = AppStyle.BtnNormal; _remake.Font = AppStyle.Font(10f); AppStyle.FitWidth(_remake, 40);
+        _remake.ForeColor = AppStyle.Problem; _remake.ForeHover = AppStyle.Problem; _remake.DefaultBorderColor = AppStyle.CheckRedBorder;
+        _remake.Anchor = AnchorStyles.Right | AnchorStyles.Bottom; _remake.Margin = new Padding(0, 8, 0, 0);
         _remake.Click += (_, _) => Ui.RunSafe(this, _host.Log, "코스 다시 만들기", () => MakeFromSlips(confirmReplace: true));
         poolButtons.Controls.Add(addPicked, 0, 0);
-        poolButtons.Controls.Add(_remake, 1, 0);
+        poolButtons.Controls.Add(_remake, 0, 1);
 
         var right = new Card { Dock = DockStyle.Fill, Padding = new Padding(16, 10, 8, 8), Margin = new Padding(0) };
         _pool.Dock = DockStyle.Fill;
@@ -252,7 +255,7 @@ internal sealed class CoursePanel : UserControl
         foreach (var d in _catalog.Drivers(_courses))
         {
             var b = AppStyle.SecondaryButton(d.Name);
-            b.Height = 36; AppStyle.FitWidth(b, 32, 84); b.Margin = new Padding(0, 0, 6, 0);
+            b.Height = 36; AppStyle.FitWidth(b, 40, 84); b.Margin = new Padding(0, 0, 6, 0);
             b.Tag = d.Id;
             var driver = d;
             b.Click += (_, _) => { _driver = driver; ShowCourse(); };
@@ -356,7 +359,7 @@ internal sealed class CoursePanel : UserControl
                 Dock = DockStyle.Fill, Font = AppStyle.Font(10.5f, true), ForeColor = AppStyle.Attn, TextAlign = ContentAlignment.MiddleLeft,
             };
             var more = AppStyle.SecondaryButton("자세히 보기");
-            more.Dock = DockStyle.Right; AppStyle.FitWidth(more, 40);
+            more.Dock = DockStyle.Right; AppStyle.FitWidth(more, 48);
             more.Click += (_, _) => Ui.RunSafe(this, _host.Log, "변경 알림 보기", () => ShowNotices(notices));
             bar.Controls.Add(msg);
             bar.Controls.Add(more);
@@ -373,7 +376,7 @@ internal sealed class CoursePanel : UserControl
             Dock = DockStyle.Fill, Font = AppStyle.Font(10f), ForeColor = AppStyle.Attn, TextAlign = ContentAlignment.MiddleLeft,
         };
         var make = AppStyle.PineButton("전표로 코스 만들기");
-        make.Dock = DockStyle.Right; AppStyle.FitWidth(make, 40);
+        make.Dock = DockStyle.Right; AppStyle.FitWidth(make, 48);
         make.Click += (_, _) => Ui.RunSafe(this, _host.Log, "코스 만들기", () => MakeFromSlips(confirmReplace: false));
         card.Controls.Add(text);
         card.Controls.Add(make);
@@ -479,7 +482,11 @@ internal sealed class CoursePanel : UserControl
         var id = _current[i];
         using var f = new MoveCourseForm(_catalog.DisplayName(id), _catalog.Drivers(_courses), _driver, _day);
         if (f.ShowDialog(this) != DialogResult.OK) return;
-        if (f.Driver.Id == _driver.Id && f.Day == _day) return;
+        if (f.Driver.Id == _driver.Id && f.Day == _day)
+        {
+            Ui.Info(this, "지금 보고 있는 코스와 같은 코스예요.\n다른 기사나 다른 요일을 골라 주세요.");
+            return;
+        }
 
         var target = _repo.GetCourse(f.Driver.Id, f.Day).ToList();
         if (!target.Contains(id)) target.Add(id);
@@ -517,11 +524,15 @@ internal sealed class CoursePanel : UserControl
         var summary = string.Join("\n", suggested.GroupBy(c => c.Driver)
             .Select(g => $"  {g.Key} : " + string.Join(", ", g.Select(c => $"{DayText.Short(c.Day)} {c.StoreIds.Count}곳"))));
         var src = _catalog.Source;
-        var msg = $"{src.From:M월 d일} ~ {src.To:M월 d일} 판매박사 전표로 코스 {suggested.Count}개를 만들었어요.\n\n{summary}\n\n";
-        msg += confirmReplace && _courses.Count > 0
-            ? "지금 저장된 코스는 모두 지워지고 이것으로 바뀌어요. 고친 발주서 이름과 품목은 그대로예요.\n바꿀까요?"
-            : "이대로 저장할까요? 저장한 뒤에도 얼마든지 고칠 수 있어요.";
-        if (!Ui.Confirm(this, msg)) return;
+        var made = $"{src.From:M월 d일} ~ {src.To:M월 d일} 판매박사 전표로 코스 {suggested.Count}개를 만들었어요.\n\n{summary}";
+        if (confirmReplace && _courses.Count > 0)
+        {
+            // 저장된 코스를 모두 바꾸는 일 : 빨간 버튼 확인 창, 처음 포커스는 [취소] (UI 점검 2026-12-15)
+            var msg = "저장된 코스를 모두 전표 코스로 바꿀까요?\n" + made +
+                      "\n\n지금 저장된 코스는 모두 지워지고 이것으로 바뀌어요. 되돌릴 수 없어요.\n고친 발주서 이름과 품목은 그대로예요.";
+            if (!Ui.ConfirmDanger(this, "코스 다시 만들기", msg, "모든 코스 바꾸기")) return;
+        }
+        else if (!Ui.Confirm(this, made + "\n\n이대로 저장할까요? 저장한 뒤에도 얼마든지 고칠 수 있어요.")) return;
 
         _repo.ReplaceAllCourses(suggested);
         _host.Log.Info($"코스 자동 만들기 저장: {suggested.Count}개 ({src.From:yyyy-MM-dd}~{src.To:yyyy-MM-dd} 전표)");

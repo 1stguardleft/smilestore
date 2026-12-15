@@ -1,6 +1,7 @@
 using SmileStore.App.Controls;
 using SmileStore.App.Forms;
 using SmileStore.Core.DailyClose;
+using SmileStore.Core.Firebird;
 using SmileStore.Core.Storage;
 
 namespace SmileStore.App.Views;
@@ -13,6 +14,8 @@ namespace SmileStore.App.Views;
 public sealed class HomeView : UserControl
 {
     private const int RightWidth = 360;
+    // 오른쪽 패널 안쪽 폭 : 세로 스크롤 막대가 생겨도 가로 스크롤이 생기지 않게 막대 폭만큼 뺀다 (2026-12-15)
+    private static int RightInner => RightWidth - 44 - SystemInformation.VerticalScrollBarWidth;
 
     private readonly AppHost _host;
     private readonly MainForm _shell;
@@ -37,6 +40,12 @@ public sealed class HomeView : UserControl
     private readonly AntdUI.Checkbox _repeat = AntdKit.Check("매달 같은 날 반복 (예: 원천세)", 9.5f);
     private readonly Dictionary<string, AntdUI.Button> _kindTabs = new();
     private string _kind = "세무";
+    // 일정 목록([고치기]·[지우기])과 고치는 중 상태 (UI 점검 2026-12-15)
+    private readonly FlowLayoutPanel _eventsList = new() { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(0, 0, 0, 12) };
+    private readonly Label _formTitle = new() { Text = "이날에 일정 넣기", AutoSize = true, Font = AppStyle.Font(10f, true), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 0, 0, 6) };
+    private readonly AntdUI.Button _saveEvent = AppStyle.PineButton("일정 저장");
+    private readonly AntdUI.Button _cancelEdit = AppStyle.SecondaryButton("고치기 그만두기");
+    private HomeEvent? _editing;   // 고치는 중인 일정 (null이면 새로 넣기)
 
     public HomeView(AppHost host, MainForm shell)
     {
@@ -56,13 +65,14 @@ public sealed class HomeView : UserControl
     private void Build()
     {
         var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3, BackColor = AppStyle.PageBg };
+        _root = root;
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, RightWidth + 16));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 72));    // 제목
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 142));   // 오늘 할 일
+        var top = BuildTopBar(out int topHeight);
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, topHeight));   // 제목
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 142));   // 오늘 할 일 (내용에 맞춰 FitTodoHeight에서 다시 정함)
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));    // 달력 + 오른쪽
 
-        var top = BuildTopBar();
         root.Controls.Add(top, 0, 0);
         root.SetColumnSpan(top, 2);
 
@@ -75,28 +85,33 @@ public sealed class HomeView : UserControl
         Controls.Add(root);
     }
 
-    // 오른쪽 위 판매박사 DB 상태(마지막으로 메인 PC에서 가져온 시각)
-    private readonly Label _dbStatus = new() { AutoSize = true, Font = AppStyle.Font(9.5f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0), Padding = new Padding(26, 8, 14, 8) };
+    // 오른쪽 위 판매박사 연결 상태 (설정만 보고, 접속은 해 보지 않음)
+    private readonly Label _dbStatus = new() { AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0), Padding = new Padding(26, 8, 14, 8) };
+    private Color _dbDot = AppStyle.OkGreenText;   // 점 색 : 초록 = 준비됨 / 노랑 = 설정 필요 / 회색 = 개발 모드
 
-    private Control BuildTopBar()
+    private TableLayoutPanel? _root;
+    private Control? _todoGrid;
+
+    private Control BuildTopBar(out int height)
     {
         var bar = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
         bar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 
-        var titleBox = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(0, 2, 0, 0), Anchor = AnchorStyles.Left };
+        // 모든 화면 공통 머리 : 큰 제목 → 그 아래 한 줄 설명 (UI 점검 2026-12-15)
         var today = DateOnly.FromDateTime(DateTime.Today);
-        titleBox.Controls.Add(new Label { Text = $"오늘은 {DateText(today)}", AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 0, 0, 2) });
-        titleBox.Controls.Add(new Label { Text = "홈", AutoSize = true, Font = AppStyle.PageTitle(), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0) });
+        var titleBox = AppStyle.PageHead("홈", $"오늘은 {DateText(today)}");
+        titleBox.Anchor = AnchorStyles.Left;
         bar.Controls.Add(titleBox, 0, 0);
+        height = Math.Max(72, titleBox.PreferredSize.Height + titleBox.Margin.Vertical);
 
-        // 둥근 흰 알약 + 초록 점 (직접 그림)
+        // 둥근 흰 알약 + 상태 점 (직접 그림)
         _dbStatus.Anchor = AnchorStyles.Right;
         _dbStatus.Paint += (_, e) =>
         {
             var g = e.Graphics;
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            using (var b = new SolidBrush(AppStyle.OkGreenText)) g.FillEllipse(b, 12, _dbStatus.Height / 2 - 4, 8, 8);
+            using (var b = new SolidBrush(_dbDot)) g.FillEllipse(b, 12, _dbStatus.Height / 2 - 4, 8, 8);
             using var path = AppStyle.RoundedPath(new RectangleF(0.5f, 0.5f, _dbStatus.Width - 1.5f, _dbStatus.Height - 1.5f), (_dbStatus.Height - 1) / 2f);
             // 둥근 모서리 바깥은 페이지 바탕색으로 지운다(글자는 안쪽에만 있음)
             using (var outside = new Region(_dbStatus.ClientRectangle))
@@ -113,7 +128,7 @@ public sealed class HomeView : UserControl
         return bar;
     }
 
-    // ---- 오늘 할 일 (정산 · 확인 남음 · 다가오는 일정) ----
+    // ---- 오늘 할 일 (정산 · 확인 필요 · 다가오는 일정) ----
     // 홈의 '일정산 하기' 버튼은 2026-12-06 요청으로 없앴으므로 정산 칸은 안내만 한다(일정산은 왼쪽 메뉴에서).
 
     private sealed class TodoCard
@@ -142,18 +157,66 @@ public sealed class HomeView : UserControl
         grid.Controls.Add(_todoClose.Card, 0, 0);
         grid.Controls.Add(_todoCheck.Card, 1, 0);
         grid.Controls.Add(_todoEvent.Card, 2, 0);
+        // 카드 폭이 바뀌면 글 줄 수가 바뀌므로 칸 높이를 다시 맞춘다 (버튼이 잘리지 않게, UI 점검 2026-12-15)
+        // 크기가 바뀌는 중(배치 중)에 줄 높이를 바꾸면 WinForms가 다시 배치하지 않아 처음 켤 때 카드가 크게 남았다
+        // (오른쪽 패널에 스크롤이 생김, 2026-12-15) → 배치가 끝난 뒤에 맞춘다
+        _todoClose.Card.Resize += (_, _) => QueueFitTodoHeight();
+        _todoGrid = grid;
         return grid;
     }
+
+    private bool _fitQueued;
+
+    /// <summary>배치가 끝난 뒤 FitTodoHeight (여러 번 불려도 한 번만).</summary>
+    private void QueueFitTodoHeight()
+    {
+        if (!IsHandleCreated) { FitTodoHeight(); return; }
+        if (_fitQueued) return;
+        _fitQueued = true;
+        BeginInvoke(() => { _fitQueued = false; FitTodoHeight(); });
+    }
+
+    /// <summary>오늘 할 일 세 카드 중 가장 긴 내용에 맞춰 줄 높이를 정한다.</summary>
+    private void FitTodoHeight()
+    {
+        if (_root is null || _todoGrid is null || _todoClose is null || _todoCheck is null || _todoEvent is null) return;
+        int need = 0;
+        foreach (var t in new[] { _todoClose, _todoCheck, _todoEvent })
+        {
+            if (t.Card.Controls.Count == 0) continue;
+            var flow = t.Card.Controls[0];
+            int w = Math.Max(100, t.Card.Width - t.Card.Padding.Horizontal - 4);
+            t.Title.MaximumSize = new Size(w, 0);
+            t.Info.MaximumSize = new Size(w, 0);
+            // 숨긴 컨트롤은 셈에서 빠지도록 하나씩 더한다(아직 화면에 안 붙은 때도 같은 값)
+            int h = 0;
+            foreach (Control c in flow.Controls)
+            {
+                bool shown = c == t.Action ? _actionShown.Contains(t.Action) : c != t.Info || t.Info.Text.Length > 0;
+                if (!shown) continue;
+                h += (c is AntdUI.Button ? c.Height : c.GetPreferredSize(new Size(w, 0)).Height) + c.Margin.Vertical;
+            }
+            need = Math.Max(need, h + t.Card.Padding.Vertical + 4);
+        }
+        int rowH = Math.Max(120, need + _todoGrid.Padding.Vertical);
+        if (Math.Abs(_root.RowStyles[1].Height - rowH) > 1)
+        {
+            _root.RowStyles[1] = new RowStyle(SizeType.Absolute, rowH);
+            _root.PerformLayout();
+        }
+    }
+
+    private readonly HashSet<Control> _actionShown = new();   // 버튼을 보여야 하는 카드(Visible은 부모가 숨겨져 있으면 false라 따로 기억)
 
     private static TodoCard MakeTodo(bool gapRight)
     {
         var card = new Card { Dock = DockStyle.Fill, Margin = new Padding(0, 0, gapRight ? 14 : 0, 0), Padding = new Padding(18, 14, 18, 12) };
         var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(0) };
-        var tag = new Label { AutoSize = true, Font = AppStyle.Font(9.5f, true), Margin = new Padding(0, 0, 0, 4) };
+        var tag = new Label { AutoSize = true, Font = AppStyle.Font(10f, true), Margin = new Padding(0, 0, 0, 4) };
         var title = new Label { AutoSize = true, Font = AppStyle.Font(12f, true), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0, 0, 0, 4) };
-        var info = new Label { AutoSize = true, Font = AppStyle.Font(9.5f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 0, 0, 6) };
+        var info = new Label { AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 0, 0, 8) };
         var action = AppStyle.SecondaryButton("");
-        action.Height = 36; action.Margin = new Padding(0); action.Visible = false;
+        action.Height = AppStyle.BtnNormal; action.Margin = new Padding(0); action.Visible = false;
         flow.Controls.Add(tag); flow.Controls.Add(title); flow.Controls.Add(info); flow.Controls.Add(action);
         // 카드 폭에 맞춰 글자를 줄바꿈
         flow.Resize += (_, _) =>
@@ -191,22 +254,24 @@ public sealed class HomeView : UserControl
             SetTodo(_todoClose, "오늘 할 일", AppStyle.Attn, $"어제({ShortDate(yesterday)}) 일정산을 아직 안 했어요",
                 "왼쪽 메뉴 '일정산 수행'에서 할 수 있어요. 전표가 없는 날(휴일)이면 괜찮아요.", AppStyle.AttnBg, AppStyle.AttnBorder);
 
-        // 2) 이번 달 확인 남은 건 (처리가 확인 전인 확인 필요 건만 셈, 메모는 관계없음 — 달력·결과 화면 '확인할 건'과 같은 규칙)
+        // 2) 이번 달 확인 필요 (아직 처리하지 않은 확인 필요 건만 셈, 메모는 관계없음 — 달력·결과 화면과 같은 규칙)
         var month = _closeRepo.GetMonthStatuses(today.Year, today.Month);
         var checkDays = month.Where(kv => kv.Value.CheckCount > 0).OrderBy(kv => kv.Key).ToList();
         if (checkDays.Count > 0)
         {
             int total = checkDays.Sum(kv => kv.Value.CheckCount);
             _todoCheckDate = checkDays[^1].Key;
-            SetTodo(_todoCheck, "확인 남음", AppStyle.CheckRedText, $"이번 달 {checkDays.Count}일치, 확인 필요 {total}건",
-                $"가장 최근 : {ShortDate(_todoCheckDate.Value)}", AppStyle.CardBg, AppStyle.CardBorder);
+            SetTodo(_todoCheck, "확인 필요", AppStyle.CheckRedText, $"이번 달 {checkDays.Count}일치, 확인 필요 {total}건",
+                $"가장 최근 기준 출고일 : {ShortDate(_todoCheckDate.Value)}", AppStyle.CardBg, AppStyle.CardBorder);
             _todoCheck.Action.Visible = true;
+            _actionShown.Add(_todoCheck.Action);
         }
         else
         {
             _todoCheckDate = null;
-            SetTodo(_todoCheck, "확인 남음", AppStyle.OkGreenText, "이번 달 확인할 건이 없어요", "", AppStyle.CardBg, AppStyle.CardBorder);
+            SetTodo(_todoCheck, "확인 필요", AppStyle.OkGreenText, "이번 달 확인 필요한 건이 없어요", "", AppStyle.CardBg, AppStyle.CardBorder);
             _todoCheck.Action.Visible = false;
+            _actionShown.Remove(_todoCheck.Action);
         }
 
         // 3) 다가오는 일정(오늘부터 2주). 세무 일정이 오늘·내일이면 노랗게 알림(요구사항 6.4)
@@ -224,6 +289,7 @@ public sealed class HomeView : UserControl
                 $"{when} · {next.Kind}", next.Content,
                 soonTax ? AppStyle.AttnBg : AppStyle.CardBg, soonTax ? AppStyle.AttnBorder : AppStyle.CardBorder);
         }
+        FitTodoHeight();
     }
 
     /// <summary>오늘부터 days일 안의 가장 가까운 일정(세무를 먼저).</summary>
@@ -237,10 +303,36 @@ public sealed class HomeView : UserControl
         return all.OrderBy(e => e.Date).ThenBy(e => e.Kind == "세무" ? 0 : 1).FirstOrDefault();
     }
 
-    /// <summary>판매박사 자료 표시 (2026-12-15) : 서버에서 바로 읽음 / 서버 설정 필요 / 개발 모드 파일. 접속은 해 보지 않음.</summary>
+    /// <summary>
+    /// 판매박사 연결 표시 (2026-12-15) : 서버에서 바로 읽음(초록) / 서버 설정 필요(노랑) / 개발 모드 파일(회색). 접속은 해 보지 않음.
+    /// 비상(이 PC 자료로 계속)은 작업 하나 동안만이라 여기에는 나오지 않는다.
+    /// </summary>
     private void UpdateDbStatus()
     {
-        _dbStatus.Text = "판매박사 DB · " + _host.PanmaeModeText;
+        try
+        {
+            if (_host.UsesDevFile)
+            {
+                _dbDot = AppStyle.Faint;
+                _dbStatus.Text = "판매박사 연결 : 개발 모드 (db 폴더 파일)";
+            }
+            else if (PanmaeAccess.ServerSetupProblem(_host.PanmaeServerFromSettings()) is not null)
+            {
+                _dbDot = Color.FromArgb(0xD4, 0xA0, 0x17);
+                _dbStatus.Text = "판매박사 연결 : 설정이 필요해요 (설정 화면)";
+            }
+            else
+            {
+                _dbDot = AppStyle.OkGreenText;
+                _dbStatus.Text = "판매박사 연결 : 메인 PC에서 바로 읽어요";
+            }
+        }
+        catch (Exception ex)
+        {
+            _host.Log.Error("홈 판매박사 연결 표시", ex);
+            _dbDot = Color.FromArgb(0xD4, 0xA0, 0x17);
+            _dbStatus.Text = "판매박사 연결 : 확인하지 못했어요";
+        }
         _dbStatus.Invalidate();
     }
 
@@ -333,7 +425,7 @@ public sealed class HomeView : UserControl
     {
         var card = new Card { Dock = DockStyle.Fill, Margin = new Padding(0), Padding = new Padding(22, 20, 22, 20) };
         var panel = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true };
-        int inner = RightWidth - 44;
+        int inner = RightInner;
 
         panel.Controls.Add(_dayHeader);
 
@@ -342,18 +434,21 @@ public sealed class HomeView : UserControl
         _closePill.Click += (_, _) => { if (_pillOpensExcel) OpenResult(_selected); };
         _closeInfo.MaximumSize = new Size(inner, 0);
         panel.Controls.Add(_closeInfo);
-        _dayAction.Height = 38; _dayAction.Margin = new Padding(0, 0, 0, 18); _dayAction.Visible = false;
+        _dayAction.Height = AppStyle.BtnNormal; _dayAction.Margin = new Padding(0, 0, 0, 18); _dayAction.Visible = false;
         _dayAction.Click += (_, _) => OpenResult(_selected);
         panel.Controls.Add(_dayAction);
 
         panel.Controls.Add(SectionTitle("이날 일정"));
         _eventsLabel.MaximumSize = new Size(inner, 0);
         panel.Controls.Add(_eventsLabel);
+        // 일정마다 [고치기] [지우기] (UI 점검 2026-12-15)
+        _eventsList.MaximumSize = new Size(inner, 0);
+        panel.Controls.Add(_eventsList);
 
         panel.Controls.Add(new Panel { Width = inner, Height = 1, BackColor = AppStyle.CardBorder, Margin = new Padding(0, 0, 0, 16) });
 
         // 입력 폼
-        panel.Controls.Add(SectionTitle("이날에 일정 넣기"));
+        panel.Controls.Add(_formTitle);
         var tabs = new TableLayoutPanel { Width = inner, Height = 36, ColumnCount = 3, RowCount = 1, Margin = new Padding(0, 0, 0, 12) };
         for (int i = 0; i < 3; i++) tabs.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / 3));
         int col = 0;
@@ -366,12 +461,16 @@ public sealed class HomeView : UserControl
         _repeat.Margin = new Padding(0, 0, 0, 14);
         panel.Controls.Add(_repeat);
 
-        var save = AppStyle.PineButton("일정 저장");
-        save.AutoSize = false; save.Width = inner; save.Height = 44; save.Font = AppStyle.Font(11f, true); save.Margin = new Padding(0, 0, 0, 10);
+        var save = _saveEvent;
+        save.AutoSize = false; save.Width = inner; save.Height = AppStyle.BtnBig; save.Font = AppStyle.Font(11f, true); save.Margin = new Padding(0, 0, 0, 10);
         save.Click += OnSaveEvent;
         panel.Controls.Add(save);
 
-        panel.Controls.Add(new Label { Text = "세무 일정은 하루 전과 당일에 홈 화면 맨 위에 알려 드려요.", AutoSize = true, MaximumSize = new Size(inner, 0), Font = AppStyle.Font(9f), ForeColor = AppStyle.Faint, Margin = new Padding(0) });
+        _cancelEdit.AutoSize = false; _cancelEdit.Width = inner; _cancelEdit.Height = AppStyle.BtnNormal; _cancelEdit.Margin = new Padding(0, 0, 0, 10); _cancelEdit.Visible = false;
+        _cancelEdit.Click += (_, _) => EndEdit();
+        panel.Controls.Add(_cancelEdit);
+
+        panel.Controls.Add(new Label { Text = "세무 일정은 하루 전과 당일에 홈 화면 맨 위에 알려 드려요.", AutoSize = true, MaximumSize = new Size(inner, 0), Font = AppStyle.Font(10f), ForeColor = AppStyle.Faint, Margin = new Padding(0) });
 
         card.Controls.Add(panel);
         return card;
@@ -404,12 +503,14 @@ public sealed class HomeView : UserControl
     private void GoToday()
     {
         var t = DateOnly.FromDateTime(DateTime.Today);
+        if (t != _selected) EndEdit();
         _year = t.Year; _month = t.Month; _selected = t;
         ReloadMonth(); UpdateRight();
     }
 
     private void OnPickDay(DateOnly date)
     {
+        if (date != _selected) EndEdit();   // 다른 날을 고르면 고치기는 그만둔다
         _selected = date;
         if (date.Year != _year || date.Month != _month) { _year = date.Year; _month = date.Month; ReloadMonth(); }
         else { foreach (var c in _cells) { c.IsSelected = c.InMonth && c.Date == _selected; c.Invalidate(); } }
@@ -441,12 +542,15 @@ public sealed class HomeView : UserControl
             cell.IsToday = date == today;
             cell.IsSelected = cell.InMonth && date == _selected;
             cell.Close = closes.TryGetValue(date, out var st) ? st : null;
-            cell.Settleable = cell.InMonth && cell.Close is null && date < today && date >= today.AddDays(-10);
+            cell.Settleable = cell.InMonth && cell.Close is null && ShowsNotSettled(date, today);
             cell.DayEvents = events.TryGetValue(date, out var list) ? list : [];
             cell.Invalidate();
         }
         UpdateKindTabs();
     }
+
+    /// <summary>'정산 안 함'으로 알리는 날 : 어제부터 열흘 전까지 (달력 칸과 오른쪽 패널이 같은 규칙).</summary>
+    private static bool ShowsNotSettled(DateOnly date, DateOnly today) => date < today && date >= today.AddDays(-10);
 
     private bool _pillOpensExcel; // 오른쪽 '확인 필요' 표시를 누르면 그 날짜 일정산 조회 화면으로 이동
 
@@ -470,13 +574,13 @@ public sealed class HomeView : UserControl
             if (v.CheckCount > 0)
             {
                 _closePill.Set($"확인 필요 {v.CheckCount}건  ›", AppStyle.CheckRedText, AppStyle.CheckRedBg);
-                _closeInfo.Text = $"이 날짜 {v.Total}건 중 아직 처리하지 않은(확인 전) 확인 필요 건이 {v.CheckCount}건 있어요.\n‘확인 필요’를 누르면 이 날짜 일정산 결과를 볼 수 있어요.";
+                _closeInfo.Text = $"이 날짜 {v.Total}건 중 아직 처리하지 않은 확인 필요 건이 {v.CheckCount}건 있어요.\n‘확인 필요’를 누르면 이 날짜 일정산 결과를 볼 수 있어요.";
                 pillOpens = true;
             }
             else
             {
                 _closePill.Set("정산 완료", AppStyle.OkGreenText, AppStyle.OkGreenBg);
-                _closeInfo.Text = (v.Total > 0 ? $"이 날짜 {v.Total}건, 확인할 건이 없어요." : "정산 완료 · 확인할 건이 없어요.");
+                _closeInfo.Text = (v.Total > 0 ? $"이 날짜 {v.Total}건, 확인 필요한 건이 없어요." : "정산 완료 · 확인 필요한 건이 없어요.");
             }
         }
         else if (_selected >= today)
@@ -484,10 +588,16 @@ public sealed class HomeView : UserControl
             _closePill.Set("아직 아님", AppStyle.Faint, AppStyle.Subtle);
             _closeInfo.Text = "이 날 출고분은 다음 날 정산부터 포함돼요.";
         }
-        else
+        else if (ShowsNotSettled(_selected, today))
         {
             _closePill.Set("정산 안 함", AppStyle.Attn, AppStyle.AttnBadgeBg);
             _closeInfo.Text = "이 날을 기준 출고일로 한 정산 결과가 없어요. 전표가 없는 날(휴일)이면 괜찮아요.";
+        }
+        else
+        {
+            // 달력과 같은 규칙 : 열흘보다 지난 날은 '정산 안 함'으로 알리지 않는다
+            _closePill.Set("정산 기록 없음", AppStyle.Faint, AppStyle.Subtle);
+            _closeInfo.Text = "이 날을 기준 출고일로 한 정산 결과가 없어요.";
         }
         _pillOpensExcel = pillOpens;
         _closePill.Cursor = pillOpens ? Cursors.Hand : Cursors.Default;
@@ -498,10 +608,84 @@ public sealed class HomeView : UserControl
         AppStyle.FitWidth(_dayAction, 40);
 
         var evs = _eventRepo.GetForDate(_selected);
-        _eventsLabel.Text = evs.Count == 0
-            ? "등록된 일정이 없어요."
-            : string.Join("\n", evs.Select(e => $"·  [{e.Kind}] {e.Content}" + (e.RepeatMonthly ? " (매달)" : "")));
-        _eventsLabel.ForeColor = evs.Count == 0 ? AppStyle.Faint : AppStyle.TextPrimary;
+        _eventsLabel.Text = "등록된 일정이 없어요.";
+        _eventsLabel.ForeColor = AppStyle.Faint;
+        _eventsLabel.Visible = evs.Count == 0;
+        FillEventList(evs);
+    }
+
+    /// <summary>고른 날 일정마다 글 + [고치기] [지우기] 줄을 만든다.</summary>
+    private void FillEventList(IReadOnlyList<HomeEvent> evs)
+    {
+        int inner = RightInner;
+        _eventsList.SuspendLayout();
+        foreach (Control c in _eventsList.Controls.Cast<Control>().ToList()) { _eventsList.Controls.Remove(c); c.Dispose(); }
+        foreach (var ev in evs)
+        {
+            var item = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(0, 0, 0, 10) };
+            item.Controls.Add(new Label
+            {
+                Text = $"·  [{ev.Kind}] {ev.Content}" + (ev.RepeatMonthly ? " (매달)" : ""),
+                AutoSize = true, MaximumSize = new Size(inner, 0), Font = AppStyle.Font(10.5f),
+                ForeColor = _editing?.Id == ev.Id ? AppStyle.Pine : AppStyle.TextPrimary, Margin = new Padding(0, 0, 0, 4),
+            });
+            var buttons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = new Padding(12, 0, 0, 0) };
+            var edit = AppStyle.SecondaryButton("고치기");
+            edit.Height = AppStyle.BtnNormal; AppStyle.FitWidth(edit, 32, 76); edit.Margin = new Padding(0, 0, 6, 0);
+            var target = ev;
+            edit.Click += (_, _) => BeginInvoke(() => BeginEdit(target));   // 버튼 클릭이 끝난 뒤 목록을 다시 만든다
+            var del = AppStyle.SecondaryButton("지우기");
+            del.Height = AppStyle.BtnNormal; AppStyle.FitWidth(del, 32, 76); del.Margin = new Padding(0);
+            del.ForeColor = AppStyle.CheckRedText;
+            del.Click += (_, _) => BeginInvoke(() => DeleteEvent(target));
+            buttons.Controls.Add(edit);
+            buttons.Controls.Add(del);
+            item.Controls.Add(buttons);
+            _eventsList.Controls.Add(item);
+        }
+        _eventsList.Visible = evs.Count > 0;
+        _eventsList.ResumeLayout();
+    }
+
+    /// <summary>일정을 아래 입력칸에 불러와 고친다(저장하면 그 일정이 바뀜).</summary>
+    private void BeginEdit(HomeEvent ev)
+    {
+        _editing = ev;
+        _kind = ev.Kind is "세무" or "메모" or "기타" ? ev.Kind : "기타";
+        UpdateKindTabs();
+        _input.Text = ev.Content;
+        _repeat.Checked = ev.RepeatMonthly;
+        _formTitle.Text = "일정 고치기";
+        _formTitle.ForeColor = AppStyle.Pine;
+        _saveEvent.Text = "고친 내용 저장";
+        _cancelEdit.Visible = true;
+        _input.Focus();
+        UpdateRight();
+    }
+
+    private void EndEdit()
+    {
+        bool was = _editing is not null;
+        _editing = null;
+        _formTitle.Text = "이날에 일정 넣기";
+        _formTitle.ForeColor = AppStyle.TextSecondary;
+        _saveEvent.Text = "일정 저장";
+        _cancelEdit.Visible = false;
+        if (was) { _input.Clear(); _repeat.Checked = false; UpdateRight(); }
+    }
+
+    private void DeleteEvent(HomeEvent ev)
+    {
+        var msg = $"이 일정을 지울까요?\n[{ev.Kind}] {ev.Content}"
+                  + (ev.RepeatMonthly ? "\n매달 반복 일정이라 모든 달에서 지워져요." : "");
+        if (!Ui.ConfirmDanger(this, "일정 지우기", msg, "지우기")) return;
+        Ui.RunSafe(this, _host.Log, "일정 지우기", () =>
+        {
+            _eventRepo.Delete(ev.Id);
+            _host.Log.Info($"홈 일정 지움 #{ev.Id}: [{ev.Kind}]{(ev.RepeatMonthly ? " 매달 반복" : "")} {ev.Content}");
+            if (_editing?.Id == ev.Id) EndEdit();
+            ReloadMonth(); UpdateRight(); UpdateTodo();
+        });
     }
 
     private void OnSaveEvent(object? sender, EventArgs e)
@@ -510,10 +694,19 @@ public sealed class HomeView : UserControl
         if (content.Length == 0) { Ui.Warn(this, "일정 내용을 입력해 주세요."); return; }
         Ui.RunSafe(this, _host.Log, "일정 저장", () =>
         {
-            var id = _eventRepo.Add(_selected, _kind, content, _repeat.Checked);
-            _host.Log.Info($"홈 일정 추가 #{id}: {_selected:yyyy-MM-dd} [{_kind}]{(_repeat.Checked ? " 매달 반복" : "")} {content}");
-            _input.Clear(); _repeat.Checked = false;
-            ReloadMonth(); UpdateRight();
+            if (_editing is { } ev)
+            {
+                _eventRepo.Update(ev.Id, _kind, content, _repeat.Checked);
+                _host.Log.Info($"홈 일정 고침 #{ev.Id}: [{ev.Kind}] {ev.Content} → [{_kind}]{(_repeat.Checked ? " 매달 반복" : "")} {content}");
+                EndEdit();
+            }
+            else
+            {
+                var id = _eventRepo.Add(_selected, _kind, content, _repeat.Checked);
+                _host.Log.Info($"홈 일정 추가 #{id}: {_selected:yyyy-MM-dd} [{_kind}]{(_repeat.Checked ? " 매달 반복" : "")} {content}");
+                _input.Clear(); _repeat.Checked = false;
+            }
+            ReloadMonth(); UpdateRight(); UpdateTodo();
         });
     }
 

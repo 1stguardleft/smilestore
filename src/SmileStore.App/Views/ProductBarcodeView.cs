@@ -1,3 +1,4 @@
+using SmileStore.App.Controls;
 using SmileStore.App.Portal;
 using SmileStore.Core.Firebird;
 using SmileStore.Core.Portal;
@@ -8,7 +9,7 @@ namespace SmileStore.App.Views;
 /// <summary>
 /// 상품 바코드 화면 (requirement 5.8, plan 3.7) : 판매박사 상품마다 세븐 상품 바코드(13자리)를 보여 준다(보기 전용).
 /// 바코드는 판매박사 상품의 품목코드(JAEPUMCODE)에서 읽는다(2026-12-12 변경). 입력·수정은 메인 PC 판매박사에서 하고,
-/// 사무 PC에는 일정산 때 메인 PC DB를 가져오면 반영된다. 포탈 입고 입력·일정산 상세·재고 채우기가 이 바코드로 포탈 상품을 찾는다.
+/// 이 화면을 다시 열거나 [다시 읽기]를 누르면 판매박사에서 다시 읽는다(UI 점검 2026-12-15 : 찾기·'바코드 없는 것만'·복사 알림). 포탈 입고 입력·일정산 상세·재고 채우기가 이 바코드로 포탈 상품을 찾는다.
 /// [포탈 상품 목록 받기]는 포탈을 조회만 해서, 판매박사 바코드가 어느 세븐 상품인지 옆에 보여 준다.
 /// </summary>
 public sealed class ProductBarcodeView : UserControl
@@ -19,9 +20,14 @@ public sealed class ProductBarcodeView : UserControl
     private readonly DataGridView _grid = new();
     private readonly DataGridView _portalGrid = new();
     private readonly Label _count = new() { Dock = DockStyle.Fill, Font = AppStyle.Section(), ForeColor = AppStyle.TextPrimary, TextAlign = ContentAlignment.MiddleLeft };
-    private readonly Label _dbInfo = new() { AutoSize = true, Font = AppStyle.Font(9.5f), ForeColor = AppStyle.TextSecondary, Anchor = AnchorStyles.Right, Margin = new Padding(8, 0, 0, 0) };
-    private readonly Label _portalInfo = new() { Dock = DockStyle.Top, Height = 44, Font = AppStyle.Font(9.5f), ForeColor = AppStyle.TextSecondary };
+    private readonly Label _dbInfo = new() { AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Anchor = AnchorStyles.Right, Margin = new Padding(8, 0, 0, 0) };
+    private readonly Label _portalInfo = new() { Dock = DockStyle.Top, Height = 50, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary };
     private readonly AntdUI.Button _fetch = AppStyle.SecondaryButton("포탈 상품 목록 받기");
+    private readonly AntdUI.Button _reload = AppStyle.SecondaryButton("다시 읽기");
+    private readonly AntdUI.Input _search = AntdKit.Input("이름이나 바코드로 찾기");
+    private readonly AntdUI.Checkbox _onlyMissing = AntdKit.Check("바코드 없는 것만", 10.5f);
+    private bool _busy;          // 판매박사 상품을 읽는 중 (다시 읽기를 겹쳐 하지 않게)
+    private bool _notRead;       // 판매박사에 연결하지 않았거나 못 읽어 상품 목록이 비어 있음
 
     private IReadOnlyList<PanProduct> _products = [];
     private PanSampleStore? _sample;
@@ -40,15 +46,21 @@ public sealed class ProductBarcodeView : UserControl
         Load += async (_, _) => await LoadAsync();
     }
 
+    /// <summary>판매박사 상품을 다시 읽는다(셸이 이 화면으로 올 때·[다시 읽기]). 읽는 중이면 아무것도 안 함.</summary>
+    public void Reload()
+    {
+        if (_busy || IsDisposed) return;
+        _ = LoadAsync();
+    }
+
     private void Build()
     {
         var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, BackColor = AppStyle.PageBg };
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 86));
+        // 모든 화면 공통 머리 : 큰 제목 → 그 아래 한 줄 설명 (UI 점검 2026-12-15)
+        var titleBox = AppStyle.PageHead("상품 바코드", "포탈에 입고를 넣을 때 판매박사 상품을 세븐 상품과 바코드로 짝지어요");
+        titleBox.Anchor = AnchorStyles.Left | AnchorStyles.Top;
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, Math.Max(72, titleBox.PreferredSize.Height + titleBox.Margin.Vertical)));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-
-        var titleBox = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Anchor = AnchorStyles.Left, Margin = new Padding(0) };
-        titleBox.Controls.Add(new Label { Text = "포탈에 입고를 넣을 때 판매박사 상품을 세븐 상품과 바코드로 짝지어요", AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 0, 0, 2) });
-        titleBox.Controls.Add(new Label { Text = "상품 바코드", AutoSize = true, Font = AppStyle.PageTitle(), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0) });
         root.Controls.Add(titleBox, 0, 0);
 
         var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
@@ -65,7 +77,7 @@ public sealed class ProductBarcodeView : UserControl
         _grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
         _grid.MultiSelect = false;
         _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "판매박사 상품", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, SortMode = DataGridViewColumnSortMode.NotSortable });
-        _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "최근 8주", Width = 90, SortMode = DataGridViewColumnSortMode.NotSortable, DefaultCellStyle = { Alignment = DataGridViewContentAlignment.MiddleRight } });
+        _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "최근 8주", Width = 110, SortMode = DataGridViewColumnSortMode.NotSortable, DefaultCellStyle = { Alignment = DataGridViewContentAlignment.MiddleRight } });
         _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "세븐 바코드 (품목코드)", Width = 190, SortMode = DataGridViewColumnSortMode.NotSortable, DefaultCellStyle = { Font = AppStyle.Font(11f, true) } });
         _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "포탈 상품", Width = 230, SortMode = DataGridViewColumnSortMode.NotSortable });
         _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "세븐 원가", Width = 90, SortMode = DataGridViewColumnSortMode.NotSortable, DefaultCellStyle = { Alignment = DataGridViewContentAlignment.MiddleRight, Format = "N0" } });
@@ -79,13 +91,32 @@ public sealed class ProductBarcodeView : UserControl
         var hint = new Label
         {
             Text = "바코드는 메인 PC 판매박사에서 상품의 품목코드 칸에 세븐 바코드 13자리를 넣어 주세요 · " +
-                   "메인 PC 판매박사에서 넣으면 다음에 이 화면을 열 때 보여요 · 여러 상품이 같은 바코드여도 돼요",
-            Dock = DockStyle.Top, Height = 44, Font = AppStyle.Small(), ForeColor = AppStyle.TextSecondary,
+                   "넣은 뒤 [다시 읽기]를 누르면 여기에 보여요 · 여러 상품이 같은 바코드여도 돼요",
+            Dock = DockStyle.Top, Height = 46, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary,
         };
+
+        // 찾기 · 바코드 없는 것만 · 다시 읽기
+        var filterRow = new TableLayoutPanel { Dock = DockStyle.Top, Height = 48, ColumnCount = 4, RowCount = 1, Margin = new Padding(0) };
+        filterRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 280));
+        filterRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        filterRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        filterRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        filterRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        _search.Dock = DockStyle.Fill; _search.Margin = new Padding(0, 2, 0, 4);
+        _search.TextChanged += (_, _) => { if (!_busy) Fill(0); };
+        _onlyMissing.Anchor = AnchorStyles.Left; _onlyMissing.Margin = new Padding(16, 0, 0, 0);
+        _onlyMissing.CheckedChanged += (_, _) => { if (!_busy) Fill(0); };
+        _reload.Height = AppStyle.BtnNormal; AppStyle.FitWidth(_reload, 36); _reload.Anchor = AnchorStyles.Right; _reload.Margin = new Padding(0, 0, 8, 0);
+        _reload.Click += (_, _) => Reload();
+        filterRow.Controls.Add(_search, 0, 0);
+        filterRow.Controls.Add(_onlyMissing, 1, 0);
+        filterRow.Controls.Add(_reload, 3, 0);
+
         var card = new Card { Dock = DockStyle.Fill, Padding = new Padding(16, 10, 8, 8), Margin = new Padding(0, 0, 16, 0) };
         _grid.Dock = DockStyle.Fill;
         card.Controls.Add(_grid);
         card.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 6 });
+        card.Controls.Add(filterRow);
         card.Controls.Add(hint);
         card.Controls.Add(titleRow);
         body.Controls.Add(card, 0, 0);
@@ -104,7 +135,7 @@ public sealed class ProductBarcodeView : UserControl
         {
             if (e.RowIndex >= 0) Ui.RunSafe(this, _host.Log, "포탈 상품 바코드 복사", () => CopyPortalBarcode(e.RowIndex));
         };
-        _fetch.Height = 40; _fetch.Dock = DockStyle.Top;
+        _fetch.Height = AppStyle.BtnNormal; _fetch.Dock = DockStyle.Top;
         _fetch.Click += async (_, _) => await FetchPortalAsync();
         var side = new Card { Dock = DockStyle.Fill, Padding = new Padding(16, 12, 12, 8), Margin = new Padding(0) };
         _portalGrid.Dock = DockStyle.Fill;
@@ -122,6 +153,9 @@ public sealed class ProductBarcodeView : UserControl
 
     private async Task LoadAsync()
     {
+        if (_busy) return;
+        _busy = true;
+        _reload.Enabled = false;
         _count.Text = "판매박사 상품을 읽는 중...";
         try
         {
@@ -129,7 +163,9 @@ public sealed class ProductBarcodeView : UserControl
             if (options is null)
             {
                 // 그만둠(안내는 이미 함) : 받아 둔 포탈 상품 목록만 아래에서 보여 준다
-                _dbText = "판매박사 자료를 읽지 않았어요 · 판매박사 서버에 접속될 때 다시 열어 주세요";
+                _products = [];
+                _notRead = true;
+                _dbText = "판매박사에 연결되면 [다시 읽기]를 눌러 주세요";
             }
             else
             {
@@ -137,6 +173,7 @@ public sealed class ProductBarcodeView : UserControl
                 var (products, sample) = await Task.Run(() => new PanmaeItemReader(options, _host.Log).ReadProducts(today));
                 _products = products;
                 _sample = sample;
+                _notRead = false;
                 var saved = options.SourceTime();
                 _dbText = options.IsServer ? $"판매박사 자료 : 서버에서 {saved:M월 d일 HH:mm}에 읽음"
                     : options.Emergency ? $"⚠ 비상 : 이 PC 판매박사 자료 ({options.DataTime:M월 d일 HH:mm} 기준)"
@@ -146,13 +183,21 @@ public sealed class ProductBarcodeView : UserControl
         catch (PanmaeReadException ex)
         {
             _host.Log.Warn($"상품 바코드 화면: 판매박사 상품 읽기 실패 - {ex.Message.Replace('\n', ' ')}");
+            _notRead = _products.Count == 0;
             Ui.Warn(this, ex.Message);
         }
         catch (Exception ex)
         {
             _host.Log.Error("상품 바코드 화면: 판매박사 상품 읽기", ex);
-            Ui.Error(this, $"판매박사 상품을 읽지 못했습니다.\n\n{ex.Message}");
+            _notRead = _products.Count == 0;
+            Ui.Error(this, "판매박사 상품을 읽지 못했어요.\n잠시 뒤 [다시 읽기]를 눌러 보고, 또 안 되면 [문제 기록] 화면을 사진 찍어 보내 주세요.");
         }
+        finally
+        {
+            _busy = false;
+            if (!IsDisposed) _reload.Enabled = true;
+        }
+        if (IsDisposed) return;
         Ui.RunSafe(this, _host.Log, "상품 바코드 불러오기", () =>
         {
             (_portal, _portalAt) = _repo.GetPortalItems();
@@ -161,18 +206,35 @@ public sealed class ProductBarcodeView : UserControl
         });
     }
 
+    /// <summary>찾기 글자·'바코드 없는 것만'에 맞는 상품인지.</summary>
+    private bool Matches(PanProduct p)
+    {
+        if (_onlyMissing.Checked && p.Barcode is not null) return false;
+        var q = _search.Text.Trim();
+        if (q.Length == 0) return true;
+        return p.Name.Contains(q, StringComparison.CurrentCultureIgnoreCase)
+               || (p.Barcode?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false);
+    }
+
     private void Fill(int select)
     {
         _grid.Rows.Clear();
+        int shown = 0;
         foreach (var p in _products)
         {
+            if (!Matches(p)) continue;
+            shown++;
             var name = p.InMaster ? p.Name : p.Name + " (판매박사 목록에 없음)";
-            int r = _grid.Rows.Add(name, p.RecentLines > 0 ? $"{p.RecentLines}번" : "", p.Barcode ?? "", "", "");
+            int r = _grid.Rows.Add(name, p.RecentLines > 0 ? $"{p.RecentLines}회 판매" : "", p.Barcode ?? "", "", "");
             PaintPortalCell(_grid.Rows[r], p.Barcode);
             if (p.RecentLines == 0) _grid.Rows[r].Cells[ColName].Style.ForeColor = AppStyle.GrayText;
         }
         int done = _products.Count(p => p.Barcode is not null);
-        _count.Text = _products.Count == 0 ? "판매박사 상품이 없어요" : $"판매박사 상품 {_products.Count}개 · 바코드 있는 상품 {done}개";
+        bool filtered = _onlyMissing.Checked || _search.Text.Trim().Length > 0;
+        _count.Text = _notRead ? "판매박사에 연결하지 않아 상품을 못 읽었어요"
+            : _products.Count == 0 ? "판매박사 상품이 없어요"
+            : $"판매박사 상품 {_products.Count}개 · 바코드 있는 상품 {done}개" + (filtered ? $" · 찾은 상품 {shown}개" : "");
+        _count.ForeColor = _notRead ? AppStyle.Attn : AppStyle.TextPrimary;
         _dbInfo.Text = _dbText;
         if (_grid.Rows.Count > 0)
         {
@@ -221,7 +283,7 @@ public sealed class ProductBarcodeView : UserControl
         foreach (var p in _portal.Values.OrderBy(p => p.ItemName, StringComparer.CurrentCulture))
             _portalGrid.Rows.Add(p.ItemName ?? "", p.Barcode);
         _portalInfo.Text = _portalAt is { } at
-            ? $"{at:M월 d일 HH:mm}에 받음 · {_portal.Count}개\n두 번 누르면 바코드가 복사돼요(판매박사에 붙여 넣기)"
+            ? $"{at:M월 d일 HH:mm}에 받음 · {_portal.Count}개\n두 번 누르면 바코드를 복사해요 (판매박사에 붙여 넣기)"
             : "아직 받지 않았어요. 위 버튼을 누르면 포탈에서\n상품 목록을 읽어 와요 (조회만, 30초쯤)";
     }
 
@@ -233,6 +295,8 @@ public sealed class ProductBarcodeView : UserControl
         if (string.IsNullOrEmpty(barcode)) return;
         Clipboard.SetText(barcode);
         _dbInfo.Text = $"✓ {portalName} 바코드 복사함 ({barcode})";
+        if (FindForm() is { } form)
+            AntdUI.Message.success(form, "바코드를 복사했어요", AppStyle.Font(10.5f), 2);
     }
 
     /// <summary>포탈 [입고 및 조정] 목록을 조회만 해서 상품 목록으로 저장한다(최근 세븐 입고 점포 하나로 조회).</summary>
@@ -278,7 +342,7 @@ public sealed class ProductBarcodeView : UserControl
         catch (Exception ex)
         {
             _host.Log.Error("포탈 상품 목록 받기", ex);
-            Ui.Error(this, $"포탈 상품 목록을 받지 못했습니다.\n\n{ex.Message}\n\n문제가 계속되면 개발자에게 logs 폴더의 기록을 전달해 주세요.");
+            Ui.Error(this, "포탈 상품 목록을 받지 못했어요.\n잠시 뒤 다시 받아 보고, 또 안 되면 [문제 기록] 화면을 사진 찍어 보내 주세요.");
             FillPortal();
         }
         finally

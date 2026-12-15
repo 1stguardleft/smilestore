@@ -108,13 +108,13 @@ public sealed class AppHost
     {
         var dbPath = ResolvePanmaeDbPath();
         if (string.IsNullOrWhiteSpace(dbPath) || !File.Exists(dbPath))
-            throw new PanmaeReadException("이 PC의 판매박사 DB 경로가 설정되어 있지 않거나 파일이 없습니다.\n설정 화면에서 판매박사 DB 경로를 확인해 주세요.");
+            throw new PanmaeReadException("이 PC에 판매박사 자료가 없어요.\n설정 화면의 '판매박사 DB (비상용 사본)' 경로를 확인해 주세요.");
         var fbembed = Path.Combine(BaseDir, "fbembed.dll");
         if (!File.Exists(fbembed))
             throw new PanmaeReadException(
-                "판매박사 DB를 여는 데 필요한 파일(fbembed.dll)이 프로그램 폴더에 없습니다.\n" +
+                "판매박사 자료를 여는 데 필요한 파일이 프로그램 폴더에 없어요.\n" +
                 "프로그램을 다시 설치하거나 개발자에게 알려 주세요.\n" +
-                "(logs 폴더의 기록도 함께 전달해 주세요.)");
+                "([문제 기록] 화면을 사진 찍어 함께 보내 주세요.)");
         return new PanmaeDbOptions
         {
             SourceDbPath = dbPath, ClientLibrary = fbembed,

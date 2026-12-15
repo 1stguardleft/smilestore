@@ -339,7 +339,7 @@ internal sealed class OrderPrintForm : Form
         catch (Exception ex)
         {
             _log.Error("발주서 인쇄", ex);
-            Ui.Warn(this, $"인쇄하지 못했어요.\n프린터({ps.PrinterName})가 켜져 있고 연결됐는지 확인해 주세요.\n\n오류 : {ex.Message}");
+            Ui.Warn(this, $"인쇄하지 못했어요.\n프린터({ps.PrinterName})가 켜져 있고 연결됐는지 확인해 주세요.");
             return;
         }
         finally

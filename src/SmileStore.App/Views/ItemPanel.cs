@@ -69,7 +69,7 @@ internal sealed class ItemPanel : UserControl
         _grid.EditMode = DataGridViewEditMode.EditOnF2;
         _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "순서", Width = 70, ReadOnly = true, SortMode = DataGridViewColumnSortMode.NotSortable, DefaultCellStyle = { Alignment = DataGridViewContentAlignment.MiddleCenter } });
         _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "발주서에 찍히는 이름", Width = 240, SortMode = DataGridViewColumnSortMode.NotSortable, MaxInputLength = 20, DefaultCellStyle = { BackColor = AppStyle.MemoYellow, Font = AppStyle.Font(10.5f, true) } });
-        _grid.Columns.Add(new DataGridViewCheckBoxColumn { HeaderText = "쓰기", Width = 80, SortMode = DataGridViewColumnSortMode.NotSortable });
+        _grid.Columns.Add(new DataGridViewCheckBoxColumn { HeaderText = "발주서에 넣기", Width = 130, SortMode = DataGridViewColumnSortMode.NotSortable });
         _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "판매박사 품목", ReadOnly = true, AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, SortMode = DataGridViewColumnSortMode.NotSortable });
         _grid.Columns[ColUse].HeaderCell.Style.Alignment = DataGridViewContentAlignment.MiddleCenter;
         _grid.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0 && e.ColumnIndex == ColName) _grid.BeginEdit(true); };
@@ -90,8 +90,8 @@ internal sealed class ItemPanel : UserControl
         titleRow.Controls.Add(_saved, 1, 0);
         var hint = new Label
         {
-            Text = "모든 코스의 발주서에 같은 품목이 이 순서대로 찍혀요 · '쓰기'를 끄면 빠져요 · 이름 칸을 두 번 누르면 고칠 수 있어요",
-            Dock = DockStyle.Top, Height = 24, AutoEllipsis = true, Font = AppStyle.Small(), ForeColor = AppStyle.TextSecondary,
+            Text = "모든 코스의 발주서에 같은 품목이 이 순서대로 찍혀요 · '발주서에 넣기'를 끄면 빠져요 · 이름 칸을 두 번 누르면 고칠 수 있어요",
+            Dock = DockStyle.Top, Height = 48, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary,   // 좁으면 두 줄로 (UI 점검 2026-12-15)
         };
 
         var toolbar = new FlowLayoutPanel
@@ -103,7 +103,7 @@ internal sealed class ItemPanel : UserControl
         void Tool(string text, Action act, bool danger = false)
         {
             var b = AppStyle.SecondaryButton(text);
-            b.Height = 36; AppStyle.FitWidth(b, 28, 64); b.Margin = new Padding(0, 0, 6, 0);
+            b.Height = 36; AppStyle.FitWidth(b, 40, 64); b.Margin = new Padding(0, 0, 6, 0);
             if (danger) b.ForeColor = AppStyle.CheckRedText;
             b.Click += (_, _) => Ui.RunSafe(this, _host.Log, $"품목 {text.Trim()}", act);
             toolbar.Controls.Add(b);
@@ -122,7 +122,7 @@ internal sealed class ItemPanel : UserControl
         t.Controls.Add(card, 0, 0);
 
         // 오른쪽
-        var side = new Card { Dock = DockStyle.Top, Height = 248, Padding = new Padding(22, 18, 22, 14), Margin = new Padding(0) };
+        var side = new Card { Dock = DockStyle.Top, Padding = new Padding(22, 18, 22, 14), Margin = new Padding(0) };
         var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(0) };
         int inner = 320 - 44;
         var add = AppStyle.PineButton("＋  품목 추가");
@@ -135,11 +135,13 @@ internal sealed class ItemPanel : UserControl
         flow.Controls.Add(suggest);
         flow.Controls.Add(new Label
         {
-            Text = "판매박사 상품 중 최근 8주에 팔렸거나 품목코드(바코드)가 있는 상품으로 만들어요. 많이 팔린 순서이고, 안 팔린 상품은 '쓰기'가 꺼져 있어요.\n예 : 야채/과일_10(방울토마토) → 방울토마토\n\n" +
+            Text = "판매박사 상품 중 최근 8주에 팔렸거나 품목코드(바코드)가 있는 상품으로 만들어요. 많이 팔린 순서이고, 안 팔린 상품은 '발주서에 넣기'가 꺼져 있어요.\n예 : 야채/과일_10(방울토마토) → 방울토마토\n\n" +
                    "품목이 16개보다 적으면 남는 줄은 빈 칸으로 찍혀 손으로 적을 수 있어요.",
             AutoSize = true, MaximumSize = new Size(inner, 0), Font = AppStyle.Font(9.5f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0),
         });
         side.Controls.Add(flow);
+        // 카드 높이는 안의 내용에 맞춘다(설명 글이 잘리지 않게, UI 점검 2026-12-15). 글꼴이 픽셀 고정이라 한 번 재면 됨
+        side.Height = side.Padding.Vertical + 8 + flow.Controls.Cast<Control>().Sum(c => (c is Label ? c.PreferredSize.Height : c.Height) + c.Margin.Vertical);
         var sideHost = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0) };
         sideHost.Controls.Add(side);
         t.Controls.Add(sideHost, 1, 0);
@@ -216,7 +218,7 @@ internal sealed class ItemPanel : UserControl
             var name = (row.Cells[ColName].Value as string)?.Trim() ?? "";
             if (name.Length == 0)
             {
-                Ui.Warn(this, "품목 이름을 비울 수 없어요. 필요 없는 품목은 '쓰기'를 끄거나 [품목 지우기]를 눌러 주세요.");
+                Ui.Warn(this, "품목 이름을 비울 수 없어요. 필요 없는 품목은 '발주서에 넣기'를 끄거나 [품목 지우기]를 눌러 주세요.");
                 BeginInvoke(() => Fill(e.RowIndex));
                 return;
             }
@@ -226,7 +228,7 @@ internal sealed class ItemPanel : UserControl
         else if (e.ColumnIndex == ColUse)
         {
             _items[e.RowIndex] = it with { InUse = row.Cells[ColUse].Value is true };
-            BeginInvoke(() => Ui.RunSafe(this, _host.Log, "품목 쓰기 바꾸기", () => Save("쓰기", e.RowIndex)));
+            BeginInvoke(() => Ui.RunSafe(this, _host.Log, "품목 발주서에 넣기 바꾸기", () => Save("발주서에 넣기", e.RowIndex)));
         }
     }
 
@@ -251,7 +253,7 @@ internal sealed class ItemPanel : UserControl
     {
         int i = Selected;
         if (i < 0) return;
-        if (!Ui.Confirm(this, $"‘{_items[i].Name}’ 품목을 지울까요?\n(잠깐 빼려면 지우지 말고 '쓰기'만 끄면 돼요)")) return;
+        if (!Ui.Confirm(this, $"‘{_items[i].Name}’ 품목을 지울까요?\n(잠깐 빼려면 지우지 말고 '발주서에 넣기'만 끄면 돼요)")) return;
         _items.RemoveAt(i);
         Save("품목 지우기", i);
     }
@@ -272,7 +274,7 @@ internal sealed class ItemPanel : UserControl
         catch (Exception ex)
         {
             _host.Log.Error("발주서 품목 : 판매박사 상품 읽기", ex);
-            Ui.Error(this, $"판매박사 상품을 읽지 못했어요.\n\n{ex.Message}\n\n문제가 계속되면 개발자에게 logs 폴더의 기록을 전달해 주세요.");
+            Ui.Error(this, "판매박사 상품을 읽지 못했어요.\n잠시 뒤 다시 해 보세요. 계속되면 개발자에게 알려 주세요 (문제 기록에 남겨 두었어요).");
         }
         finally
         {
@@ -291,8 +293,8 @@ internal sealed class ItemPanel : UserControl
         }
         int on = suggested.Count(i => i.InUse);
         var list = string.Join(", ", suggested.Select(i => i.InUse ? i.Name : $"{i.Name}(안 씀)"));
-        var msg = $"판매박사 상품으로 품목 {suggested.Count}개를 만들었어요 (쓰기 켬 {on}개, 최근 많이 팔린 순서).\n\n{list}\n\n";
-        msg += _items.Count > 0 ? "지금 품목 목록은 지워지고 이것으로 바뀌어요. 바꿀까요?" : "이대로 저장할까요? 저장한 뒤 이름·순서·쓰기를 고칠 수 있어요.";
+        var msg = $"판매박사 상품으로 품목 {suggested.Count}개를 만들었어요 (발주서에 넣기 켬 {on}개, 최근 많이 팔린 순서).\n\n{list}\n\n";
+        msg += _items.Count > 0 ? "지금 품목 목록은 지워지고 이것으로 바뀌어요. 바꿀까요?" : "이대로 저장할까요? 저장한 뒤 이름·순서·발주서에 넣기를 고칠 수 있어요.";
         if (!Ui.Confirm(this, msg)) return;
         _items = suggested.ToList();
         Save("품목", 0);

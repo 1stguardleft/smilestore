@@ -100,7 +100,7 @@ internal sealed class DayCell : Control
 
         int y = 40;
         int w = Width - 22;
-        // 정산 현황: 작은 둥근 배지
+        // 정산 현황: 작은 둥근 배지 (글씨 10pt 굵게, UI 점검 2026-12-15)
         _checkBadge = Rectangle.Empty;
         if (Close is { } st)
         {
@@ -109,36 +109,47 @@ internal sealed class DayCell : Control
                 check ? AppStyle.CheckRedText : AppStyle.OkGreenText,
                 check ? AppStyle.CheckRedBg : AppStyle.OkGreenBg, 10, y, w);
             if (check) _checkBadge = Rectangle.Inflate(r, 2, 2);
-            y += 24;
+            y += BadgeH + 4;
         }
         else if (Settleable)
         {
             Badge(g, "정산 안 함", AppStyle.Attn, AppStyle.AttnBadgeBg, 10, y, w);
-            y += 24;
+            y += BadgeH + 4;
         }
 
-        // 일정(최대 2개): 점 + 글자
-        var ef = AppStyle.Font(9f);
+        // 일정: 점 + 글자(10pt). 칸에 들어가는 만큼만 보이고, 못 보인 개수는 "+N"으로
+        var ef = AppStyle.Font(10f);
+        const int lineH = 21;
+        int fit = Math.Max(0, (Height - 6 - y) / lineH);           // 이 칸에 들어가는 줄 수
+        int count = DayEvents.Count;
+        int shownMax = count <= fit ? count : Math.Max(0, fit - 1); // 다 못 보이면 한 줄은 "+N" 자리
         int shown = 0;
         foreach (var ev in DayEvents)
         {
-            if (shown >= 2 || y > Height - 20) break;
+            if (shown >= shownMax) break;
             var col = ev.Kind == "세무" ? TaxBlue : AppStyle.Faint;
-            using (var b = new SolidBrush(col)) g.FillEllipse(b, 12, y + 6, 6, 6);
-            TextRenderer.DrawText(g, ev.Content, ef, new Rectangle(22, y, Width - 30, 18), AppStyle.TextSecondary,
+            using (var b = new SolidBrush(col)) g.FillEllipse(b, 12, y + 7, 6, 6);
+            TextRenderer.DrawText(g, ev.Content, ef, new Rectangle(22, y, Width - 30, lineH - 1), AppStyle.TextSecondary,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
-            y += 19; shown++;
+            y += lineH; shown++;
         }
-        if (DayEvents.Count > shown)
-            TextRenderer.DrawText(g, $"외 {DayEvents.Count - shown}개", ef, new Rectangle(22, y, Width - 30, 18), AppStyle.Faint,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+        if (count > shown)
+        {
+            // 줄이 하나도 안 남으면 날짜 숫자 오른쪽에 "+N"
+            var more = $"+{count - shown}";
+            var rect = fit > 0 ? new Rectangle(22, y, Width - 30, lineH - 1) : new Rectangle(40, 9, Width - 50, 26);
+            TextRenderer.DrawText(g, more, AppStyle.Font(10f, true), rect, AppStyle.Info,
+                (fit > 0 ? TextFormatFlags.Left : TextFormatFlags.Right) | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+        }
     }
+
+    private const int BadgeH = 22;
 
     private static Rectangle Badge(Graphics g, string text, Color fore, Color fill, int x, int y, int maxWidth)
     {
-        var f = AppStyle.Font(8.5f, true);
+        var f = AppStyle.Font(10f, true);
         var size = TextRenderer.MeasureText(g, text, f);
-        int bw = Math.Min(maxWidth, size.Width + 12), bh = 20;
+        int bw = Math.Min(maxWidth, size.Width + 12), bh = BadgeH;
         var r = new Rectangle(x, y, bw, bh);
         using (var path = AppStyle.RoundedPath(r, 6))
         using (var b = new SolidBrush(fill))

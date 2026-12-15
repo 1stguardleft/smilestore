@@ -6,8 +6,8 @@ using System.Text.RegularExpressions;
 namespace SmileStore.App.Views;
 
 /// <summary>
-/// 로그 보기 화면. 사무원이 문제가 생겼을 때 이 화면을 사진 찍어 개발자에게 보내는 용도.
-/// logs\yyyy-MM-dd.log 를 날짜별로 골라 보고, 최신 기록이 위, 주의·오류는 색으로 강조한다.
+/// 문제 기록 화면(예전 '로그'). 사무원이 문제가 생겼을 때 이 화면을 사진 찍어 개발자에게 보내는 용도.
+/// logs\yyyy-MM-dd.log 를 날짜별로 골라 보고(처음엔 '문제만 보기'), 최신 기록이 위, 주의·오류는 색으로 강조한다.
 /// 줄을 고르면 아래 칸에 전체 내용(오류 상세 포함)을 보여 준다.
 /// </summary>
 public sealed partial class LogView : UserControl
@@ -17,8 +17,8 @@ public sealed partial class LogView : UserControl
     private readonly Dictionary<string, AntdUI.Button> _filterButtons = new();
     private readonly DataGridView _grid = new();
     private readonly TextBox _detail = new();
-    private readonly Label _count = new() { AutoSize = true, Font = AppStyle.Font(9.5f), ForeColor = AppStyle.Faint, Margin = new Padding(12, 14, 0, 0) };
-    private string _filter = "all";
+    private readonly Label _count = new() { AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.Faint, Margin = new Padding(12, 14, 0, 0) };
+    private string _filter = "problem";   // 처음엔 문제(주의·오류)만 (UI 점검 2026-12-15)
     private List<LogEntry> _entries = [];
 
     private static readonly Color WarnBg = Color.FromArgb(0xFF, 0xF8, 0xE6);
@@ -41,14 +41,14 @@ public sealed partial class LogView : UserControl
     private void Build()
     {
         var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, BackColor = AppStyle.PageBg };
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));   // 제목
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 74));   // 안내 + 프로그램 정보
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));   // 날짜·필터·버튼
+        var title = AppStyle.PageHead("문제 기록", "프로그램이 한 일과 생긴 문제를 날짜별로 보여 줘요");
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, Math.Max(60, title.PreferredSize.Height + title.Margin.Vertical)));   // 제목
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 104));  // 안내 + 프로그램 정보 (좁으면 두 줄씩)
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));   // 날짜·필터·버튼
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));   // 표
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 190));  // 자세히
 
-        var title = AppStyle.PageHeader("로그");
-        title.Dock = DockStyle.Fill;
+        title.Anchor = AnchorStyles.Left | AnchorStyles.Top;
         root.Controls.Add(title, 0, 0);
         root.Controls.Add(BuildGuide(), 0, 1);
         root.Controls.Add(BuildToolbar(), 0, 2);
@@ -66,20 +66,20 @@ public sealed partial class LogView : UserControl
         var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, Margin = new Padding(0) };
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 28));
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 55));
-        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 45));
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
         var icon = new Label { Text = ((char)0xE946).ToString(), Font = AppStyle.IconFont(12f), ForeColor = AppStyle.Accent, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Margin = new Padding(0) };
         grid.Controls.Add(icon, 0, 0);
         grid.Controls.Add(new Label
         {
             Text = "문제가 생기면 이 화면을 사진 찍어 개발자에게 보내 주세요. 빨간 줄(오류)을 누르면 아래에 자세한 내용이 나와요.",
-            Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true,
+            Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,   // 좁으면 줄을 바꿈(잘리지 않게)
             Font = AppStyle.Font(10.5f, true), ForeColor = Color.FromArgb(0x1E, 0x3A, 0x8A), Margin = new Padding(0),
         }, 1, 0);
         grid.Controls.Add(new Label
         {
-            Text = ProgramInfo(), Dock = DockStyle.Fill, TextAlign = ContentAlignment.TopLeft, AutoEllipsis = true,
-            Font = AppStyle.Font(9f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0),
+            Text = ProgramInfo(), Dock = DockStyle.Fill, TextAlign = ContentAlignment.TopLeft,
+            Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0),
         }, 1, 1);
         card.Controls.Add(grid);
 
@@ -100,7 +100,7 @@ public sealed partial class LogView : UserControl
         }
         catch { /* 표시용 */ }
         var mode = _host.IsDevelopment ? "개발 모드" : "운영 모드";
-        return $"프로그램 만든 날짜 {built}  ·  컴퓨터 {Environment.MachineName}  ·  {mode}  ·  로그 폴더 {_host.Log.LogDirectory}";
+        return $"프로그램 만든 날짜 {built}  ·  컴퓨터 {Environment.MachineName}  ·  {mode}  ·  기록 폴더 {_host.Log.LogDirectory}";
     }
 
     private Control BuildToolbar()
@@ -111,13 +111,13 @@ public sealed partial class LogView : UserControl
         bar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         var left = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Anchor = AnchorStyles.Left, Margin = new Padding(0) };
-        left.Controls.Add(new Label { Text = "날짜", AutoSize = true, Font = AppStyle.Font(10.5f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 9, 8, 0) });
+        left.Controls.Add(new Label { Text = "날짜", AutoSize = true, Font = AppStyle.Font(10.5f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 10, 8, 0) });
         _dates.Margin = new Padding(0, 0, 16, 0);
         _dates.SelectedIndexChanged += (_, _) => LoadSelectedDate();
         left.Controls.Add(_dates);
-        left.Controls.Add(FilterButton("all", "전체"));
         left.Controls.Add(FilterButton("problem", "문제만 보기"));
-        _count.Margin = new Padding(8, 9, 0, 0);
+        left.Controls.Add(FilterButton("all", "전체"));
+        _count.Margin = new Padding(8, 11, 0, 0);
         left.Controls.Add(_count);
         bar.Controls.Add(left, 0, 0);
 
@@ -125,13 +125,13 @@ public sealed partial class LogView : UserControl
         AntdUI.Button Tool(string text, EventHandler onClick, bool last = false)
         {
             var b = AppStyle.SecondaryButton(text);
-            b.AutoSize = false; b.Height = 34; AppStyle.FitWidth(b, 32); b.Margin = new Padding(0, 0, last ? 0 : 8, 0);
+            b.AutoSize = false; b.Height = AppStyle.BtnNormal; AppStyle.FitWidth(b, 32); b.Margin = new Padding(0, 0, last ? 0 : 8, 0);
             b.Click += onClick;
             right.Controls.Add(b);
             return b;
         }
         Tool("새로 고침", (_, _) => Reload());
-        Tool("로그 폴더 열기", (_, _) => Ui.OpenFolder(_host.Log.LogDirectory));
+        Tool("기록 폴더 열기", (_, _) => Ui.OpenFolder(_host.Log.LogDirectory));
         Tool("포탈 캡처 보기", (_, _) =>
         {
             var dir = Path.Combine(_host.Log.LogDirectory, "portal");
@@ -145,7 +145,7 @@ public sealed partial class LogView : UserControl
     private AntdUI.Button FilterButton(string key, string text)
     {
         var b = AppStyle.SecondaryButton(text);
-        b.AutoSize = false; b.Height = 34; AppStyle.FitWidth(b, 32, 64); b.Margin = new Padding(0, 0, 6, 0);
+        b.AutoSize = false; b.Height = AppStyle.BtnNormal; AppStyle.FitWidth(b, 32, 64); b.Margin = new Padding(0, 0, 6, 0);
         b.Click += (_, _) => { _filter = key; FillGrid(); };
         _filterButtons[key] = b;
         return b;
@@ -193,7 +193,7 @@ public sealed partial class LogView : UserControl
         card.Controls.Add(new Label
         {
             Text = "자세히  ·  위 표에서 줄을 누르세요", Dock = DockStyle.Top, Height = 28,
-            Font = AppStyle.Font(9.5f, true), ForeColor = AppStyle.TextSecondary,
+            Font = AppStyle.Font(10f, true), ForeColor = AppStyle.TextSecondary,
         });
 
         var host = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 12, 0, 0), Margin = new Padding(0) };
@@ -249,7 +249,7 @@ public sealed partial class LogView : UserControl
         {
             _host.Log.Error($"로그 읽기: {path}", ex);
             _entries = [];
-            Ui.Warn(this, $"로그를 읽지 못했습니다.\n\n{ex.Message}");
+            Ui.Warn(this, "이 날짜 기록을 읽지 못했어요.\n잠시 뒤 [새로 고침]을 눌러 주세요.");
         }
         FillGrid();
     }
@@ -346,7 +346,9 @@ public sealed partial class LogView : UserControl
         if (_grid.SelectedRows.Count > 0 && _grid.SelectedRows[0].Tag is LogEntry e)
             _detail.Text = e.Full; // AppendLine으로 모았으므로 이미 Windows 줄바꿈
         else
-            _detail.Text = _entries.Count == 0 ? "기록이 없어요." : "";
+            _detail.Text = _entries.Count == 0 ? "기록이 없어요."
+                : _filter == "problem" && _grid.Rows.Count == 0 ? "이 날짜에는 문제(주의·오류)가 없어요. 모든 기록을 보려면 [전체]를 누르세요."
+                : "";
     }
 
     private static string LevelText(string level) => level switch

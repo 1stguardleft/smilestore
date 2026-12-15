@@ -10,7 +10,6 @@ internal sealed class NavItem : Control
 
     public string Glyph { get; set; } = "";
     public string Caption { get; set; } = "";
-    public bool ComingSoon { get; set; }
 
     /// <summary>메뉴를 접었을 때 : 아이콘만 가운데에 그린다(이름은 마우스를 올리면 풍선 도움말).</summary>
     public bool Compact
@@ -33,6 +32,7 @@ internal sealed class NavItem : Control
         Height = 44;
         Cursor = Cursors.Hand;
         DoubleBuffered = true;
+        TabStop = true;   // 키보드(Tab)로도 메뉴를 고를 수 있게 (UI 점검 2026-12-15)
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint
             | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
     }
@@ -40,6 +40,14 @@ internal sealed class NavItem : Control
     protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
     protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
     protected override void OnMouseClick(MouseEventArgs e) { Activated?.Invoke(this, EventArgs.Empty); base.OnMouseClick(e); }
+    protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+    protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+    protected override bool IsInputKey(Keys keyData) => keyData is Keys.Enter or Keys.Space || base.IsInputKey(keyData);
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (e.KeyCode is Keys.Enter or Keys.Space) { Activated?.Invoke(this, EventArgs.Empty); e.Handled = true; }
+        base.OnKeyDown(e);
+    }
 
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -56,8 +64,16 @@ internal sealed class NavItem : Control
             g.FillPath(b, path);
         }
 
-        var dim = ComingSoon && !_selected;
-        var iconColor = _selected ? AppStyle.SidebarSelectedText : dim ? AppStyle.SidebarSection : AppStyle.SidebarText;
+        // 키보드로 고르는 중이면 초록 테두리
+        if (Focused)
+        {
+            int inset = _compact ? 10 : 12;
+            using var pen = new Pen(AppStyle.Pine, 2);
+            using var path = AppStyle.RoundedPath(new RectangleF(inset + 1, 3, Width - inset * 2 - 2, Height - 6), 9);
+            g.DrawPath(pen, path);
+        }
+
+        var iconColor = _selected ? AppStyle.SidebarSelectedText : AppStyle.SidebarText;
         if (!string.IsNullOrEmpty(Glyph))
         {
             using var icf = AppStyle.IconFont(13f);
@@ -67,7 +83,7 @@ internal sealed class NavItem : Control
         if (_compact) return;
 
         int textRight = Width - 18;
-        var textColor = _selected ? AppStyle.SidebarSelectedText : dim ? AppStyle.SidebarSection : AppStyle.SidebarText;
+        var textColor = _selected ? AppStyle.SidebarSelectedText : AppStyle.SidebarText;
         var f = AppStyle.Font(11f, _selected);
         TextRenderer.DrawText(g, Caption, f, new Rectangle(58, 0, Math.Max(0, textRight - 58), Height),
             textColor, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);

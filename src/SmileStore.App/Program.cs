@@ -58,7 +58,7 @@ internal static class Program
         // 전역 예외 처리: 오류가 나도 프로그램이 죽지 않고 쉬운 안내 + 로그 기록.
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
         Application.ThreadException += (_, e) => HandleGlobal(e.Exception);
-        AppDomain.CurrentDomain.UnhandledException += (_, e) => HandleGlobal(e.ExceptionObject as Exception);
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => HandleGlobal(e.ExceptionObject as Exception, e.IsTerminating);
 
         try
         {
@@ -66,8 +66,19 @@ internal static class Program
         }
         catch (Exception ex)
         {
+            // 아직 로그가 없을 때라 시작 오류는 exe 옆 logs 폴더에 따로 남긴다(UI 점검 2026-12-15)
+            string? saved = null;
+            try
+            {
+                var dir = Path.Combine(AppContext.BaseDirectory, "logs");
+                Directory.CreateDirectory(dir);
+                saved = Path.Combine(dir, "시작오류.txt");
+                File.AppendAllText(saved, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] 시작 실패\r\n{ex}\r\n\r\n");
+            }
+            catch { saved = null; }
             MessageBox.Show(
-                "프로그램을 시작하지 못했습니다.\n\n" + ex.Message,
+                "프로그램을 시작하지 못했어요.\n\n컴퓨터를 다시 켠 뒤 한 번 더 열어 보고, 또 안 되면 개발자에게 알려 주세요." +
+                (saved is null ? "" : $"\n\n(기록 : {saved})"),
                 "스마일상회", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
         }
@@ -105,13 +116,14 @@ internal static class Program
     [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
     [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hWnd);
 
-    private static void HandleGlobal(Exception? ex)
+    // 기술 메시지(ex.Message)는 로그에만 남기고 창에는 할 일만 쓴다(UI 점검 2026-12-15)
+    private static void HandleGlobal(Exception? ex, bool terminating = false)
     {
-        try { _host?.Log.Error("처리되지 않은 오류", ex); } catch { }
+        try { _host?.Log.Error(terminating ? "처리되지 않은 오류(프로그램 종료)" : "처리되지 않은 오류", ex); } catch { }
         MessageBox.Show(
-            "예상치 못한 오류가 발생했습니다.\n잠시 후 다시 시도해 주세요.\n\n" +
-            (ex?.Message ?? "알 수 없는 오류") +
-            "\n\n문제가 계속되면 개발자에게 logs 폴더의 기록을 전달해 주세요.",
+            terminating
+                ? "예상치 못한 문제가 생겨 프로그램이 꺼져요.\n\n다시 켠 뒤 하던 작업을 한 번 더 해 주세요.\n또 생기면 [문제 기록] 화면을 사진 찍어 보내 주세요."
+                : "예상치 못한 문제가 생겼어요.\n\n하던 작업을 한 번 더 해 보고,\n또 생기면 왼쪽 메뉴 [문제 기록] 화면을 사진 찍어 보내 주세요.",
             "스마일상회", MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 }

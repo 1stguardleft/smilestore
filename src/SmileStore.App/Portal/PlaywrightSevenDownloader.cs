@@ -235,7 +235,7 @@ public sealed class PlaywrightSevenDownloader : ISevenDataProvider
             if (ExcelInputReader.Detect(saved) != InputKind.Sev)
                 throw new SevenDataException(
                     "내려받은 파일이 '직납 입고 내역 조정' 조회 엑셀 형식이 아닙니다.\n" +
-                    "포탈 화면이 바뀌었을 수 있습니다. 잠시 뒤 다시 실행하고, 계속 안 되면 개발자에게 logs 폴더의 기록을 전달해 주세요.");
+                    "포탈 화면이 바뀌었을 수 있어요. 잠시 뒤 다시 실행하고, 계속 안 되면 [문제 기록] 화면을 사진 찍어 보내 주세요.");
             var rows = ExcelInputReader.ReadSev(saved);
             var outside = rows.Count(r => r.Date < from || r.Date > to);
             if (outside > 0)
@@ -260,7 +260,7 @@ public sealed class PlaywrightSevenDownloader : ISevenDataProvider
             _log?.Error($"파트너포탈 자동 다운로드 시간 초과 (단계: {step})", ex);
             throw new SevenDataException(
                 $"파트너포탈 '{step}' 단계에서 시간이 너무 오래 걸립니다.\n" +
-                "인터넷 연결을 확인한 뒤 다시 실행해 주세요. 계속 안 되면 개발자에게 logs 폴더의 기록을 전달해 주세요.", ex);
+                "인터넷 연결을 확인한 뒤 다시 실행해 주세요. 계속 안 되면 [문제 기록] 화면을 사진 찍어 보내 주세요.", ex);
         }
         catch (Exception ex) when (ex is PlaywrightException or ReconcileException)
         {
@@ -268,7 +268,7 @@ public sealed class PlaywrightSevenDownloader : ISevenDataProvider
             _log?.Error($"파트너포탈 자동 다운로드 오류 (단계: {step})", ex);
             throw new SevenDataException(
                 $"파트너포탈 자동 다운로드가 '{step}' 단계에서 멈췄습니다.\n" +
-                "포탈 화면이 바뀌었을 수 있습니다. 잠시 뒤 다시 실행하고, 계속 안 되면 개발자에게 logs 폴더의 기록을 전달해 주세요.", ex);
+                "포탈 화면이 바뀌었을 수 있어요. 잠시 뒤 다시 실행하고, 계속 안 되면 [문제 기록] 화면을 사진 찍어 보내 주세요.", ex);
         }
         finally
         {

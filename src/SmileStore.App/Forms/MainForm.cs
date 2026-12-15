@@ -5,11 +5,12 @@ using SmileStore.Core.DailyClose;
 namespace SmileStore.App.Forms;
 
 // 판매박사 DB 가져오기는 별도 메뉴 없이 일정산 실행 때 자동으로 한다(DailyCloseView.EnsureLatestDb).
-public enum NavKey { Home, DailyClose, DailyCloseLookup, ProductBarcode, Settings, Log, StoreCourse, OrderQty, MonthClose, CardClose }
+public enum NavKey { Home, DailyClose, DailyCloseLookup, ProductBarcode, Settings, Log, StoreCourse, MonthClose }
 
 /// <summary>
-/// 셸 화면: 다크 사이드바(전체 메뉴) + 우측 콘텐츠 + 하단 모드 배너.
-/// 1차 기능은 동작하고, 추후 모듈은 누르면 "준비 중" 화면을 보여 준다.
+/// 셸 화면: 흰 사이드바(전체 메뉴) + 우측 콘텐츠 + 하단 모드 배너.
+/// 메뉴는 매일 쓰는 순서대로, 가끔 쓰는 상품 바코드·설정·문제 기록은 아래 "관리"에 둔다(UI 점검 2026-12-15).
+/// 예전 "준비 중(발주량 · 카드정산)" 줄과 준비 중 화면은 누를 수 없어 없앰(추후 기능은 requirement 문서로 관리).
 /// </summary>
 public sealed class MainForm : Form
 {
@@ -28,31 +29,24 @@ public sealed class MainForm : Form
     private NavItem _fold = null!;
     private bool _collapsed;
 
-    private sealed record MenuDef(NavKey Key, int Icon, string Caption, bool ComingSoon, string Desc = "");
+    private sealed record MenuDef(NavKey Key, int Icon, string Caption);
 
+    // 매일 쓰는 순서 : 일정산 수행 바로 아래 일정산 조회(2026-12-06 사용자 요청), 그다음 발주서 작성
     private static readonly MenuDef[] Primary =
     [
-        new(NavKey.Home, 0xE80F, "홈", false),
-        new(NavKey.DailyClose, 0xE9D5, "일정산 수행", false),
-        new(NavKey.DailyCloseLookup, 0xE721, "일정산 조회", false),   // 저장된 날짜별 결과(SQLite)를 결과 화면 모양으로 보기
-        new(NavKey.MonthClose, 0xE787, "월정산 수행", false,           // 2026-12-11 1단계 : 파트너포탈 직납 마감 내역 조회(PPOD0160)
-            "월 단위 정산 : 1단계로 파트너포탈 직납 마감 내역을 보여 줘요."),
-        new(NavKey.ProductBarcode, 0xE8EC, "상품 바코드", false),    // 세븐 포탈 입고 입력용 판매박사 상품 ↔ 세븐 바코드 (requirement 5.8)
-        new(NavKey.StoreCourse, 0xE719, "발주서 작성", false), // 2차 (requirement 8장)
+        new(NavKey.Home, 0xE80F, "홈"),
+        new(NavKey.DailyClose, 0xE9D5, "일정산 수행"),
+        new(NavKey.DailyCloseLookup, 0xE721, "일정산 조회"),   // 저장된 날짜별 결과(SQLite)를 결과 화면 모양으로 보기
+        new(NavKey.StoreCourse, 0xE719, "발주서 작성"),        // 2차 (requirement 8장)
+        new(NavKey.MonthClose, 0xE787, "월정산 수행"),          // 2026-12-11 사용자 요청 이름, 1단계 : 파트너포탈 직납 마감 내역 조회(PPOD0160)
     ];
 
-    // 설정은 메뉴 맨 아래(추후 기능 다음)에 둔다
-    private static readonly MenuDef SettingsMenu = new(NavKey.Settings, 0xE713, "설정", false);
-
-    // 로그 보기: 문제가 생기면 사무원이 화면을 사진 찍어 개발자에게 전달하는 용도(설정 바로 아래)
-    private static readonly MenuDef LogMenu = new(NavKey.Log, 0xE8A5, "로그", false);
-
-    private static readonly MenuDef[] Future =
+    // 관리 : 가끔 쓰는 것. 상품 바코드(포탈 입고 넣기용, requirement 5.8) · 설정 · 문제 기록(예전 "로그")
+    private static readonly MenuDef[] Manage =
     [
-        new(NavKey.OrderQty, 0xE710, "발주량 입력 / 추천", true,
-            "매장×품목 발주량을 입력하고, 지난 배송을 바탕으로 추천값을 제안합니다."),
-        new(NavKey.CardClose, 0xE8C7, "카드정산", true,
-            "카드사별 대사와 차이를 확인합니다. 업무 정의 확정 후 제공됩니다."),
+        new(NavKey.ProductBarcode, 0xE8EC, "상품 바코드"),
+        new(NavKey.Settings, 0xE713, "설정"),
+        new(NavKey.Log, 0xE8A5, "문제 기록"),   // 문제가 생기면 사무원이 화면을 사진 찍어 개발자에게 전달하는 용도
     ];
 
     public MainForm(AppHost host)
@@ -105,31 +99,18 @@ public sealed class MainForm : Form
             AutoScroll = true,
         };
 
-        // 지금 쓰는 메뉴만 위에 두고, 추후 기능은 '준비 중' 한 줄로만 알린다(누를 수 없음)
         foreach (var d in Primary) list.Controls.Add(MakeNav(d));
-        list.Controls.Add(SectionLabel("준비 중"));
-        var future = new Label
-        {
-            Text = string.Join(" · ", Future.Select(f => f.Caption.Split(' ')[0])),
-            AutoSize = false, Width = 239, Height = 26,
-            Font = AppStyle.Font(10f), ForeColor = AppStyle.SidebarSection,
-            Padding = new Padding(26, 0, 0, 0), Margin = new Padding(0),
-            TextAlign = ContentAlignment.MiddleLeft,
-        };
-        _wideOnly.Add(future);
-        list.Controls.Add(future);
 
-        // 관리(설정·로그)와 메뉴 접기는 맨 아래에 붙인다
+        // 관리(상품 바코드·설정·문제 기록)와 메뉴 접기는 맨 아래에 붙인다
         var bottom = new FlowLayoutPanel
         {
-            Dock = DockStyle.Bottom, Height = 30 + 12 + 44 * 3 + 8 + 12,
+            Dock = DockStyle.Bottom, Height = 30 + 12 + 44 * (Manage.Length + 1) + 8 + 12,
             FlowDirection = FlowDirection.TopDown, WrapContents = false,
             BackColor = AppStyle.Sidebar, Padding = new Padding(0, 0, 0, 12),
         };
         bottom.Controls.Add(SectionLabel("관리"));
-        bottom.Controls.Add(MakeNav(SettingsMenu));
-        bottom.Controls.Add(MakeNav(LogMenu));
-        _fold = new NavItem { Width = 239, Height = 44, Margin = new Padding(0, 8, 0, 0) };
+        foreach (var d in Manage) bottom.Controls.Add(MakeNav(d));
+        _fold = new NavItem { Width = SideWide - 1, Height = 44, Margin = new Padding(0, 8, 0, 0) };
         _fold.Activated += (_, _) => SetSidebarCollapsed(!_collapsed, save: true);
         bottom.Controls.Add(_fold);
 
@@ -207,7 +188,7 @@ public sealed class MainForm : Form
         Font = AppStyle.Font(9f, true),
         ForeColor = AppStyle.SidebarSection,
         AutoSize = false,
-        Width = 239,
+        Width = SideWide - 1,
         Height = 30,
         TextAlign = ContentAlignment.BottomLeft,
         Padding = new Padding(26, 0, 0, 4),
@@ -220,8 +201,7 @@ public sealed class MainForm : Form
         {
             Glyph = Ico(d.Icon),
             Caption = d.Caption,
-            ComingSoon = d.ComingSoon,
-            Width = 239,
+            Width = SideWide - 1,
             Height = 44,
             Margin = new Padding(0),
         };
@@ -242,7 +222,7 @@ public sealed class MainForm : Form
 
     private void NavigateTo(NavKey key, bool reload)
     {
-        _host.Log.Info($"화면 이동: {key}"); // 문제 생기기 전 사용자가 어떤 순서로 움직였는지 추적용
+        _host.Log.Info($"화면 이동: {CaptionOf(key)}"); // 문제 생기기 전 사용자가 어떤 순서로 움직였는지 추적용(한글 메뉴 이름)
         if (!_views.TryGetValue(key, out var view))
         {
             try
@@ -252,7 +232,7 @@ public sealed class MainForm : Form
             catch (Exception ex)
             {
                 _host.Log.Error($"화면 열기 실패: {key}", ex);
-                Ui.Error(this, $"화면을 여는 중 문제가 발생했습니다.\n\n{ex.Message}");
+                Ui.Error(this, $"'{CaptionOf(key)}' 화면을 열지 못했어요.\n\n한 번 더 눌러 보고, 또 안 되면 [문제 기록] 화면을 사진 찍어 보내 주세요.");
                 return;
             }
             view.Dock = DockStyle.Fill;
@@ -262,6 +242,7 @@ public sealed class MainForm : Form
         if (view is HomeView home) home.Refresh();
         if (view is LogView log && log.IsHandleCreated) log.Reload(); // 다시 열 때 최신 기록 반영
         if (reload && view is DailyCloseLookupView lookup) lookup.Reload();   // 그사이 일정산을 했을 수 있음
+        if (reload && view is ProductBarcodeView barcode && barcode.IsHandleCreated) barcode.Reload();   // 그사이 판매박사에 바코드를 넣었을 수 있음
 
         _content.SuspendLayout();
         _content.Controls.Clear();
@@ -282,8 +263,12 @@ public sealed class MainForm : Form
         NavKey.Log => new LogView(_host),
         NavKey.StoreCourse => new StoreCourseView(_host),
         NavKey.MonthClose => new MonthCloseView(_host),
-        _ => ComingSoon(key),
+        _ => throw new ArgumentOutOfRangeException(nameof(key), key, null),
     };
+
+    /// <summary>메뉴 키의 한글 이름(기록·안내용).</summary>
+    private static string CaptionOf(NavKey key)
+        => Primary.Concat(Manage).FirstOrDefault(d => d.Key == key)?.Caption ?? key.ToString();
 
     /// <summary>결과 화면의 [지금 자료로 다시 맞춰 보기] : 일정산 수행 화면으로 가서 그 기준 출고일로 다시 실행한다(끝나면 결과 화면으로 돌아옴).</summary>
     public void RerunDailyClose(DateOnly baseDate)
@@ -304,12 +289,6 @@ public sealed class MainForm : Form
         _content.Controls.Add(view);
         _content.ResumeLayout();
         foreach (var (k, item) in _navItems) item.Selected = k == NavKey.DailyClose;
-    }
-
-    private static ComingSoonView ComingSoon(NavKey key)
-    {
-        var d = Primary.Concat(Future).First(f => f.Key == key);
-        return new ComingSoonView(Ico(d.Icon), d.Caption, d.Desc);
     }
 
     /// <summary>코드포인트로 Segoe MDL2 아이콘 글리프 문자열을 만든다.</summary>

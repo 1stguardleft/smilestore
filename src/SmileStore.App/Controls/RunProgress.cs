@@ -132,7 +132,7 @@ internal sealed class RunProgress : Card
         r.Detail.Text = detail;
         (r.Icon.Text, var color) = state switch
         {
-            State.Running => (Glyph(0xE768), AppStyle.Accent),       // 재생
+            State.Running => (Glyph(0xE768), AppStyle.Pine),         // 재생 (앱 주색 초록, UI 점검 2026-12-15)
             State.Done => (Glyph(0xE930), AppStyle.OkGreenText),     // 원 안 체크
             State.Failed => (Glyph(0xEA39), AppStyle.CheckRedText),  // 원 안 X
             State.Skipped => (Glyph(0xE738), AppStyle.Faint),        // 빼기
@@ -146,7 +146,7 @@ internal sealed class RunProgress : Card
         r.Detail.ForeColor = state switch
         {
             State.Failed => AppStyle.CheckRedText,
-            State.Running => AppStyle.Accent,
+            State.Running => AppStyle.Pine,
             _ => AppStyle.TextSecondary,
         };
     }

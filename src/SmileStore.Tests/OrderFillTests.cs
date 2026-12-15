@@ -33,13 +33,21 @@ public sealed class OrderFillTests : IDisposable
         Assert.Equal(OutBasis.TwoWeeks, e.Basis);
 
         // 전전주를 모르면 지난주 판매량만 : 17 + 0 - 5 = 12
-        e = OrderFill.EstimateOut(5, 1, h with { Stock2 = null }, 0);
+        e = OrderFill.EstimateOut(5, 1, h with { Out2 = null, Stock2 = null }, 0);
         Assert.Equal(12, e.Qty);
         Assert.Equal(OutBasis.OneWeek, e.Basis);
 
-        // 오늘 재고나 지난주 재고를 모르면 지난주 배송 수량 그대로
-        Assert.Equal(new OutEstimate(15, OutBasis.LastDelivery), OrderFill.EstimateOut(null, null, h, 2));
-        Assert.Equal(new OutEstimate(15, OutBasis.LastDelivery), OrderFill.EstimateOut(5, null, h with { Stock1 = null }, 2));
+        // 재고 빈칸은 0으로 (2026-12-15) : 오늘 빈칸 → 전전주 20, 지난주 8 + 15 - 0 - 0 = 23, 평균 21.5 + 2 - 0 = 23.5 → 24
+        Assert.Equal(new OutEstimate(24, OutBasis.TwoWeeks), OrderFill.EstimateOut(null, null, h, 2));
+        // 지난주 빈칸 → 지난주 판매 0 + 15 - 5 - 1 = 9, 전전주 10 + 20 - 0 - 2 = 28, 평균 18.5 + 2 - 5 = 15.5 → 16
+        Assert.Equal(new OutEstimate(16, OutBasis.TwoWeeks), OrderFill.EstimateOut(5, 1, h with { Stock1 = null }, 2));
+        // 전전주 재고 빈칸 → 0 + 20 - 8 - 2 = 10, 지난주 17, 평균 13.5 - 5 = 8.5 → 9
+        Assert.Equal(9, OrderFill.EstimateOut(5, 1, h with { Stock2 = null }, 0).Qty);
+
+        // 지난주·전전주 배송이 없고 판매도 없는 품목(매장이 안 다룸)은 안전재고가 있어도 비움
+        Assert.Null(OrderFill.EstimateOut(null, null, new OutHistory(0, null, null, 0, null), 3).Qty);
+        // 배송은 없어도 재고가 팔렸으면 계산 : 지난주 판매 4 - 1 = 3, 평균 3 + 2 - 1 = 4
+        Assert.Equal(4, OrderFill.EstimateOut(1, null, new OutHistory(0, 4, null, null, null), 2).Qty);
 
         // 지난 배송이 없으면 못 구함, 계산이 0 이하면 비움
         Assert.Equal(new OutEstimate(null, OutBasis.None), OrderFill.EstimateOut(5, null, new OutHistory(null, null, null, null, null), 0));
