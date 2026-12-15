@@ -23,69 +23,58 @@ public sealed class OrderFillTests : IDisposable
     }
 
     [Fact]
-    public void 출고량산정_1단계_지난주_전전주_판매량_평균()
+    public void 출고량산정_목표재고_그대로_올림_내림()
     {
-        // 전전주 판매 = 10 + 20 - 8 - 2 = 20, 지난주 판매 = 8 + 15 - 5 - 1 = 17, 평균 18.5
-        // 출고 = 18.5 + 안전재고 2 - 오늘 재고 5 = 15.5 → 16
-        var h = new OutHistory(Out1: 15, Stock1: 8, Return1: 2, Out2: 20, Stock2: 10);
-        var e = OrderFill.EstimateOut(stockNow: 5, returnNow: 1, h, safetyStock: 2);
-        Assert.Equal(16, e.Qty);
-        Assert.Equal(OutBasis.TwoWeeks, e.Basis);
+        var rule = new TargetRule();   // 다 팔리면 +10%(적어도 1개), 30% 넘게 남으면 넘은 만큼 내림
+        // 지난주 목표 = 지난주 재고 5 + 지난주 출고 15 = 20
+        var h = new OutHistory(Out1: 15, Stock1: 5);
 
-        // 전전주를 모르면 지난주 판매량만 : 17 + 0 - 5 = 12
-        e = OrderFill.EstimateOut(5, 1, h with { Out2 = null, Stock2 = null }, 0);
-        Assert.Equal(12, e.Qty);
-        Assert.Equal(OutBasis.OneWeek, e.Basis);
+        // 조금 남음(재고 4 + 반품 1 = 5, 기준 6 이하) → 목표 그대로 20, 출고 20 − 4 = 16
+        Assert.Equal(new OutEstimate(16, OutBasis.Keep, 20), OrderFill.EstimateOut(4, 1, h, rule));
+        // 반품도 남은 양 : 재고 0 + 반품 3 → 그대로, 출고 20
+        Assert.Equal(new OutEstimate(20, OutBasis.Keep, 20), OrderFill.EstimateOut(0, 3, h, rule));
 
-        // 재고 빈칸은 0으로 (2026-12-15) : 오늘 빈칸 → 전전주 20, 지난주 8 + 15 - 0 - 0 = 23, 평균 21.5 + 2 - 0 = 23.5 → 24
-        Assert.Equal(new OutEstimate(24, OutBasis.TwoWeeks), OrderFill.EstimateOut(null, null, h, 2));
-        // 지난주 빈칸 → 지난주 판매 0 + 15 - 5 - 1 = 9, 전전주 10 + 20 - 0 - 2 = 28, 평균 18.5 + 2 - 5 = 15.5 → 16
-        Assert.Equal(new OutEstimate(16, OutBasis.TwoWeeks), OrderFill.EstimateOut(5, 1, h with { Stock1 = null }, 2));
-        // 전전주 재고 빈칸 → 0 + 20 - 8 - 2 = 10, 지난주 17, 평균 13.5 - 5 = 8.5 → 9
-        Assert.Equal(9, OrderFill.EstimateOut(5, 1, h with { Stock2 = null }, 0).Qty);
+        // 다 팔림 → 20 + 2 = 22. 재고·반품 빈칸은 0 (2026-12-15)
+        Assert.Equal(new OutEstimate(22, OutBasis.Raise, 22), OrderFill.EstimateOut(0, 0, h, rule));
+        Assert.Equal(new OutEstimate(22, OutBasis.Raise, 22), OrderFill.EstimateOut(null, null, h, rule));
+        // 목표가 작아도 적어도 1개 올림 : 3 → 4,  반올림 : 15 × 10% = 1.5 → 2
+        Assert.Equal(new OutEstimate(4, OutBasis.Raise, 4), OrderFill.EstimateOut(0, 0, new OutHistory(3, 0), rule));
+        Assert.Equal(17, OrderFill.EstimateOut(null, null, new OutHistory(15, null), rule).Target);
 
-        // 지난주·전전주 배송이 없고 판매도 없는 품목(매장이 안 다룸)은 안전재고가 있어도 비움
-        Assert.Null(OrderFill.EstimateOut(null, null, new OutHistory(0, null, null, 0, null), 3).Qty);
-        // 배송은 없어도 재고가 팔렸으면 계산 : 지난주 판매 4 - 1 = 3, 평균 3 + 2 - 1 = 4
-        Assert.Equal(4, OrderFill.EstimateOut(1, null, new OutHistory(0, 4, null, null, null), 2).Qty);
+        // 많이 남음(재고 10 + 반품 2 = 12, 기준 6) → 6 넘은 만큼 내려 14, 출고 14 − 10 = 4
+        Assert.Equal(new OutEstimate(4, OutBasis.Lower, 14), OrderFill.EstimateOut(10, 2, h, rule));
+        // 거의 안 팔림(남은 양 20) → 목표 20 − 14 = 6, 재고 20이 더 많아 출고 없음
+        Assert.Equal(new OutEstimate(null, OutBasis.Lower, 6), OrderFill.EstimateOut(20, 0, h, rule));
 
-        // 지난 배송이 없으면 못 구함, 계산이 0 이하면 비움
-        Assert.Equal(new OutEstimate(null, OutBasis.None), OrderFill.EstimateOut(5, null, new OutHistory(null, null, null, null, null), 0));
-        Assert.Null(OrderFill.EstimateOut(30, 0, h, 0).Qty);
+        // 규칙 바꾸기 : 다 팔리면 +20%, 50% 넘게 남을 때만 내림
+        var r2 = new TargetRule(20, 50);
+        Assert.Equal(new OutEstimate(24, OutBasis.Raise, 24), OrderFill.EstimateOut(0, 0, h, r2));
+        Assert.Equal(new OutEstimate(10, OutBasis.Keep, 20), OrderFill.EstimateOut(10, 0, h, r2));
+
+        // 최소 목표재고 : 목표가 그보다 작아지지 않음
+        Assert.Equal(new OutEstimate(21, OutBasis.Keep, 25), OrderFill.EstimateOut(4, 1, h, rule with { MinTarget = 25 }));
+        Assert.Equal(new OutEstimate(4, OutBasis.Lower, 14), OrderFill.EstimateOut(10, 2, h, rule with { MinTarget = 10 }));
+
+        // 지난주 재고 빈칸은 0 : 목표 = 지난주 출고. 배송이 0이어도 재고가 있었으면 계산
+        Assert.Equal(new OutEstimate(17, OutBasis.Raise, 17), OrderFill.EstimateOut(0, 0, h with { Stock1 = null }, rule));
+        Assert.Equal(new OutEstimate(5, OutBasis.Keep, 6), OrderFill.EstimateOut(1, null, new OutHistory(0, 6), rule));
+
+        // 지난 배송을 모르거나, 지난주 목표가 0(다루지 않는 품목)이면 최소 목표재고가 있어도 비움
+        Assert.Equal(new OutEstimate(null, OutBasis.None, 0), OrderFill.EstimateOut(5, null, new OutHistory(null, 4), rule));
+        Assert.Equal(new OutEstimate(null, OutBasis.None, 0), OrderFill.EstimateOut(null, null, new OutHistory(0, null), rule with { MinTarget = 5 }));
     }
 
     [Fact]
-    public void 출고량산정_최근3주_같은비율과_가중평균()
+    public void 목표재고_규칙은_설정에서_읽고_없으면_기본값()
     {
-        // 판매량 : 지난주 8+15−5−1 = 17, 전전주 10+20−8−2 = 20, 3주 전 6+12−10−1 = 7
-        var h = new OutHistory(Out1: 15, Stock1: 8, Return1: 2, Out2: 20, Stock2: 10, Return2: 1, Out3: 12, Stock3: 6);
-        // 같은 비율 : (17+20+7)/3 = 14.67 + 안전 2 − 오늘 5 = 11.67 → 12
-        Assert.Equal(new OutEstimate(12, OutBasis.ThreeWeeks), OrderFill.EstimateOut(5, 1, h, 2));
-        // 가중 50:30:20 : 8.5+6+1.4 = 15.9 + 2 − 5 = 12.9 → 13
-        Assert.Equal(new OutEstimate(13, OutBasis.ThreeWeeks), OrderFill.EstimateOut(5, 1, h, 2, OutAverage.Weighted));
-
-        // 3주 전 배송이 없으면 2주 : 같은 비율 18.5 − 3 = 15.5 → 16, 가중 70:30 17.9 − 3 = 14.9 → 15
-        var two = h with { Out3 = null, Stock3 = null };
-        Assert.Equal(new OutEstimate(16, OutBasis.TwoWeeks), OrderFill.EstimateOut(5, 1, two, 2));
-        Assert.Equal(new OutEstimate(15, OutBasis.TwoWeeks), OrderFill.EstimateOut(5, 1, two, 2, OutAverage.Weighted));
-
-        // 전전주 배송이 없으면 3주 전이 있어도 지난주만 : 17 + 2 − 5 = 14 (어느 방식이든 같음)
-        var one = h with { Out2 = null };
-        Assert.Equal(new OutEstimate(14, OutBasis.OneWeek), OrderFill.EstimateOut(5, 1, one, 2));
-        Assert.Equal(new OutEstimate(14, OutBasis.OneWeek), OrderFill.EstimateOut(5, 1, one, 2, OutAverage.Weighted));
-
-        // 3주 전 재고·전전주 반품 빈칸은 0 : 3주 전 판매량 0+12−10−0 = 2 → (17+20+2)/3 = 13 + 2 − 5 = 10
-        Assert.Equal(10, OrderFill.EstimateOut(5, 1, h with { Stock3 = null, Return2 = null }, 2).Qty);
-
-        // 세 주 모두 배송 0이고 판매량도 0이면(다루지 않는 품목) 비움
-        Assert.Null(OrderFill.EstimateOut(null, null, new OutHistory(0, null, null, 0, null, null, 0, null), 3).Qty);
-
-        // 비율은 합이 1, 최근 주부터
-        foreach (var m in new[] { OutAverage.Equal, OutAverage.Weighted })
-            for (int n = 1; n <= 3; n++) Assert.Equal(1m, Math.Round(OrderFill.Weights(m, n).Sum(), 6));
-        Assert.Equal("50 : 30 : 20", OrderFill.WeightsText(OutAverage.Weighted, 3));
-        Assert.Equal(OutAverage.Weighted, OrderFill.ParseAverage("weighted"));
-        Assert.Equal(OutAverage.Equal, OrderFill.ParseAverage(null));
+        var db = new SmileDatabase(Path.Combine(_root, "rule.db"));
+        db.EnsureCreated();
+        var s = new SettingsRepository(db);
+        Assert.Equal(new TargetRule(10, 30, 0), OrderFill.ReadTargetRule(s));
+        s.Set(SettingsRepository.KeyOrderRaisePct, "20");
+        s.Set(SettingsRepository.KeyOrderLeftPct, "500");   // 범위를 넘으면 100으로
+        s.Set(SettingsRepository.KeyOrderSafetyStock, "3");
+        Assert.Equal(new TargetRule(20, 100, 3), OrderFill.ReadTargetRule(s));
     }
 
     [Fact]
@@ -125,6 +114,35 @@ public sealed class OrderFillTests : IDisposable
         Assert.Equal(1, repo.ClearCells(d));                    // 이 날짜 모든 코스
         Assert.Empty(repo.CountCells(d));
         Assert.Single(repo.Get(d.AddDays(-7), 1L).Cells);       // 다른 날짜는 그대로
+    }
+
+    [Fact]
+    public void 출고_지우기는_출고만_비우고_재고_반품_메모는_남김()
+    {
+        var db = new SmileDatabase(Path.Combine(_root, "o.db"));
+        db.EnsureCreated();
+        var repo = new OrderEntryRepository(db);
+        var d = new DateOnly(2026, 12, 16);
+        repo.SaveCell(d, 1L, 1, "바나나", new OrderEntryCell(8, 15, true, 2));      // 자동 출고
+        repo.SaveCell(d, 1L, 2, "바나나", new OrderEntryCell(null, 6, false, null)); // 직접 적은 출고만 있는 칸
+        repo.SaveCell(d, 1L, 3, "바나나", new OrderEntryCell(3, null, false, null)); // 출고 없음
+        repo.SaveCell(d, 2L, 4, "바나나", new OrderEntryCell(1, 4, false, null));
+        repo.SaveCell(d.AddDays(-7), 1L, 1, "바나나", new OrderEntryCell(5, 10, false, null));
+        repo.SaveMemo(d, 1L, 1, "문 앞");
+        Assert.Equal(new Dictionary<long, int> { [1] = 2, [2] = 1 }, repo.CountOuts(d));
+
+        Assert.Equal(2, repo.ClearOuts(d, 1L));                 // 이 코스만
+        var mine = repo.Get(d, 1L);
+        Assert.Equal(new OrderEntryCell(8, null, false, 2), mine.Get(1, "바나나"));   // 재고·반품은 남음
+        Assert.Equal(new OrderEntryCell(3, null, false, null), mine.Get(3, "바나나"));
+        Assert.Equal(2, mine.Cells.Count);                      // 출고만 있던 칸은 줄이 없어짐
+        Assert.Equal("문 앞", mine.Memo(1));
+        Assert.Equal(4, repo.Get(d, 2L).Get(4, "바나나").Out);   // 다른 코스는 그대로
+
+        Assert.Equal(1, repo.ClearOuts(d));                     // 이 날짜 모든 코스
+        Assert.Empty(repo.CountOuts(d));
+        Assert.Equal(1, repo.Get(d, 2L).Get(4, "바나나").Stock);
+        Assert.Equal(10, repo.Get(d.AddDays(-7), 1L).Get(1, "바나나").Out);   // 다른 날짜는 그대로
     }
 
     [Fact]

@@ -134,6 +134,42 @@ public sealed class OrderEntryRepository
         return map;
     }
 
+    /// <summary>날짜의 코스(기사)별 출고가 적힌 칸 수 (발주서 작성 [출고 지우기], 2026-12-16).</summary>
+    public Dictionary<long, int> CountOuts(DateOnly date)
+    {
+        var map = new Dictionary<long, int>();
+        using var conn = _db.OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT driver_id, COUNT(*) FROM order_entry WHERE ship_date = $d AND out_qty IS NOT NULL GROUP BY driver_id";
+        cmd.Parameters.AddWithValue("$d", Key(date));
+        using var r = cmd.ExecuteReader();
+        while (r.Read()) map[r.GetInt64(0)] = r.GetInt32(1);
+        return map;
+    }
+
+    /// <summary>
+    /// 날짜의 출고만 지운다 (발주서 작성 [출고 지우기], 2026-12-16 사용자 요청). 재고·반품·메모는 남긴다.
+    /// 자동으로 채운 출고와 직접 적은 출고 모두. 출고를 지워 재고·반품도 없는 칸은 줄을 없앤다.
+    /// driverId가 있으면 그 코스만, 없으면 그 날짜 모든 코스. 지운 출고 칸 수를 돌려준다.
+    /// </summary>
+    public int ClearOuts(DateOnly date, long? driverId = null)
+    {
+        using var conn = _db.OpenConnection();
+        using var tx = conn.BeginTransaction();
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        string where = "ship_date = $d" + (driverId is null ? "" : " AND driver_id = $v");
+        cmd.Parameters.AddWithValue("$d", Key(date));
+        if (driverId is not null) cmd.Parameters.AddWithValue("$v", driverId.Value);
+        cmd.CommandText = $"UPDATE order_entry SET out_qty = NULL, out_auto = 0, updated_at = $t WHERE {where} AND out_qty IS NOT NULL";
+        cmd.Parameters.AddWithValue("$t", Now);
+        int n = cmd.ExecuteNonQuery();
+        cmd.CommandText = $"DELETE FROM order_entry WHERE {where} AND stock IS NULL AND out_qty IS NULL AND ret IS NULL";
+        cmd.ExecuteNonQuery();
+        tx.Commit();
+        return n;
+    }
+
     /// <summary>
     /// 날짜의 재고·출고·반품을 모두 지운다 (발주서 작성 [모두 지우기], requirement 8.6). 매장 메모는 남긴다.
     /// driverId가 있으면 그 코스만, 없으면 그 날짜 모든 코스. 지운 칸 수를 돌려준다.

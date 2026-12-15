@@ -18,9 +18,10 @@ public sealed class SettingsView : UserControl
     private readonly AntdUI.Input _process = Tb();
     private readonly AntdUI.Input _backupDir = Tb("비워 두면 기본 폴더");
     private readonly AntdUI.Input _keepBackups = Tb("30");
-    private readonly AntdUI.Input _safetyStock = Tb("0");
-    // 출고 계산의 판매량 평균 방식 (2026-12-15) : 0 = 같은 비율, 1 = 최근 주에 무게. 목록에서 고르기만
-    private readonly AntdUI.Select _avgMode = NewAvgMode();
+    // 출고 계산 : 목표재고 보충 방식 (2026-12-16)
+    private readonly AntdUI.Input _raisePct = Tb("10");
+    private readonly AntdUI.Input _leftPct = Tb("30");
+    private readonly AntdUI.Input _safetyStock = Tb("0");   // 최소 목표재고 (키는 예전 안전재고 그대로)
     private readonly AntdUI.Input _dataRoot = Tb();
     private readonly Dictionary<AntdUI.Input, AntdUI.Button> _browse = new();   // 경로 칸 → [찾아보기]
     // 판매박사 서버 접속 (2026-12-13, 2026-12-15부터 운영은 항상 서버). _useServer는 개발 모드의 시험 서버 접속만
@@ -123,9 +124,10 @@ public sealed class SettingsView : UserControl
         root.Controls.Add(Section("파트너포탈", "세븐일레븐 입고 · 반품 자료를 자동으로 내려받을 때 쓰는 계정이에요.", admin: false,
             ("아이디", _portalId, null),
             ("비밀번호", _portalPw, null)));
-        var order = Section("발주서", "[출고 채우기] 계산 : 최근 3주 판매량 평균 + 안전재고 − 오늘 재고. 3주 전 배송이 없으면 2주, 전전주도 없으면 지난주만으로 계산해요.", admin: false,
-            ("안전재고 (품목마다 더할 개수)", _safetyStock, "0~999 · 0이면 판매량만큼만 채워요"));
-        AddSelectRow(order, "판매량 평균 방식", "가중이면 지난주부터 50:30:20", _avgMode);
+        var order = Section("발주서", "[출고 채우기] 계산 : 출고 = 목표재고 − 오늘 재고. 목표재고는 지난주 재고 + 지난주 출고에서 시작해, 다 팔렸으면 올리고 많이 남았으면 내려요.", admin: false,
+            ("다 팔렸을 때 목표 올리기 (%)", _raisePct, "0~100 · 적어도 1개는 올려요"),
+            ("많이 남았다고 보는 기준 (%)", _leftPct, "0~100 · 지난주 목표보다 이만큼 넘게 남으면 넘은 만큼 줄여요"),
+            ("최소 목표재고 (품목마다)", _safetyStock, "0~999 · 목표가 이보다 작아지지 않아요"));
         root.Controls.Add(order);
 
         var buttons = new FlowLayoutPanel { Height = 64, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Margin = new Padding(0, 4, 0, 0) };
@@ -222,28 +224,6 @@ public sealed class SettingsView : UserControl
         card.Controls.Add(layout);
         _cards.Add(card);
         return card;
-    }
-
-    private static AntdUI.Select NewAvgMode()
-    {
-        var s = AntdKit.Select(300, 10.5f);
-        s.List = true;   // 글자를 칠 수 없고 목록에서 고르기만
-        s.Items.Add("같은 비율로 평균");
-        s.Items.Add("최근 주에 무게를 더 두기 (가중)");
-        s.SelectedIndex = 0;
-        return s;
-    }
-
-    /// <summary>카드에 '이름 | 고르기 칸' 줄을 하나 더 넣는다 (입력칸 줄과 같은 모양).</summary>
-    private void AddSelectRow(AntdUI.Panel card, string label, string hint, AntdUI.Select box)
-    {
-        var layout = (TableLayoutPanel)card.Controls[0];
-        var names = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Anchor = AnchorStyles.Left, Margin = new Padding(0) };
-        names.Controls.Add(new Label { Text = label, AutoSize = true, Font = AppStyle.Font(10.5f), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0) });
-        names.Controls.Add(new Label { Text = hint, AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.Faint, Margin = new Padding(0, 1, 0, 0) });
-        box.Dock = DockStyle.Fill;
-        box.Margin = new Padding(0, 4, 0, 4);
-        AddRow(layout, names, box, fix: RowH);
     }
 
     /// <summary>'관리자용 칸 보기' 줄 (판매박사 연결 카드에는 지금 상태 한 줄도 같이).</summary>
@@ -434,13 +414,12 @@ public sealed class SettingsView : UserControl
 
     private void HookDirty()
     {
-        foreach (var box in new[] { _panmaeDb, _mainShare, _process, _backupDir, _keepBackups, _safetyStock, _dataRoot,
+        foreach (var box in new[] { _panmaeDb, _mainShare, _process, _backupDir, _keepBackups, _safetyStock, _raisePct, _leftPct, _dataRoot,
                      _svHost, _svPort, _svDb, _svUser, _svPw, _portalId, _portalPw })
             box.TextChanged += (_, _) => MarkDirty();
         _svHost.TextChanged += (_, _) => { if (!_loading) { UpdateSlipNotice(); UpdateAdminState(); } };
         _svDb.TextChanged += (_, _) => { if (!_loading) { UpdateSlipNotice(); UpdateAdminState(); } };
         _useServer.CheckedChanged += (_, _) => MarkDirty();
-        _avgMode.SelectedIndexChanged += (_, _) => MarkDirty();
         _slipWrite.CheckedChanged += (_, _) => OnSlipWriteChanged();
     }
 
@@ -493,7 +472,9 @@ public sealed class SettingsView : UserControl
             _backupDir.Text = s.Get(SettingsRepository.KeyBackupDir) ?? "";
             _keepBackups.Text = s.Get(SettingsRepository.KeyKeepBackups) ?? "30";
             _safetyStock.Text = s.GetInt(SettingsRepository.KeyOrderSafetyStock, 0).ToString();
-            _avgMode.SelectedIndex = OrderFill.ParseAverage(s.Get(SettingsRepository.KeyOrderAvgMode)) == OutAverage.Weighted ? 1 : 0;
+            var rule = OrderFill.ReadTargetRule(s);
+            _raisePct.Text = rule.RaisePercent.ToString();
+            _leftPct.Text = rule.LeftPercent.ToString();
             _dataRoot.Text = s.Get(SettingsRepository.KeyDataRootDir) ?? _host.DataRootDir;
             _useServer.Checked = s.Get(SettingsRepository.KeyPanmaeDevServer) == "server";
             _slipWrite.Checked = s.Get(SettingsRepository.KeyPanmaeSlipWrite) == "1";
@@ -557,11 +538,15 @@ public sealed class SettingsView : UserControl
     {
         var keep = ReadNumber(_keepBackups, 1, 9999, 30);
         var safety = ReadNumber(_safetyStock, 0, 999, 0);
+        var raisePct = ReadNumber(_raisePct, 0, 100, 10);
+        var leftPct = ReadNumber(_leftPct, 0, 100, 30);
         var port = ReadNumber(_svPort, 1, 65535, 3050);
         var wrong = new List<string>();
         if (port is null) wrong.Add("· 판매박사 연결 › 포트 (1~65535 숫자, 보통 3050)");
         if (keep is null) wrong.Add("· 비상용 사본 › 백업 보관 개수 (1 이상 숫자)");
-        if (safety is null) wrong.Add("· 발주서 › 안전재고 (0~999 숫자)");
+        if (raisePct is null) wrong.Add("· 발주서 › 다 팔렸을 때 목표 올리기 (0~100 숫자)");
+        if (leftPct is null) wrong.Add("· 발주서 › 많이 남았다고 보는 기준 (0~100 숫자)");
+        if (safety is null) wrong.Add("· 발주서 › 최소 목표재고 (0~999 숫자)");
         if (wrong.Count > 0)
         {
             if (port is null && !_adminOpen) { _adminOpen = true; UpdateAdminState(); }
@@ -581,7 +566,8 @@ public sealed class SettingsView : UserControl
                 new(SettingsRepository.KeyBackupDir, _backupDir.Text.Trim()),
                 new(SettingsRepository.KeyKeepBackups, keep),
                 new(SettingsRepository.KeyOrderSafetyStock, safety),
-                new(SettingsRepository.KeyOrderAvgMode, _avgMode.SelectedIndex == 1 ? "weighted" : "equal"),
+                new(SettingsRepository.KeyOrderRaisePct, raisePct),
+                new(SettingsRepository.KeyOrderLeftPct, leftPct),
                 new(SettingsRepository.KeyDataRootDir, _dataRoot.Text.Trim()),
                 new(SettingsRepository.KeyPortalId, _portalId.Text.Trim()),
                 new(SettingsRepository.KeyPanmaeSlipWrite, _slipWrite.Checked ? "1" : "0"),
