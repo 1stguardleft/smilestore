@@ -27,6 +27,23 @@ public sealed class PanmaeDbOptions
 
     public bool IsServer => Server is not null;
 
+    /// <summary>
+    /// 비상 : 서버에 접속하지 못해 사용자가 고른 이 PC DB(마지막으로 가져온 사본)를 읽는 중 (requirement 5.3, 2026-12-15).
+    /// </summary>
+    public bool Emergency { get; init; }
+
+    /// <summary>비상일 때 자료 기준 시각(마지막으로 메인 PC에서 가져온 시각, 없으면 파일 수정 시각). 그 밖에는 null.</summary>
+    public DateTime? DataTime { get; init; }
+
+    /// <summary>판매박사·포탈에 쓰는 작업을 해도 되는지 : 서버 접속 중이고 비상이 아닐 때만.</summary>
+    public bool CanWrite => IsServer && !Emergency;
+
+    /// <summary>화면·로그용 한 줄 설명.</summary>
+    public string Describe() =>
+        IsServer ? $"판매박사 서버에서 바로 읽음 ({Server!.Host})"
+        : Emergency ? $"비상 : 이 PC 판매박사 자료 ({DataTime:M월 d일 HH:mm} 기준)"
+        : $"이 PC 판매박사 자료 ({Path.GetFileName(SourceDbPath)})";
+
     /// <summary>파일 방식이면 파일이 있는지 확인. 없으면 안내 예외. 서버 방식은 접속할 때 확인.</summary>
     public PanmaeSource Check()
     {

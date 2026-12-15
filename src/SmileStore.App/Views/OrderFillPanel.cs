@@ -187,7 +187,7 @@ internal sealed class OrderFillPanel : UserControl
         legend.Controls.Add(Legend(AppStyle.AttnBadgeBg, CheckEdge, "재고 확인 필요"));
 
         _autoFill.Height = 44; AppStyle.FitWidth(_autoFill, 40); _autoFill.Anchor = AnchorStyles.Right; _autoFill.Margin = new Padding(0, 0, 10, 0);
-        _autoFill.Click += (_, _) => AutoFill();
+        _autoFill.Click += async (_, _) => await AutoFillAsync();
         t.Controls.Add(_autoFill, 1, 0);
         _stockFill.Height = 44; AppStyle.FitWidth(_stockFill, 40); _stockFill.Anchor = AnchorStyles.Right; _stockFill.Margin = new Padding(0);
         _stockFill.Click += async (_, _) => await StockFillAsync();
@@ -445,7 +445,7 @@ internal sealed class OrderFillPanel : UserControl
 
     // ------------------------------------------------------------------ 출고 자동 채우기
 
-    private void AutoFill()
+    private async Task AutoFillAsync()
     {
         CommitEdits();
         var c = Course;
@@ -458,6 +458,11 @@ internal sealed class OrderFillPanel : UserControl
         }
         var recent = OrderFill.RecentSameWeekdaySlips(_catalog.Source.Slips, c.StoreIds, _date, 2);
         _host.Log.Info($"===== 발주서 출고 채우기: {_date:yyyy-MM-dd} {CourseLabel} 매장 {c.StoreIds.Count}곳, 연결 품목 {linked.Count}개, 같은 요일 전표 있는 매장 {recent.Count}곳 =====");
+        // 판매박사 서버 접속 (접속하지 못하면 비상 방법을 묻는다, requirement 5.3)
+        _autoFill.Enabled = false;
+        var options = await PanmaeGate.AcquireAsync(_host, this, "발주서 출고 채우기");
+        _autoFill.Enabled = true;
+        if (options is null) return;
 
         // 진행·결과는 재고 채우기와 같은 모양의 창에 (2026-12-13 사용자 요청)
         async Task<FillReport> Work(IProgress<StockFillStep> step)
@@ -465,7 +470,6 @@ internal sealed class OrderFillPanel : UserControl
             try
             {
                 step.Report(new StockFillStep("판매박사 전표에서 지난 배송 수량 읽는 중...", 0, 0));
-                var options = _host.CreatePanmaeOptions();
                 var all = recent.Values.SelectMany(v => v).SelectMany(d => d.Slips).ToList();
                 var qty = await Task.Run(() => new CourseSourceReader(options, _host.Log).ReadSlipQuantities(all));
                 step.Report(new StockFillStep("지난주·전전주 재고 읽는 중...", 0, 0));
@@ -549,6 +553,7 @@ internal sealed class OrderFillPanel : UserControl
 
                 var sub = $"매장 {c.StoreIds.Count}곳 · 출고 = (전전주 + 지난주 판매량) ÷ 2 + 안전재고 {safety} − 오늘 재고";
                 if (calc == 0 && filled > 0) sub += "\n오늘 재고를 먼저 채우고 다시 누르면 판매량으로 계산해요.";
+                if (options.Emergency) sub += $"\n⚠ 비상 : 이 PC 판매박사 자료({options.DataTime:M월 d일 HH:mm} 기준)로 계산했어요.";
                 return new FillReport(filled > 0 ? "✓ 출고를 채웠어요" : "채운 출고 칸이 없어요", true, sub,
                 [
                     new("채운 칸", filled, FillTone.Accent),
@@ -605,9 +610,11 @@ internal sealed class OrderFillPanel : UserControl
         var c = Course;
         var barcodeRepo = new ProductBarcodeRepository(_host.Db);
         IReadOnlyDictionary<long, string> barcodes;
+        var options = await PanmaeGate.AcquireAsync(_host, this, "발주서 재고 채우기 (판매박사 품목코드 읽기)");
+        if (options is null) return;
         try
         {
-            barcodes = await Task.Run(_host.ReadPanBarcodes);   // 바코드 = 판매박사 품목코드 (2026-12-12 변경)
+            barcodes = await Task.Run(() => _host.ReadPanBarcodes(options));   // 바코드 = 판매박사 품목코드 (2026-12-12 변경)
         }
         catch (PanmaeReadException ex)
         {
@@ -782,8 +789,8 @@ internal sealed class OrderFillPanel : UserControl
     // ------------------------------------------------------------------ 판매박사 전표 미리 보기 (requirement 8.7)
 
     /// <summary>
-    /// 지금 코스의 출고·반품으로 만들 판매박사 판매 전표를 미리 보여 준다. 이 PC의 판매박사 DB(가져온 복사본)를 조회만 하고,
-    /// 판매박사 DB에는 아무것도 넣지 않는다(2026-12-13 1단계).
+    /// 지금 코스의 출고·반품으로 만들 판매박사 판매 전표를 미리 보여 준다. 판매박사 서버(비상 때 이 PC DB)를 조회만 한다.
+    /// 넣기는 미리 보기 창의 [판매박사에 넣기]로만, 서버 접속 중(비상 아님)일 때만 (requirement 8.7).
     /// </summary>
     private async Task PreviewSlipsAsync(Control button)
     {
@@ -793,7 +800,8 @@ internal sealed class OrderFillPanel : UserControl
         UseWaitCursor = true;
         try
         {
-            var options = _host.CreatePanmaeOptions();
+            var options = await PanmaeGate.AcquireAsync(_host, this, "판매박사 전표 미리 보기");
+            if (options is null) return;
             var productIds = _items.Where(i => i.PanItemId is not null).Select(i => i.PanItemId!.Value).ToList();
             var ctx = await Task.Run(() => new PanSlipReader(options, _host.Log).Read(_date, c.StoreIds, productIds));
             var plan = PanSlipPlanner.Plan(_date, c, _items, Entry, ctx);
@@ -814,6 +822,8 @@ internal sealed class OrderFillPanel : UserControl
             }
             var dbText = options.IsServer
                 ? $"판매박사 서버 자료 ({options.SourceTime():M월 d일 HH:mm} 읽음)"
+                : options.Emergency
+                ? $"⚠ 비상 : 이 PC의 판매박사 자료 ({options.DataTime:M월 d일 HH:mm} 기준, 넣기 안 됨)"
                 : $"이 PC의 판매박사 자료 ({(File.Exists(options.SourceDbPath) ? File.GetLastWriteTime(options.SourceDbPath).ToString("M월 d일 HH:mm") + " 저장본" : "")})";
             var courseName = DayText.CourseName(c.Driver, c.Day);
             using var f = new PanSlipPreviewForm(plan, courseName, dbText, SlipActions(options, plan, c, courseName, productIds));
@@ -838,16 +848,16 @@ internal sealed class OrderFillPanel : UserControl
 
     /// <summary>
     /// 미리 보기 창의 [판매박사에 넣기] (requirement 8.7 2단계, 2026-12-13. [넣은 전표 지우기]는 뺌 : 전표 정리는 판매박사에서).
-    /// 서버 접속 + 설정 '전표 넣기'일 때만 넣는다(넣기 전 백업은 2026-12-13에 뺌 : 파일이 너무 큼). 판매박사를 다시 읽어 미리 보기와 같을 때만 한 번에 넣음 → 기록.
+    /// 서버 접속 중(비상 아님) + 설정 '전표 넣기'일 때만 넣는다(넣기 전 백업은 2026-12-13에 뺌 : 파일이 너무 큼). 판매박사를 다시 읽어 미리 보기와 같을 때만 한 번에 넣음 → 기록.
     /// </summary>
     private PanSlipActions SlipActions(PanmaeDbOptions options, PanSlipPlan plan, CourseEntry c, string courseName, List<long> productIds)
     {
         var repo = new PanSlipInsertRepository(_host.Db);
         var target = options.SourceDbPath;
-        string? why = !_host.UsesPanmaeServer
-            ? "넣으려면 설정 › 판매박사 서버 접속을 켜고 '발주서에서 판매박사에 전표 넣기'도 켜 주세요."
-            : !_host.CanWritePanSlips ? "넣으려면 설정 › 판매박사 서버 접속의 '발주서에서 판매박사에 전표 넣기'를 켜 주세요." : null;
-        var active = _host.CanWritePanSlips ? repo.Active(_date, c.DriverId, target) : [];
+        bool canWrite = _host.CanWritePanSlips(options);
+        string? why = PanmaeAccess.WriteBlockReason(options)
+            ?? (!canWrite ? "넣으려면 설정 › 판매박사 서버 접속의 '발주서에서 판매박사에 전표 넣기'를 켜 주세요." : null);
+        var active = canWrite ? repo.Active(_date, c.DriverId, target) : [];
         // 판매박사에서 직접 지운 전표(2026-12-13) : 미리 보기가 방금 읽은 판매박사 전표에 없으면 기록을 "지워짐"으로 바꾼다.
         // 두 번 넣기 방지는 이 기록이 아니라 판매박사 DB의 실제 전표로 판단(PanSlipPlanner)하므로 지운 매장은 다시 넣을 수 있다.
         var goneIds = plan.Gone(active.Select(a => a.SlipId)).ToHashSet();
@@ -865,7 +875,7 @@ internal sealed class OrderFillPanel : UserControl
         var date = _date;
         var items = _items;
         var entry = Entry;
-        _host.Log.Info($"판매박사 넣기 버튼: {(_host.CanWritePanSlips ? "켜짐" : $"꺼짐 ({why})")} · 넣을 곳 {target} · 이 프로그램으로 넣어 판매박사에 있는 전표 {active.Count}장" +
+        _host.Log.Info($"판매박사 넣기 버튼: {(canWrite ? "켜짐" : $"꺼짐 ({why})")} · 넣을 곳 {target} · 이 프로그램으로 넣어 판매박사에 있는 전표 {active.Count}장" +
                        (active.Count > 0 ? $" ({string.Join(", ", active.Select(a => $"{a.SlipId} {a.StoreName} {a.Kind}"))})" : ""));
 
         var toInsert = plan.ToInsert.ToList();
@@ -909,7 +919,7 @@ internal sealed class OrderFillPanel : UserControl
             }
         }
 
-        return new PanSlipActions(_host.CanWritePanSlips, why, target, active.Count, active.Sum(a => a.Total), gone.Count, Insert, _host.Log,
+        return new PanSlipActions(canWrite, why, target, active.Count, active.Sum(a => a.Total), gone.Count, Insert, _host.Log,
             Cancelled: () => Attempt(DateTime.Now, PanSlipInsertRepository.Cancelled, null, "확인 창에서 넣지 않음"),
             OpenHistory: owner => { using var h = new PanSlipHistoryForm(repo, _host.Log); h.ShowDialog(owner); });
     }

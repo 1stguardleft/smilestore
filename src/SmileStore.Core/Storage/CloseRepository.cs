@@ -270,7 +270,11 @@ public sealed class CloseRepository
     // ---- 일정산 조회 (요구사항 5.7, 2026-12-11 : 결과 엑셀 대신 SQLite에서 읽음) ----
 
     /// <summary>날짜 하나의 저장된 결과 : 그 날짜 건, 정산에 쓴 판매박사 DB 시각, 정산한 시각.</summary>
-    public sealed record StoredDay(DateOnly Date, ReconcileResult Result, DateTime? PanmaeDbTime, DateTime RanAt);
+    public sealed record StoredDay(DateOnly Date, ReconcileResult Result, DateTime? PanmaeDbTime, DateTime RanAt)
+    {
+        /// <summary>판매박사 서버에 접속하지 못해 비상으로 이 PC DB로 정산했는지 (2026-12-15).</summary>
+        public bool PanmaeEmergency { get; init; }
+    }
 
     /// <summary>
     /// 기간 안의 날짜별 결과(건이 있는 날과 기준 출고일만, 날짜 순). 홈 달력과 같은 규칙 :
@@ -302,7 +306,7 @@ public sealed class CloseRepository
         return null;
     }
 
-    private sealed record RunInfo(long Id, DateOnly CloseDate, DateTime RanAt, DateTime? DbTime, ClosePeriod? Period);
+    private sealed record RunInfo(long Id, DateOnly CloseDate, DateTime RanAt, DateTime? DbTime, ClosePeriod? Period, bool Emergency = false);
 
     /// <summary>그달의 날짜별 결과(건이 있는 날 + 가장 최근 결과의 기준 출고일).</summary>
     private Dictionary<DateOnly, StoredDay> LoadMonth(int year, int month)
@@ -316,7 +320,7 @@ public sealed class CloseRepository
         using (var cmd = conn.CreateCommand())
         {
             cmd.CommandText = """
-                SELECT id, close_date, ran_at, panmae_db_time, settle_date
+                SELECT id, close_date, ran_at, panmae_db_time, settle_date, panmae_emergency
                   FROM close_run WHERE close_date BETWEEN $s AND $e ORDER BY id
                 """;
             cmd.Parameters.AddWithValue("$s", first.ToString("yyyy-MM-dd"));
@@ -329,7 +333,7 @@ public sealed class CloseRepository
                 if (!r.IsDBNull(4) && DateOnly.TryParse(r.GetString(4), out var settle) && close < settle)
                     period = new ClosePeriod(settle, close);
                 runs.Add(new RunInfo(r.GetInt64(0), close, ParseTime(r.GetString(2)) ?? DateTime.MinValue,
-                    r.IsDBNull(3) ? null : ParseTime(r.GetString(3)), period));
+                    r.IsDBNull(3) ? null : ParseTime(r.GetString(3)), period, !r.IsDBNull(5) && r.GetInt64(5) == 1));
             }
         }
         if (runs.Count == 0) return map;
@@ -344,7 +348,7 @@ public sealed class CloseRepository
         var whole = new ReconcileResult { CloseDate = latest.CloseDate, Period = latest.Period, Rows = ReadRows(conn, latest.Id), Summary = new() };
         foreach (var day in whole.SplitByDay())
             if (day.CloseDate >= first && day.CloseDate <= last)
-                map[day.CloseDate] = new StoredDay(day.CloseDate, day, latest.DbTime, latest.RanAt);
+                map[day.CloseDate] = new StoredDay(day.CloseDate, day, latest.DbTime, latest.RanAt) { PanmaeEmergency = latest.Emergency };
         if (!map.ContainsKey(latest.CloseDate))   // 건이 없어도 기준 출고일은 '정산한 날'로 보여 줌
             map[latest.CloseDate] = Day(latest.CloseDate, latest, []);
         return map;
@@ -354,7 +358,7 @@ public sealed class CloseRepository
     {
         var result = new ReconcileResult { CloseDate = date, Period = run.Period, Rows = rows, Summary = new() };
         var split = result.SplitByDay().FirstOrDefault(x => x.CloseDate == date);
-        return new StoredDay(date, split ?? result, run.DbTime, run.RanAt);
+        return new StoredDay(date, split ?? result, run.DbTime, run.RanAt) { PanmaeEmergency = run.Emergency };
     }
 
     private static List<ReconcileRow> ReadRows(SqliteConnection conn, long runId)
@@ -397,7 +401,7 @@ public sealed class CloseRepository
     private static DateTime? ParseTime(string s) => DateTime.TryParse(s, out var t) ? t : null;
 
     /// <summary>정산 결과를 저장한다(같은 날짜의 기존 결과는 교체, 메모는 유지). run_id 반환.</summary>
-    public long SaveResult(ReconcileResult result, DateTime? panmaeDbTime)
+    public long SaveResult(ReconcileResult result, DateTime? panmaeDbTime, bool panmaeEmergency = false)
     {
         var dateStr = result.CloseDate.ToString("yyyy-MM-dd");
         using var conn = _db.OpenConnection();
@@ -419,9 +423,9 @@ public sealed class CloseRepository
             ins.CommandText = """
                 INSERT INTO close_run
                     (close_date, ran_at, panmae_db_time, total_count, ok_count, check_count, zero_count, pan_sum, sev_sum,
-                     settle_date, pan_from, pan_to, sev_from, sev_to)
+                     settle_date, pan_from, pan_to, sev_from, sev_to, panmae_emergency)
                 VALUES ($d, $ran, $dbt, $total, $ok, $chk, $zero, $psum, $ssum,
-                        $settle, $pf, $pt, $sf, $st);
+                        $settle, $pf, $pt, $sf, $st, $emg);
                 SELECT last_insert_rowid();
                 """;
             ins.Parameters.AddWithValue("$d", dateStr);
@@ -440,6 +444,7 @@ public sealed class CloseRepository
             ins.Parameters.AddWithValue("$pt", (object?)per?.PanTo.ToString("yyyy-MM-dd") ?? DBNull.Value);
             ins.Parameters.AddWithValue("$sf", (object?)per?.SevFrom.ToString("yyyy-MM-dd") ?? DBNull.Value);
             ins.Parameters.AddWithValue("$st", (object?)per?.SevTo.ToString("yyyy-MM-dd") ?? DBNull.Value);
+            ins.Parameters.AddWithValue("$emg", panmaeEmergency ? 1 : 0);
             runId = (long)ins.ExecuteScalar()!;
         }
 

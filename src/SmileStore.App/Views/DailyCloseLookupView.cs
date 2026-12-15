@@ -336,6 +336,7 @@ public sealed class DailyCloseLookupView : UserControl
             Days = [new DayResult(d.Date, d.Result) { RanAt = d.RanAt }],
             RunId = 0,
             PanmaeDbTime = d.PanmaeDbTime,
+            PanmaeEmergency = d.PanmaeEmergency,
             RanAt = d.RanAt,
         };
         _host.Log.Info($"일정산 조회: {d.Date:yyyy-MM-dd} 결과 {d.Result.Rows.Count}건 읽음");
@@ -369,6 +370,7 @@ public sealed class DailyCloseLookupView : UserControl
             Days = dayResults,
             RunId = 0,
             PanmaeDbTime = days.Max(d => d.PanmaeDbTime),
+            PanmaeEmergency = days.Any(d => d.PanmaeEmergency),
             RanAt = days.Max(d => d.RanAt),
         };
         _host.Log.Info($"일정산 조회: {from:yyyy-MM-dd} ~ {to:yyyy-MM-dd} {days.Count}일, {rows.Count}건 읽음");

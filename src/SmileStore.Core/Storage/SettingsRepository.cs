@@ -21,8 +21,9 @@ public sealed class SettingsRepository
     public const string KeyKeepBackups = "db_backup_keep";         // 백업 보관 개수
     public const string KeyOrderPrinter = "order_printer";           // 발주서 인쇄에 마지막으로 고른 프린터 이름(2026-12-13, 비어 있으면 Windows 기본 프린터)
     public const string KeyOrderSafetyStock = "order_safety_stock"; // 발주서 출고 계산의 안전재고(품목마다 더할 개수, 기본 0)
-    public const string KeyUseLocalDbOnPullFail = "pull_fail_use_local_db"; // "1"이면 메인 PC DB를 못 가져올 때 물어본 뒤 이 PC DB로 일정산(기본 꺼짐)
-    public const string KeyPanmaeConnMode = "panmae_conn_mode";       // "server"면 판매박사 Firebird 서버에 바로 접속(2026-12-13), 아니면 파일 방식
+    // 2026-12-15 : 운영은 항상 판매박사 서버 접속(requirement 5.3). pull_fail_use_local_db는 없앰(비상 창이 대신함).
+    // panmae_conn_mode는 개발 모드에서만 씀 : "server"면 시험 서버 접속, 아니면 db 폴더 파일
+    public const string KeyPanmaeDevServer = "panmae_conn_mode";
     public const string KeyPanmaeServerHost = "panmae_server_host";   // 판매박사 서버 PC 주소(Tailscale IP·이름)
     public const string KeyPanmaeServerPort = "panmae_server_port";   // Firebird 포트(기본 3050)
     public const string KeyPanmaeServerDb = "panmae_server_db";       // 서버 PC 기준 DB 경로 또는 별칭

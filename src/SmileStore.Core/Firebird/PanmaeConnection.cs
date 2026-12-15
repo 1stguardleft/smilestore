@@ -74,6 +74,38 @@ internal static class PanmaeConnection
         }
     }
 
+    /// <summary>
+    /// 서버에 짧게 접속해 본다(작업 시작 때, requirement 5.3). 표를 읽지 않고 접속·DB 열기만 확인한다.
+    /// 되면 null, 안 되면 쉬운 이유와 로그용 원문.
+    /// </summary>
+    public static PanmaeProbeFailure? Probe(PanmaeDbOptions opt)
+    {
+        try
+        {
+            using var conn = new FbConnection(BuildConnectionString(opt));
+            conn.Open();
+            using var tx = BeginReadOnly(conn);
+            using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = "SELECT 1 FROM RDB$DATABASE";
+            cmd.ExecuteScalar();
+            tx.Commit();
+            return null;
+        }
+        catch (Exception ex)
+        {
+            int? code = null;
+            var text = new List<string>();
+            for (var e = ex; e is not null; e = e.InnerException)
+            {
+                if (e is FbException fb && code is null && fb.ErrorCode != 0) code = fb.ErrorCode;
+                text.Add(e.Message);
+            }
+            var all = string.Join(" / ", text);
+            return new PanmaeProbeFailure(PanmaeAccess.Describe(code, all), $"{(code is { } c ? $"[{c}] " : "")}{all}");
+        }
+    }
+
     /// <summary>읽기 전용 트랜잭션 (판매박사 자료를 바꾸지 않음).</summary>
     public static FbTransaction BeginReadOnly(FbConnection conn) =>
         conn.BeginTransaction(new FbTransactionOptions

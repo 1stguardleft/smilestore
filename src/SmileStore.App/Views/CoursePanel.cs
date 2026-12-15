@@ -511,7 +511,7 @@ internal sealed class CoursePanel : UserControl
         var suggested = CourseSuggester.Suggest(_catalog.Source.Stores, _catalog.Source.Slips, _catalog.Source.Drivers);
         if (suggested.Count == 0)
         {
-            Ui.Warn(this, "최근 8주 판매박사 전표에서 세븐 매장 배송을 찾지 못해 코스를 만들 수 없어요.\n메인 PC에서 최신 자료를 가져온 뒤 다시 해 주세요.");
+            Ui.Warn(this, "최근 8주 판매박사 전표에서 세븐 매장 배송을 찾지 못해 코스를 만들 수 없어요.\n[판매박사 자료 다시 읽기]를 누른 뒤 다시 해 주세요.");
             return;
         }
         var summary = string.Join("\n", suggested.GroupBy(c => c.Driver)

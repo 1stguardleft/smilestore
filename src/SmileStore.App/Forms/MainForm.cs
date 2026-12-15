@@ -327,7 +327,7 @@ public sealed class MainForm : Form
         // 개발 모드일 때만 띠를 보여 준다(운영 모드는 평소 상태라 화면을 차지하지 않게 숨김)
         if (_host.IsDevelopment)
         {
-            banner.Text = "개발 모드 — db 폴더 파일 사용 (메인 PC 연결·가져오기·최신 DB 확인 건너뜀)";
+            banner.Text = (_host.UsesDevFile ? "개발 모드 — db 폴더 파일 사용 (메인 PC 연결·가져오기 건너뜀)" : "개발 모드 — 시험 판매박사 서버 접속 중");
             banner.BackColor = AppStyle.DevBannerBg;
             banner.ForeColor = AppStyle.DevBannerText;
         }

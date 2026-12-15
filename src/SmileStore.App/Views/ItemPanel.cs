@@ -38,16 +38,16 @@ internal sealed class ItemPanel : UserControl
     {
         try
         {
-            var (products, _) = await ReadProductsAsync();
+            // 화면을 열 때라 비상 창은 띄우지 않는다 : 서버(개발 모드는 db 폴더 파일)에서 조용히 읽고, 못 읽으면 이름 칸만 비움
+            var (products, _) = await ReadProductsAsync(_host.CreateDefaultOptions());
             _productNames = products.ToDictionary(p => p.Id, p => p.Name);
             if (!IsDisposed) Fill(Math.Max(0, Selected));
         }
         catch (Exception ex) { _host.Log.Warn($"발주서 품목 : 판매박사 상품 이름 읽기 실패 {ex.Message}"); }
     }
 
-    private Task<(IReadOnlyList<PanProduct> Products, PanSampleStore? Sample)> ReadProductsAsync()
+    private Task<(IReadOnlyList<PanProduct> Products, PanSampleStore? Sample)> ReadProductsAsync(PanmaeDbOptions options)
     {
-        var options = _host.CreatePanmaeOptions();
         var today = DateOnly.FromDateTime(DateTime.Today);
         return Task.Run(() => new PanmaeItemReader(options, _host.Log).ReadProducts(today));
     }
@@ -262,7 +262,9 @@ internal sealed class ItemPanel : UserControl
         UseWaitCursor = true;
         try
         {
-            var (products, _) = await ReadProductsAsync();
+            var options = await PanmaeGate.AcquireAsync(_host, this, "발주서 품목을 판매박사 상품으로 만들기");
+            if (options is null) return;
+            var (products, _) = await ReadProductsAsync(options);
             _productNames = products.ToDictionary(p => p.Id, p => p.Name);
             UseWaitCursor = false;
             Ui.RunSafe(this, _host.Log, "품목 판매박사 상품으로 만들기", () => Suggest(products));

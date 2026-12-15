@@ -237,26 +237,10 @@ public sealed class HomeView : UserControl
         return all.OrderBy(e => e.Date).ThenBy(e => e.Kind == "세무" ? 0 : 1).FirstOrDefault();
     }
 
+    /// <summary>판매박사 자료 표시 (2026-12-15) : 서버에서 바로 읽음 / 서버 설정 필요 / 개발 모드 파일. 접속은 해 보지 않음.</summary>
     private void UpdateDbStatus()
     {
-        string text;
-        if (_host.UsesPanmaeServer) text = "판매박사 DB · 서버에서 바로 읽음";
-        else if (_host.IsDevelopment) text = "개발 모드 · db 폴더 파일 사용";
-        else
-        {
-            try
-            {
-                var last = new DbPullLogRepository(_host.Db).GetRecent(50)
-                    .FirstOrDefault(e => e.Result == DbPullLogRepository.ResultSuccess);
-                text = last is null ? "판매박사 DB · 메인 PC에서 가져온 기록 없음" : $"판매박사 DB · {last.PulledAt:M월 d일 HH:mm}에 가져옴";
-            }
-            catch (Exception ex)
-            {
-                _host.Log.Warn($"가져오기 이력 읽기 실패: {ex.Message}");
-                text = "판매박사 DB · 가져온 시각 모름";
-            }
-        }
-        _dbStatus.Text = text;
+        _dbStatus.Text = "판매박사 DB · " + _host.PanmaeModeText;
         _dbStatus.Invalidate();
     }
 

@@ -79,7 +79,7 @@ public sealed class ProductBarcodeView : UserControl
         var hint = new Label
         {
             Text = "바코드는 메인 PC 판매박사에서 상품의 품목코드 칸에 세븐 바코드 13자리를 넣어 주세요 · " +
-                   "일정산을 하면(메인 PC 자료를 가져오면) 여기에 보여요 · 여러 상품이 같은 바코드여도 돼요",
+                   "메인 PC 판매박사에서 넣으면 다음에 이 화면을 열 때 보여요 · 여러 상품이 같은 바코드여도 돼요",
             Dock = DockStyle.Top, Height = 44, Font = AppStyle.Small(), ForeColor = AppStyle.TextSecondary,
         };
         var card = new Card { Dock = DockStyle.Fill, Padding = new Padding(16, 10, 8, 8), Margin = new Padding(0, 0, 16, 0) };
@@ -125,13 +125,23 @@ public sealed class ProductBarcodeView : UserControl
         _count.Text = "판매박사 상품을 읽는 중...";
         try
         {
-            var options = _host.CreatePanmaeOptions();
-            var today = DateOnly.FromDateTime(DateTime.Today);
-            var (products, sample) = await Task.Run(() => new PanmaeItemReader(options, _host.Log).ReadProducts(today));
-            _products = products;
-            _sample = sample;
-            var saved = options.SourceTime();
-            _dbText = options.IsServer ? $"판매박사 자료 : 서버에서 {saved:M월 d일 HH:mm}에 읽음" : $"판매박사 자료 : {saved:M월 d일 HH:mm} 저장본";
+            var options = await PanmaeGate.AcquireAsync(_host, this, "상품 바코드 보기");
+            if (options is null)
+            {
+                // 그만둠(안내는 이미 함) : 받아 둔 포탈 상품 목록만 아래에서 보여 준다
+                _dbText = "판매박사 자료를 읽지 않았어요 · 판매박사 서버에 접속될 때 다시 열어 주세요";
+            }
+            else
+            {
+                var today = DateOnly.FromDateTime(DateTime.Today);
+                var (products, sample) = await Task.Run(() => new PanmaeItemReader(options, _host.Log).ReadProducts(today));
+                _products = products;
+                _sample = sample;
+                var saved = options.SourceTime();
+                _dbText = options.IsServer ? $"판매박사 자료 : 서버에서 {saved:M월 d일 HH:mm}에 읽음"
+                    : options.Emergency ? $"⚠ 비상 : 이 PC 판매박사 자료 ({options.DataTime:M월 d일 HH:mm} 기준)"
+                    : $"판매박사 자료 : {saved:M월 d일 HH:mm} 저장본";
+            }
         }
         catch (PanmaeReadException ex)
         {

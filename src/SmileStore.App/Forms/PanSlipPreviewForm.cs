@@ -17,7 +17,8 @@ internal sealed record PanSlipActions(
 
 /// <summary>
 /// 판매박사 전표 미리 보기·넣기 (requirement 8.7) : 발주서 출고·반품으로 만들 판매 전표를 보여 주고, 허용된 경우 판매박사에 넣는다.
-/// 위 = 전표 목록(매장 × 입고/반품), 아래 = 고른 전표의 품목 줄 · 판매박사에 쓸 칸 · 확인할 것.
+/// 위 = 안내·요약, 가운데 = 전표 목록(매장 × 입고/반품), 아래 = 고른 전표의 품목 · 확인할 것(있을 때만).
+/// 2026-12-15 : 동작 확인을 마쳐 검증용 내용(예상 번호·전표 이름·미수·판매박사에 쓸 칸 탭·숫자 카드)은 화면에서 뺌. 예상 번호·미수는 미리 보기·넣기 로그에 남음.
 /// 넣기는 설정에서 서버 접속 + '전표 넣기'를 켰을 때만(2026-12-13 2단계, 시험용 복사본으로 검증 중).
 /// </summary>
 internal sealed class PanSlipPreviewForm : Form
@@ -26,9 +27,9 @@ internal sealed class PanSlipPreviewForm : Form
     private readonly PanSlipActions _actions;
     private readonly DataGridView _slips = NewGrid();
     private readonly DataGridView _lines = NewGrid();
-    private readonly DataGridView _cols = NewGrid();
     private readonly DataGridView _notes = NewGrid();
     private bool _busy;
+    private Label? _linesTitle;
     private AntdUI.Button? _insertBtn;
     private bool _insertAllowed;
 
@@ -52,82 +53,74 @@ internal sealed class PanSlipPreviewForm : Form
         var ret = toInsert.Where(s => s.Kind == PanSlipKind.반품).ToList();
         int blocked = plan.Slips.Count(s => s.Blocked);
 
+        // 위 : 제목 · 자료 기준(작은 글씨) · 꼭 알아야 할 안내만 · 한 줄 요약 (2026-12-15 화면 정리 : 검증용 칸·카드는 뺌)
         var top = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
         top.Controls.Add(new Label
         {
-            AutoSize = true, Font = AppStyle.Font(15f, true), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0, 0, 0, 4),
-            Text = $"판매박사 전표 미리 보기 · {plan.Date:yyyy-MM-dd} ({DayText.Short(plan.Date.DayOfWeek)}) · {courseName}",
+            AutoSize = true, Font = AppStyle.Font(15f, true), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0, 0, 0, 2),
+            Text = $"{plan.Date:M월 d일} ({DayText.Short(plan.Date.DayOfWeek)}) · {courseName} · 판매박사 전표",
         });
         top.Controls.Add(new Label
         {
-            AutoSize = true, Font = AppStyle.Font(10.5f, true), Padding = new Padding(10, 6, 10, 6), Margin = new Padding(0, 4, 0, 6),
-            ForeColor = actions.CanInsert ? AppStyle.CheckRedText : AppStyle.Attn,
-            BackColor = actions.CanInsert ? AppStyle.CheckRedBg : AppStyle.AttnBadgeBg,
-            Text = actions.CanInsert
-                ? $"넣을 곳 : {actions.Target}\n넣는 동안 판매박사에서 전표를 입력하지 마세요."
-                : "미리 보기만 해요. 판매박사 DB에는 아무것도 넣지 않아요." + (actions.DisabledReason is { } why ? $"\n{why}" : ""),
+            AutoSize = true, Font = AppStyle.Font(9f), ForeColor = AppStyle.Faint, Margin = new Padding(1, 0, 0, 8),
+            Text = $"계산 기준 : {dbText}" + (actions.CanInsert ? $"  ·  넣을 곳 : {actions.Target}" : ""),
         });
+        if (!actions.CanInsert)
+            top.Controls.Add(Notice("미리 보기만 할 수 있어요." + (actions.DisabledReason is { } why ? $" {why}" : ""), AppStyle.Attn, AppStyle.AttnBadgeBg));
         if (actions.Inserted > 0)
-            top.Controls.Add(new Label
-            {
-                AutoSize = true, Font = AppStyle.Font(10.5f, true), ForeColor = AppStyle.OkGreenText, BackColor = AppStyle.OkGreenBg,
-                Padding = new Padding(10, 6, 10, 6), Margin = new Padding(0, 0, 0, 6),
-                Text = $"이 날짜·코스는 이 프로그램으로 넣은 전표 {actions.Inserted}장({actions.InsertedTotal:N0}원)이 판매박사에 있어요. 그 매장은 다시 넣지 않아요.\n" +
-                       "다시 넣으려면 판매박사에서 그 전표를 지운 뒤 이 창을 다시 열어 주세요.",
-            });
+            top.Controls.Add(Notice($"이미 넣은 전표 {actions.Inserted}장({actions.InsertedTotal:N0}원)이 판매박사에 있어요. 그 매장은 다시 넣지 않아요. " +
+                                    "다시 넣으려면 판매박사에서 지운 뒤 이 창을 다시 열어 주세요.", AppStyle.OkGreenText, AppStyle.OkGreenBg));
         if (actions.Gone > 0)
-            top.Controls.Add(new Label
-            {
-                AutoSize = true, Font = AppStyle.Font(10.5f, true), ForeColor = AppStyle.Attn, BackColor = AppStyle.AttnBadgeBg,
-                Padding = new Padding(10, 6, 10, 6), Margin = new Padding(0, 0, 0, 6),
-                Text = $"이 프로그램으로 넣었던 전표 {actions.Gone}장이 판매박사에서 지워진 것을 확인했어요. 그 매장은 다시 넣을 수 있어요.",
-            });
-        top.Controls.Add(new Label
-        {
-            AutoSize = true, Font = AppStyle.Font(9.5f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 0, 0, 10),
-            Text = $"계산 기준 : {dbText} · 번호·미수 잔액은 이 자료 기준 예상값이에요 (넣을 때 다시 읽어 같은지 확인)",
-        });
-        var cards = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 12) };
-        cards.Controls.Add(Card("입고 전표", $"{ins.Count}장", $"{ins.Sum(s => s.Total):N0}원", AppStyle.AccentSoft, AppStyle.Accent));
-        cards.Controls.Add(Card("반품 전표", $"{ret.Count}장", $"{ret.Sum(s => s.Total):N0}원", AppStyle.CheckRedBg, AppStyle.CheckRedText));
-        cards.Controls.Add(Card("넣지 않는 전표", $"{blocked}장", "이미 있는 전표", blocked > 0 ? AppStyle.AttnBadgeBg : Subtle, blocked > 0 ? AppStyle.Attn : AppStyle.TextPrimary));
-        cards.Controls.Add(Card("확인할 것", $"{plan.Notes.Count}건", "빠진 품목 등", plan.Notes.Count > 0 ? AppStyle.AttnBadgeBg : Subtle, plan.Notes.Count > 0 ? AppStyle.Attn : AppStyle.TextPrimary));
-        top.Controls.Add(cards);
+            top.Controls.Add(Notice($"넣었던 전표 {actions.Gone}장이 판매박사에서 지워진 것을 확인했어요. 그 매장은 다시 넣을 수 있어요.", AppStyle.Attn, AppStyle.AttnBadgeBg));
 
-        // 위 : 전표 목록 / 아래 : 탭(품목 줄 · 판매박사에 쓸 칸 · 확인할 것)
-        Columns(_slips, ("순서", 6), ("매장", 20), ("구분", 7), ("예상 번호", 9), ("전표 이름", 20), ("품목", 6), ("수량", 6), ("금액", 10), ("미수 (넣기 전 → 뒤)", 18), ("상태", 22));
-        foreach (int c in new[] { 3, 5, 6, 7 }) _slips.Columns[c].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
-        int n = 0;
+        var summary = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 4, 0, 10) };
+        summary.Controls.Add(Chip($"입고 {ins.Count}장 · {ins.Sum(s => s.Total):N0}원", AppStyle.Accent, AppStyle.AccentSoft));
+        summary.Controls.Add(Chip($"반품 {ret.Count}장 · {ret.Sum(s => s.Total):N0}원", AppStyle.CheckRedText, AppStyle.CheckRedBg));
+        if (blocked > 0) summary.Controls.Add(Chip($"넣지 않음 {blocked}장", AppStyle.Attn, AppStyle.AttnBadgeBg));
+        if (plan.Notes.Count > 0) summary.Controls.Add(Chip($"확인할 것 {plan.Notes.Count}건", AppStyle.Attn, AppStyle.AttnBadgeBg));
+        top.Controls.Add(summary);
+
+        // 가운데 위 : 전표 목록 (코스 순서 = 넣는 순서)
+        Columns(_slips, ("매장", 30), ("구분", 8), ("품목", 7), ("수량", 7), ("금액", 13), ("상태", 35));
+        foreach (int c in new[] { 2, 3, 4 }) _slips.Columns[c].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
         foreach (var s in plan.Slips)
         {
-            int r = _slips.Rows.Add(++n, s.StoreName, s.Kind.ToString(), s.ExpectedId == 0 ? "-" : s.ExpectedId.ToString(), s.Name,
-                s.Lines.Count, s.TotalQty, s.Total.ToString("N0"), $"{s.BalanceBefore:N0} → {(s.Blocked ? "-" : s.BalanceAfter.ToString("N0"))}",
-                s.Blocker ?? "넣을 전표");
+            int r = _slips.Rows.Add(s.StoreName, s.Kind.ToString(), s.Lines.Count, s.TotalQty, s.Total.ToString("N0"), s.Blocker ?? "넣을 전표");
             var row = _slips.Rows[r];
             row.Tag = s;
-            var kind = row.Cells[2].Style;
+            var kind = row.Cells[1].Style;
             (kind.BackColor, kind.ForeColor) = s.Kind == PanSlipKind.입고 ? (AppStyle.AccentSoft, AppStyle.Accent) : (AppStyle.CheckRedBg, AppStyle.CheckRedText);
             kind.SelectionBackColor = kind.BackColor; kind.SelectionForeColor = kind.ForeColor;
-            if (s.Blocked) { row.DefaultCellStyle.ForeColor = AppStyle.Faint; row.Cells[9].Style.ForeColor = AppStyle.Attn; }
+            if (s.Blocked) { row.DefaultCellStyle.ForeColor = AppStyle.Faint; row.Cells[5].Style.ForeColor = AppStyle.Attn; }
         }
         _slips.SelectionChanged += (_, _) => ShowSlip();
 
-        Columns(_lines, ("줄", 5), ("예상 번호", 9), ("판매박사 상품", 22), ("발주서 품목", 14), ("수량", 7), ("단가", 9), ("금액", 10), ("소비자가 (GUGAEK)", 11), ("단위", 6));
-        foreach (int c in new[] { 1, 4, 5, 6 }) _lines.Columns[c].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
-        Columns(_cols, ("판매박사 칸", 35), ("넣을 값", 65));
-        Columns(_notes, ("매장", 25), ("발주서 품목", 20), ("내용", 55));
+        // 가운데 아래 : 고른 전표의 품목 (+ 확인할 것이 있으면 오른쪽에)
+        Columns(_lines, ("상품", 46), ("수량", 14), ("단가", 18), ("금액", 22));
+        foreach (int c in new[] { 1, 2, 3 }) _lines.Columns[c].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
+        Columns(_notes, ("매장", 30), ("품목", 25), ("내용", 45));
         foreach (var x in plan.Notes) _notes.Rows.Add(x.Store, x.Item, x.Message);
-
-        var tabs = new TabControl { Dock = DockStyle.Fill, Font = AppStyle.Font(10f) };
-        tabs.TabPages.Add(Page("품목 줄", _lines));
-        tabs.TabPages.Add(Page("판매박사에 쓸 칸 (전표 머리 · 함께 고칠 값)", _cols));
-        tabs.TabPages.Add(Page($"확인할 것 ({plan.Notes.Count})", _notes));
 
         var split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, SplitterWidth = 8 };
         split.Panel1.Controls.Add(_slips);
-        split.Panel1.Controls.Add(new Label { Dock = DockStyle.Top, Height = 28, Font = AppStyle.Font(11f, true), ForeColor = AppStyle.TextPrimary, Text = $"전표 {plan.Slips.Count}장 (코스 순서 = 넣는 순서) · 줄을 고르면 아래에 자세히 보여요" });
+        split.Panel1.Controls.Add(Heading($"전표 {plan.Slips.Count}장 · 위에서부터 넣어요 · 줄을 고르면 아래에 품목이 보여요"));
         _slips.BringToFront();
-        split.Panel2.Controls.Add(tabs);
+        _linesTitle = Heading("품목");
+        var linesBox = new Panel { Dock = DockStyle.Fill };
+        linesBox.Controls.Add(_lines);
+        linesBox.Controls.Add(_linesTitle);
+        _lines.BringToFront();
+        if (plan.Notes.Count == 0) split.Panel2.Controls.Add(linesBox);
+        else
+        {
+            var side = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Vertical, SplitterWidth = 8 };
+            side.Panel1.Controls.Add(linesBox);
+            side.Panel2.Controls.Add(_notes);
+            side.Panel2.Controls.Add(Heading($"확인할 것 {plan.Notes.Count}건 (빠지는 품목 등)", AppStyle.Attn));
+            _notes.BringToFront();
+            split.Panel2.Controls.Add(side);
+            Shown += (_, _) => side.SplitterDistance = Math.Max(200, side.Width * 55 / 100);
+        }
 
         var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 60, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(0, 10, 0, 0) };
         var close = AppStyle.SecondaryButton("닫기"); close.Width = 110; close.Height = 44; close.DialogResult = DialogResult.OK;
@@ -154,7 +147,7 @@ internal sealed class PanSlipPreviewForm : Form
         Controls.Add(bar);
         Shown += (_, _) =>
         {
-            split.SplitterDistance = Math.Max(160, split.Height / 2);
+            split.SplitterDistance = Math.Max(160, split.Height * 55 / 100);
             if (_slips.Rows.Count > 0) { _slips.Rows[0].Selected = true; ShowSlip(); }
         };
     }
@@ -220,23 +213,14 @@ internal sealed class PanSlipPreviewForm : Form
     private void ShowSlip()
     {
         _lines.Rows.Clear();
-        _cols.Rows.Clear();
-        if (_slips.SelectedRows.Count == 0 || _slips.SelectedRows[0].Tag is not PanPlannedSlip s) return;
+        if (_slips.SelectedRows.Count == 0 || _slips.SelectedRows[0].Tag is not PanPlannedSlip s) { _linesTitle!.Text = "품목"; return; }
+        _linesTitle!.Text = $"품목 · {s.StoreName} {s.Kind}" + (s.Blocked ? $" (넣지 않음 : {s.Blocker})" : "");
         foreach (var l in s.Lines)
-            _lines.Rows.Add(l.No, l.ExpectedId == 0 ? "-" : l.ExpectedId.ToString(), l.ProductName, l.OrderItem, l.Qty, l.Price.ToString("N0"),
-                l.Amount.ToString("N0"), l.Consumer, l.Unit);
-        foreach (var (c, v) in PanSlipPlanner.HeaderColumns(s, _plan.Date)) _cols.Rows.Add("PANMAETOP." + c, v);
-        if (!s.Blocked)
-            foreach (var (c, v) in PanSlipPlanner.SideEffects(s, DateOnly.FromDateTime(DateTime.Today)))
-            {
-                int r = _cols.Rows.Add(c, v);
-                _cols.Rows[r].DefaultCellStyle.BackColor = AppStyle.AttnBadgeBg;
-            }
+            _lines.Rows.Add(l.ProductName, l.Qty, l.Price.ToString("N0"), l.Amount.ToString("N0"));
+        int r = _lines.Rows.Add("합계", s.TotalQty, "", s.Total.ToString("N0"));
+        _lines.Rows[r].DefaultCellStyle.Font = AppStyle.Font(10f, true);
         _lines.ClearSelection();
-        _cols.ClearSelection();
     }
-
-    private static readonly Color Subtle = Color.FromArgb(0xF6, 0xF7, 0xF9);
 
     private static DataGridView NewGrid()
     {
@@ -262,19 +246,22 @@ internal sealed class PanSlipPreviewForm : Form
             g.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = t, FillWeight = w, SortMode = DataGridViewColumnSortMode.NotSortable });
     }
 
-    private static TabPage Page(string title, Control c)
+    private static Label Heading(string text, Color? fore = null) => new()
     {
-        var p = new TabPage(title) { BackColor = Color.White, Padding = new Padding(4) };
-        p.Controls.Add(c);
-        return p;
-    }
+        Dock = DockStyle.Top, Height = 28, Font = AppStyle.Font(11f, true), ForeColor = fore ?? AppStyle.TextPrimary, Text = text,
+    };
 
-    private static Control Card(string title, string value, string sub, Color fill, Color fore)
+    /// <summary>꼭 알아야 할 안내 한 줄(색 띠).</summary>
+    private Label Notice(string text, Color fore, Color back) => new()
     {
-        var p = new Panel { Width = 170, Height = 96, BackColor = fill, Margin = new Padding(0, 0, 10, 0), Padding = new Padding(14, 8, 10, 8) };
-        p.Controls.Add(new Label { Dock = DockStyle.Fill, Text = value, Font = AppStyle.Font(18f, true), ForeColor = fore, BackColor = fill, TextAlign = ContentAlignment.MiddleLeft });
-        p.Controls.Add(new Label { Dock = DockStyle.Bottom, Height = 20, Text = sub, Font = AppStyle.Font(9f), ForeColor = AppStyle.TextSecondary, BackColor = fill });
-        p.Controls.Add(new Label { Dock = DockStyle.Top, Height = 20, Text = title, Font = AppStyle.Font(10f, true), ForeColor = AppStyle.TextSecondary, BackColor = fill });
-        return p;
-    }
+        AutoSize = true, MaximumSize = new Size(ClientSize.Width - Padding.Horizontal - 10, 0), Font = AppStyle.Font(10.5f, true), ForeColor = fore, BackColor = back,
+        Padding = new Padding(10, 6, 10, 6), Margin = new Padding(0, 0, 0, 6), Text = text,
+    };
+
+    /// <summary>요약 한 칸(작은 색 띠).</summary>
+    private static Label Chip(string text, Color fore, Color back) => new()
+    {
+        AutoSize = true, Font = AppStyle.Font(11f, true), ForeColor = fore, BackColor = back,
+        Padding = new Padding(12, 6, 12, 6), Margin = new Padding(0, 0, 8, 0), Text = text,
+    };
 }

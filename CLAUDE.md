@@ -49,7 +49,7 @@ dotnet exec SmileStore.Tests/bin/Debug/net10.0-windows/SmileStore.Tests.dll
 
 ## 데이터 출처 (일정산)
 
-- 판매박사 전표 = 사무 PC 판매박사 **DB**(Firebird 2.5 Embedded, Dialect=1, CP949). 실행엔 Firebird 2.5 Embedded 필요 → `lib\firebird-2.5.9-x86\`(판매박사 설치본에서 복사한 32비트 일체, git 포함)이 빌드·배포 때 exe 옆에 자동 복사됨. 그래서 App은 **32비트(win-x86)** 빌드.
+- 판매박사 전표 = 메인 PC 판매박사 **DB**(Firebird 2.5, Dialect=1, CP949)를 **서버 접속으로 바로 읽음**(2026-12-15, 아래 "판매박사 접속"). 비상·개발용 파일 읽기엔 Firebird 2.5 Embedded 필요 → `lib\firebird-2.5.9-x86\`(판매박사 설치본에서 복사한 32비트 일체, git 포함)이 빌드·배포 때 exe 옆에 자동 복사됨. 그래서 App은 **32비트(win-x86)** 빌드.
 - 세븐 입고/반품 = 코리아세븐 **파트너포탈** 자동 다운로드(헤드리스 Edge). 넥사크로 화면이라 컴포넌트 이름으로 조작:
   직납 입고 내역 조정(PPOD0140) › 첫 번째 [조회] 탭, 입고일 = 그달 1일 ~ 정산일(오늘, 그달 말일 넘지 않음).
   엑셀 모양은 기존 세븐 엑셀(`analysis.txt` 4.3)과 같음. 화면 구조는 `analysis.txt` 4.6. 이 화면엔 저장·수정 버튼이 있으니 자료 받기는 조회·엑셀 받기만 하고 화면 버튼은 누르지 않는다.
@@ -61,15 +61,17 @@ dotnet exec SmileStore.Tests/bin/Debug/net10.0-windows/SmileStore.Tests.dll
   기존 직납 매입 매출 조회(PPOD0125) › 점포별 탭은 입고일자 열이 없어 사용 중단(`analysis.txt` 4.6).
 - 월정산 1단계(2026-12-11, `analysis.txt` 4.9): 직납 마감 내역(PPOD0160) **조회만** 해서 월정산 수행 화면에 보여 줌. 정산 계산은 업무 정의 후.
 - 판매박사 전표 넣기(2026-12-13, `requirement.txt` 8.7 · 구조는 `analysis.txt` 5.7): 발주서 출고·반품 → 판매박사 판매 전표. 판매박사 DB를 **고치는 유일한 기능**이 될 예정.
-  2단계 넣기(2026-12-13 사용자 결정) : **Firebird 서버 접속 + 설정 '전표 넣기' 켜짐일 때만** `PanSlipWriter`로 넣음(다시 읽어 미리 보기와 같을 때만 한 트랜잭션, 넣은 전표 `pan_slip_insert`·시도 `pan_slip_attempt`, 미리 보기 창 [전송 이력 보기]. 넣기 전 백업은 2026-12-13에 뺌 : 너무 큼). 지우기는 판매박사에서 직접(2026-12-13), 지운 매장은 다시 넣을 수 있음(두 번 넣기 판단은 판매박사 DB 실제 전표로).
+  2단계 넣기(2026-12-13 사용자 결정) : **서버 접속 중(비상 아님) + 설정 '전표 넣기' 켜짐일 때만** `PanSlipWriter`로 넣음(다시 읽어 미리 보기와 같을 때만 한 트랜잭션, 넣은 전표 `pan_slip_insert`·시도 `pan_slip_attempt`, 미리 보기 창 [전송 이력 보기]. 넣기 전 백업은 2026-12-13에 뺌 : 너무 큼). 지우기는 판매박사에서 직접(2026-12-13), 지운 매장은 다시 넣을 수 있음(두 번 넣기 판단은 판매박사 DB 실제 전표로).
   지금은 메인 PC에 만든 **시험용 복사본**을 서버 DB 경로로 두고 검증 중. 실제 DB에 넣는 것은 사용자가 판매박사 화면으로 확인한 뒤.
 - 자동이 안 될 때만 "넣는곳 엑셀" 대체(plan 3.3). 엑셀 직접 넣기를 기본 경로로 만들지 않는다.
   2026-12-06 사용자 요청으로 일정산 화면의 "자동으로 안 될 때 · 자료 직접 넣기" 링크는 없앰(읽기 코드는 남김). 오류 안내에 엑셀 직접 넣기를 권하지 않는다.
-- 판매박사 DB 가져오기는 **별도 메뉴 없음**: 일정산 실행 때마다 DB를 읽기 전에 메인 PC DB를 무조건 가져오고, 못 가져오면 일정산 실패(`DailyCloseView.PullFromMainPc`).
-  예외: 설정 옵션 "못 가져오면 이 PC DB로 정산"(기본 꺼짐)이 켜져 있으면 물어본 뒤 설정 경로 DB로 계속(2026-12-10).
-- 판매박사 서버 접속(2026-12-13, `requirement.txt` 5.3 · `analysis.txt` 5.8): 설정 "판매박사 서버에 바로 접속하기"(기본 꺼짐)를 켜면 가져오기 없이
-  Firebird 서버(Tailscale 주소)에서 바로 읽음(`PanmaeDbOptions.Server`, 관리 코드 클라이언트라 fbclient 불필요). 읽기 전용 원칙은 같음.
-- 개발 모드(appsettings.json `Environment=Development`)는 메인 PC 연결·가져오기·최신 DB 확인을 건너뛰고 db 폴더 파일을 쓴다.
+- 판매박사 접속(2026-12-15 변경, `requirement.txt` 5.3 · `plan.txt` 3.2·11단계): **서버 접속이 기본**. 모든 화면은 작업 시작 때 `PanmaeGate.AcquireAsync`로
+  판매박사 Firebird 서버(Tailscale 주소, `PanmaeDbOptions.Server`, 관리 코드 클라이언트라 fbclient 불필요)에 짧게 접속해 보고 읽는다. 읽기 전용 원칙은 같음.
+  접속하지 못하면 **비상 창**에서 묻는다 : [메인 PC에서 가져오기](`DbPullForm`, 예전 가져오기) / [이 PC 자료로 계속] / [그만두기]. 묻지 않고 비상으로 넘어가지 않음, 비상은 그 작업 동안만.
+  비상(`PanmaeDbOptions.Emergency`)일 때 포탈 입고 넣기·판매박사 전표 넣기는 막음(`PanmaeNeed.Write`), 일정산은 결과에 비상 표시(`close_run.panmae_emergency`).
+  창을 열 때 조용히 읽는 곳(상세 창 바코드, 품목 이름)은 `CreateDefaultOptions`(비상 창 없음). 예전 "일정산 때마다 무조건 가져오기"·"못 가져오면 이 PC DB로 정산" 옵션은 없앰.
+  운영 전환 조건(실제 판매박사 서버 방식·3050 접속·Firebird 실행 중 가져오기 차단 확인)은 `plan.txt` 11-3에서 현장 확인.
+- 개발 모드(appsettings.json `Environment=Development`)는 db 폴더 파일을 쓴다(메인 PC 연결·가져오기 없음). 설정의 "시험 서버 접속"(개발 모드에서만 보임, 키 `panmae_conn_mode`)을 켜면 시험 서버에 접속.
 
 ## 규칙
 

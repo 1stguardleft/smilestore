@@ -50,7 +50,7 @@ public sealed class DailyCloseView : UserControl
     // 진행 상태 카드의 단계 번호
     private const int StepPull = 0, StepPan = 1, StepSev = 2, StepClose = 3, StepDetail = 4;
     private readonly RunProgress _progress = new(
-        ["메인 PC DB 가져오기", "판매박사 전표 읽기", "세븐일레븐 자료 내려받기", "대사 · 결과 저장", "확인 필요 건 품목 저장"]) { Margin = new Padding(0, 0, 0, 14) };
+        ["판매박사 서버 접속", "판매박사 전표 읽기", "세븐일레븐 자료 내려받기", "대사 · 결과 저장", "확인 필요 건 품목 저장"]) { Margin = new Padding(0, 0, 0, 14) };
 
     public DailyCloseView(AppHost host, MainForm shell)
     {
@@ -190,11 +190,11 @@ public sealed class DailyCloseView : UserControl
         grid.Controls.Add(new StepBadge(3) { Anchor = AnchorStyles.Left }, 0, 0);
         var head = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Anchor = AnchorStyles.Left, Margin = new Padding(0) };
         head.Controls.Add(new Label { Text = "자료 확인", AutoSize = true, Font = AppStyle.Section(), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0) });
-        head.Controls.Add(new Label { Text = "실행하면 자동으로 가져와요", AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(10, 3, 0, 0) });
+        head.Controls.Add(new Label { Text = "실행하면 자동으로 읽어요", AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(10, 3, 0, 0) });
         grid.Controls.Add(head, 1, 0);
 
         grid.Controls.Add(SourceRow("판매박사 전표",
-            "판매박사 DB에서 그달 1일부터 정산할 날짜까지 세븐일레븐 전표를 읽어요. 실행할 때마다 메인 PC DB를 먼저 가져와요.",
+            "판매박사 서버에서 그달 1일부터 정산할 날짜까지 세븐일레븐 전표를 바로 읽어요. 서버에 접속하지 못하면 그때 비상 방법을 물어요.",
             _panMeta, _panState, null), 1, 1);
         grid.Controls.Add(new Panel { Dock = DockStyle.Fill, BackColor = AppStyle.Divider, Margin = new Padding(0) }, 1, 2);
         grid.Controls.Add(SourceRow("세븐일레븐 입고 · 반품",
@@ -380,10 +380,10 @@ public sealed class DailyCloseView : UserControl
         }
         else
         {
-            if (_host.UsesPanmaeServer)
+            if (!_host.UsesDevFile)
             {
                 var sv = _host.PanmaeServerFromSettings();
-                bool svOk = sv.Host.Length > 0 && sv.Database.Length > 0;
+                bool svOk = PanmaeAccess.ServerSetupProblem(sv) is null;
                 SetState(_panState, svOk ? SourceState.Ready : SourceState.Problem, svOk ? "준비됨" : "설정 필요");
                 _panMeta.Text = svOk ? $"판매박사 서버에서 바로 읽음 · {sv.Host}" : "판매박사 서버 주소가 없습니다. 설정에서 확인하세요.";
             }
@@ -480,69 +480,6 @@ public sealed class DailyCloseView : UserControl
     }
 
     /// <summary>
-    /// 판매박사 DB를 읽기 전에 메인 PC DB를 무조건 가져온다(요구사항 5.3).
-    /// 가져오지 못하면(설정 없음·연결 안 됨·판매박사 실행 중·복사 실패·취소) 일정산은 실패 — 안내 후 false.
-    /// 단, 설정 옵션 "못 가져오면 이 PC DB로 계속"이 켜져 있으면 물어본 뒤 이 PC DB로 계속할 수 있다
-    /// (<paramref name="usedLocal"/> = true).
-    /// </summary>
-    private bool PullFromMainPc(out string? error, out bool usedLocal)
-    {
-        usedLocal = false;
-        bool ok;
-        using (var f = new DbPullForm(_host))
-        {
-            f.ShowDialog(this);
-            ok = f.Succeeded;
-            error = f.ErrorMessage;
-        }
-        RefreshState();
-        if (ok) return true;
-
-        if (AskUseLocalDb(error))
-        {
-            usedLocal = true;
-            return true;
-        }
-
-        _host.Log.Warn($"일정산 실패 - 메인 PC DB 가져오기 실패: {error}");
-        Ui.Warn(this,
-            "메인 PC에서 판매박사 DB를 가져오지 못해 일정산을 할 수 없습니다.\n\n" +
-            $"{error}\n\n" +
-            "문제를 해결한 뒤 다시 실행해 주세요.");
-        return false;
-    }
-
-    /// <summary>
-    /// 설정 옵션이 켜져 있고 이 PC에 판매박사 DB 파일이 있으면, 가져오기 실패 사유와 이 PC DB 수정 시각을 보여 주고
-    /// 이 PC DB로 정산할지 묻는다. 옵션이 꺼져 있거나 파일이 없거나 사용자가 [아니요]면 false.
-    /// </summary>
-    private bool AskUseLocalDb(string? error)
-    {
-        if (_host.Settings.Get(SettingsRepository.KeyUseLocalDbOnPullFail) != "1") return false;
-
-        var local = _host.ResolvePanmaeDbPath();
-        if (string.IsNullOrWhiteSpace(local) || !File.Exists(local))
-        {
-            _host.Log.Warn($"메인 PC DB 가져오기 실패 - 이 PC DB 파일도 없어 계속할 수 없음: {local}");
-            return false;
-        }
-
-        var modified = File.GetLastWriteTime(local);
-        _host.Log.Info($"메인 PC DB 가져오기 실패 - 이 PC DB로 계속할지 물음 (이 PC DB 수정 시각 {modified:yyyy-MM-dd HH:mm}): {error}");
-        bool yes = Ui.Confirm(this,
-            "메인 PC에서 판매박사 DB를 가져오지 못했어요.\n\n" +
-            $"{error}\n\n" +
-            $"이 PC에 있는 판매박사 DB로 정산할까요?\n" +
-            $"이 PC DB 수정 시각 : {modified:M월 d일 HH:mm}\n\n" +
-            "(메인 PC보다 오래된 자료라 최근 전표가 빠졌을 수 있어요.\n" +
-            " [아니요]를 누르면 정산을 멈춰요.)");
-        _host.Log.Warn(yes
-            ? $"메인 PC DB를 가져오지 못해 이 PC DB로 일정산 계속: {local}"
-            : "메인 PC DB 가져오기 실패 - 사용자가 이 PC DB로 계속하지 않음");
-        return yes;
-    }
-
-    /// <summary>
     /// 이번 실행에서 덮어쓸 엑셀(포탈 자료·일정산 결과)이 엑셀에 열려 있는지 확인한다.
     /// 열려 있으면 쉬운 말로 안내하고 false.
     /// </summary>
@@ -606,28 +543,28 @@ public sealed class DailyCloseView : UserControl
 
         try
         {
-            // 1) 판매박사 DB를 읽기 전에 메인 PC DB를 무조건 가져온다. 못 가져오면 일정산 실패
-            //    (설정 옵션이 켜져 있으면 물어본 뒤 이 PC DB로 계속).
-            //    (개발 모드는 메인 PC가 없으므로 db 폴더 파일 사용, 엑셀 직접 넣기는 DB를 읽지 않음)
+            // 1) 판매박사 서버 접속 (2026-12-15, requirement 5.3). 접속하지 못하면 비상 방법을 묻는다
+            //    ([메인 PC에서 가져오기] / [이 PC 자료로 계속] / [그만두기]). 개발 모드는 시험 서버를 켜지 않았으면 db 폴더 파일
+            PanmaeDbOptions? panOpt = null;
             if (_useExcel) _progress.Skip(StepPull, "엑셀 직접 넣기라 건너뜀");
-            else if (_host.UsesPanmaeServer) _progress.Skip(StepPull, "판매박사 서버에서 바로 읽어 가져오지 않음");
-            else if (_host.IsDevelopment) _progress.Skip(StepPull, "개발 모드라 건너뜀 (db 폴더 파일 사용)");
             else
             {
-                Begin(StepPull, "메인 PC에서 판매박사 DB를 가져오는 중...");
-                if (!PullFromMainPc(out var pullError, out var usedLocal))
+                Begin(StepPull, _host.UsesDevFile ? "개발 모드 db 폴더 파일을 확인하는 중..." : "판매박사 서버에 접속하는 중...");
+                panOpt = await PanmaeGate.AcquireAsync(_host, this, "일정산");
+                RefreshState();
+                if (panOpt is null)
                 {
-                    Stop("메인 PC DB를 가져오지 못했어요", FirstLine(pullError));
+                    Stop("판매박사 자료를 읽을 수 없어 일정산을 멈췄어요", "판매박사 서버에 접속하지 못했거나 그만둠");
                     return;
                 }
-                _progress.Done(StepPull, usedLocal
-                    ? $"메인 PC DB를 못 가져와 이 PC DB로 진행 — {FirstLine(pullError)}"
-                    : "메인 PC DB 가져옴");
+                _progress.Done(StepPull, panOpt.IsServer ? "판매박사 서버에 접속했어요"
+                    : panOpt.Emergency ? $"비상 — 이 PC 자료({panOpt.DataTime:M/d HH:mm} 기준)로 진행"
+                    : "개발 모드 · db 폴더 파일");
             }
 
             // 2) 판매박사 전표 : 그달 1일 ~ 정산 대상일 전표를 읽는다. 대상일에 세븐 전표가 없으면 마지막 전표 날로 바꿀지 묻는다
             Begin(StepPan, _useExcel ? "넣는곳의 판매박사 엑셀을 읽는 중..." : "판매박사 DB에서 전표를 읽는 중...");
-            var (allPan, lastShip, panmaeTime, source) = await Task.Run(() => GatherPan(target));
+            var (allPan, lastShip, panmaeTime, source) = await Task.Run(() => GatherPan(target, panOpt));
             var baseDate = target;
             if (lastShip != target)
             {
@@ -677,7 +614,7 @@ public sealed class DailyCloseView : UserControl
             // 4) 대사 · 결과 저장
             Begin(StepClose, "판매박사와 세븐 금액을 행 단위로 맞춰 보고 결과를 저장하는 중...");
             var output = await Task.Run(() =>
-                new DailyCloseService(_host.Db, _host.Log).Run(period, pan, sev, panmaeTime));
+                new DailyCloseService(_host.Db, _host.Log).Run(period, pan, sev, panmaeTime, panOpt?.Emergency == true));
             var sum = output.Result.Summary;
             _progress.Done(StepClose, $"전체 {sum.Total}건 · 확인 필요 {sum.CheckCount}건");
 
@@ -693,10 +630,13 @@ public sealed class DailyCloseView : UserControl
                     _progress.Detail(StepDetail, s);
                     _bottomHint.Text = $"확인 필요 건 품목 · {s}";
                 });
-                var detailText = await Task.Run(() => SaveDetailsAsync(output.Result.Rows, detailStep));
+                var detailText = await Task.Run(() => SaveDetailsAsync(output.Result.Rows, detailStep, panOpt!));
                 _progress.Done(StepDetail, detailText);
             }
-            _progress.Finish(true, "일정산을 마쳤어요");
+            _progress.Finish(true, panOpt?.Emergency == true ? "일정산을 마쳤어요 (비상 : 이 PC 자료)" : "일정산을 마쳤어요");
+            if (panOpt?.Emergency == true)
+                Ui.Warn(this, $"판매박사 서버에 접속하지 못해 이 PC 자료({panOpt.DataTime:M월 d일 HH:mm} 기준)로 정산했어요.\n\n" +
+                              "그 뒤에 넣은 전표는 빠졌을 수 있어요. 판매박사 서버에 접속될 때 이 날짜를 다시 정산해 주세요.");
             _bottomHint.Text = $"완료 — 확인 필요 {sum.CheckCount}건";
             _shell.ShowDailyCloseResult(period.BaseShipDate, output);
         }
@@ -724,16 +664,19 @@ public sealed class DailyCloseView : UserControl
 
     /// <returns>판매박사 전표(대상일 전 약 95일 ~ 대상일, 기간은 호출 측이 거름), 대상일까지 세븐 전표가 있는 마지막 날,
     /// DB 수정 시각, 읽은 자료 설명.</returns>
-    private (IReadOnlyList<PanRow> rows, DateOnly lastShip, DateTime? time, string source) GatherPan(DateOnly target)
+    private (IReadOnlyList<PanRow> rows, DateOnly lastShip, DateTime? time, string source) GatherPan(DateOnly target, PanmaeDbOptions? opt)
     {
         if (!_useExcel)
         {
-            var reader = new PanmaeDbReader(_host.CreatePanmaeOptions(), _host.Log);
-            // DB를 열면 Firebird가 내부 정보를 기록해 파일 수정 시각이 바뀌므로, 읽기 전에 기준 시각을 잡는다
-            var modified = reader.GetSourceModified();
+            var reader = new PanmaeDbReader(opt!, _host.Log);
+            // DB를 열면 Firebird가 내부 정보를 기록해 파일 수정 시각이 바뀌므로, 읽기 전에 기준 시각을 잡는다.
+            // 비상(이 PC DB)이면 마지막으로 가져온 시각이 자료 기준 시각
+            var modified = opt!.Emergency && opt.DataTime is { } dt ? dt : reader.GetSourceModified();
             var (rows, last) = reader.ReadForClose(target);
-            return (rows, last, modified, _host.UsesPanmaeServer
+            return (rows, last, modified, opt.IsServer
                 ? $"읽은 DB : 판매박사 서버 {reader.SourceDbPath}\n읽은 시각 : {modified:yyyy-MM-dd HH:mm}"
+                : opt.Emergency
+                ? $"읽은 DB : (비상) 이 PC {reader.SourceDbPath}\n자료 기준 : {modified:yyyy-MM-dd HH:mm}"
                 : $"읽은 DB : {reader.SourceDbPath}\nDB 수정 시각 : {modified:yyyy-MM-dd HH:mm}");
         }
 
@@ -779,9 +722,9 @@ public sealed class DailyCloseView : UserControl
 
     /// <summary>
     /// 확인 필요 건의 품목을 받아 저장한다(결과 화면 상세 창용). 예외를 밖으로 던지지 않고 결과 설명 글을 돌려준다.
-    /// 판매박사 : 이 PC DB에서 전표 품목. 세븐 : 포탈 [입고 및 조정] 목록(조회만, 점포 × 입고일 1번에 입고·반품 품목 모두).
+    /// 판매박사 : 정산에 쓴 판매박사 자료(서버, 비상 때 이 PC DB)에서 전표 품목. 세븐 : 포탈 [입고 및 조정] 목록(조회만, 점포 × 입고일 1번에 입고·반품 품목 모두).
     /// </summary>
-    private async Task<string> SaveDetailsAsync(IReadOnlyList<ReconcileRow> rows, IProgress<string> progress)
+    private async Task<string> SaveDetailsAsync(IReadOnlyList<ReconcileRow> rows, IProgress<string> progress, PanmaeDbOptions panOpt)
     {
         var repo = new CloseDetailRepository(_host.Db);
         var (panWants, sevWants) = CloseDetailBuilder.Targets(rows);
@@ -790,7 +733,7 @@ public sealed class DailyCloseView : UserControl
         try
         {
             progress.Report($"판매박사 품목 읽는 중 ({panWants.Count}건)...");
-            var pan = new PanmaeItemReader(_host.CreatePanmaeOptions(), _host.Log).ReadStoreDays(panWants);
+            var pan = new PanmaeItemReader(panOpt, _host.Log).ReadStoreDays(panWants);
             repo.SavePan(pan, DateTime.Now);
             parts.Add($"판매박사 {pan.Count}건");
         }

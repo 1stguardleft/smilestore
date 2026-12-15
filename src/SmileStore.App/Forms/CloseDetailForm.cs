@@ -256,14 +256,15 @@ internal sealed class CloseDetailForm : Form
         IReadOnlyDictionary<long, string> barcodes;
         try
         {
-            barcodes = _host.ReadPanBarcodes();
+            // 창을 열 때라 비상 창은 띄우지 않는다 : 서버(개발 모드는 db 폴더 파일)에서 조용히 읽고, 못 읽으면 안내만
+            barcodes = _host.ReadPanBarcodes(_host.CreateDefaultOptions());
             _barcodeError = null;
         }
         catch (PanmaeReadException ex)
         {
             _host.Log.Warn($"일정산 상세: 판매박사 품목코드(바코드) 읽기 실패 - {ex.Message.Replace('\n', ' ')}");
             barcodes = new Dictionary<long, string>();
-            _barcodeError = "판매박사 품목코드(바코드)를 읽지 못해 품목을 세븐 상품과 짝짓지 못했어요. 판매박사를 닫고 [다시 받기]를 눌러 주세요.";
+            _barcodeError = "판매박사 품목코드(바코드)를 읽지 못해 품목을 세븐 상품과 짝짓지 못했어요. 판매박사 서버에 접속되는지 확인한 뒤 [다시 받기]를 눌러 주세요.";
         }
         return CloseDetailBuilder.Build(_row, pan, sev, barcodes);
     }
@@ -432,7 +433,7 @@ internal sealed class CloseDetailForm : Form
         UseWaitCursor = busy;
     }
 
-    /// <summary>지금 자료로 다시 받는다 : 판매박사는 이 PC DB, 세븐은 포탈 조회만(로그인 30초쯤).</summary>
+    /// <summary>지금 자료로 다시 받는다 : 판매박사는 서버(비상 때 이 PC DB), 세븐은 포탈 조회만(로그인 30초쯤).</summary>
     private async Task RefreshAsync()
     {
         if (_busy) return;
@@ -440,6 +441,8 @@ internal sealed class CloseDetailForm : Form
         SetBusy(true);
         try
         {
+            var panOpt = await PanmaeGate.AcquireAsync(_host, this, "일정산 상세 다시 받기");
+            if (panOpt is null) return;
             var repo = new CloseDetailRepository(_host.Db);
             var row = _row;
             _host.Log.Info($"일정산 상세 다시 받기: {row.StoreName}({row.StoreCode}) {row.Kind} 출고 {row.PanDate:yyyy-MM-dd} 입고 {row.SevDate:yyyy-MM-dd}");
@@ -448,7 +451,7 @@ internal sealed class CloseDetailForm : Form
             await Task.Run(async () =>
             {
                 ((IProgress<string>)progress).Report("판매박사 읽는 중...");
-                repo.SavePan(new PanmaeItemReader(_host.CreatePanmaeOptions(), _host.Log).ReadStoreDays(pan), DateTime.Now);
+                repo.SavePan(new PanmaeItemReader(panOpt, _host.Log).ReadStoreDays(pan), DateTime.Now);
                 if (wants.Count == 0) return;
                 var today = DateOnly.FromDateTime(DateTime.Today);
                 var got = await _host.Portal.UseAsync(async client =>
@@ -522,10 +525,14 @@ internal sealed class CloseDetailForm : Form
         try
         {
             _host.Log.Info($"포탈 입고 넣기 시작: {Where}" + (_host.IsDevelopment ? " (개발 모드)" : ""));
+            // 포탈에 쓰는 작업이라 비상(이 PC의 오래됐을 수 있는 자료)으로는 하지 않음 (requirement 5.3)
+            report.Report("판매박사 서버 접속 중...");
+            var panOpt = await PanmaeGate.AcquireAsync(_host, this, "포탈에 입고 넣기", PanmaeNeed.Write);
+            if (panOpt is null) return;
             report.Report("판매박사 읽는 중...");
             var (pan, barcodes) = await Task.Run(() =>
             {
-                var reader = new PanmaeItemReader(_host.CreatePanmaeOptions(), _host.Log);
+                var reader = new PanmaeItemReader(panOpt, _host.Log);
                 return (reader.ReadStoreDay(_row.StoreCode, shipDate), reader.ReadBarcodes());
             });
             // 포탈 조회는 결과 행의 원래 점포코드(앞자리 0 포함)로 (CloseDetailBuilder.Targets와 같은 규칙)

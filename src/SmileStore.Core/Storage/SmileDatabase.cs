@@ -51,6 +51,8 @@ public sealed class SmileDatabase
         AddColumnIfMissing(conn, "close_run", "pan_to", "TEXT");
         AddColumnIfMissing(conn, "close_run", "sev_from", "TEXT");
         AddColumnIfMissing(conn, "close_run", "sev_to", "TEXT");
+        // 판매박사 서버 접속 기본(2026-12-15) : 1이면 서버에 접속하지 못해 비상으로 이 PC DB로 정산
+        AddColumnIfMissing(conn, "close_run", "panmae_emergency", "INTEGER NOT NULL DEFAULT 0");
         AddColumnIfMissing(conn, "close_result", "pan_date", "TEXT");   // 출고일
         AddColumnIfMissing(conn, "close_result", "sev_date", "TEXT");   // 입고일
         AddColumnIfMissing(conn, "close_result", "memo_key", "TEXT");

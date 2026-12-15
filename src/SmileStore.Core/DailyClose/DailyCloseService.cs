@@ -24,6 +24,9 @@ public sealed record DailyCloseOutput
     /// <summary>정산에 사용한 판매박사 DB 수정 시각(결과 화면 표시용).</summary>
     public DateTime? PanmaeDbTime { get; init; }
 
+    /// <summary>판매박사 서버에 접속하지 못해 비상으로 이 PC DB로 정산했는지 (2026-12-15, requirement 5.3).</summary>
+    public bool PanmaeEmergency { get; init; }
+
     /// <summary>정산 실행 시각.</summary>
     public DateTime RanAt { get; init; } = DateTime.Now;
 }
@@ -57,7 +60,8 @@ public sealed class DailyCloseService
         ClosePeriod period,
         IReadOnlyList<PanRow> panRows,
         IReadOnlyList<SevRow> sevRows,
-        DateTime? panmaeDbTime)
+        DateTime? panmaeDbTime,
+        bool panmaeEmergency = false)
     {
         var date = period.BaseShipDate;
         _log?.Info($"일정산 시작 ({period.Describe()}) 판매박사 {panRows.Count}행 / 세븐 {sevRows.Count}행");
@@ -66,7 +70,7 @@ public sealed class DailyCloseService
 
         var repo = new CloseRepository(_db);
         repo.ApplyMemos(date, result.Rows);     // 기존 확인메모 유지
-        var runId = repo.SaveResult(result, panmaeDbTime);
+        var runId = repo.SaveResult(result, panmaeDbTime, panmaeEmergency);
 
         var s = result.Summary;
         _log?.Info($"일정산 완료 기준 출고일 {date:yyyy-MM-dd} : 전체 {s.Total}, 일치 {s.OkCount}, 확인 필요 {s.CheckCount}, 0원 {s.ZeroCount} / " +
@@ -84,6 +88,6 @@ public sealed class DailyCloseService
             _log?.Info($"  확인 필요 나머지 {checks.Count - maxDetail}건은 일정산 조회 화면 참고");
 
         var days = result.SplitByDay().Select(d => new DayResult(d.CloseDate, d)).ToList();
-        return new DailyCloseOutput { Result = result, Days = days, RunId = runId, PanmaeDbTime = panmaeDbTime };
+        return new DailyCloseOutput { Result = result, Days = days, RunId = runId, PanmaeDbTime = panmaeDbTime, PanmaeEmergency = panmaeEmergency };
     }
 }

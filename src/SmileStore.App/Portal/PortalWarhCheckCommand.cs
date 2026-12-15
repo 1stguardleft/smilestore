@@ -46,7 +46,7 @@ internal static class PortalWarhCheckCommand
         var (portal, fetchedAt) = repo.GetPortalItems();
         var codeToBarcode = portal.Values.Where(p => p.ItemCode is not null).GroupBy(p => p.ItemCode!).ToDictionary(g => g.Key, g => g.First().Barcode);
         // 바코드 = 판매박사 품목코드 (2026-12-12 변경)
-        var (panProducts, _) = new PanmaeItemReader(host.CreatePanmaeOptions(), host.Log).ReadProducts(today);
+        var (panProducts, _) = new PanmaeItemReader(host.CreateDefaultOptions(), host.Log).ReadProducts(today);
         var barcodeToPan = panProducts.Where(p => p.Barcode is not null).GroupBy(p => p.Barcode!).ToDictionary(g => g.Key, g => string.Join(", ", g.Select(p => p.Name)));
         sb.AppendLine($"받아 둔 포탈 상품 목록 {portal.Count}개 ({fetchedAt}), 판매박사 품목코드(바코드) {barcodeToPan.Count}개");
 
@@ -181,7 +181,7 @@ internal static class PortalWarhCheckCommand
 
     private static async Task<int> PreviewAsync(AppHost host, List<(string Store, DateOnly Date)> targets, StringBuilder sb)
     {
-        var reader = new PanmaeItemReader(host.CreatePanmaeOptions(), host.Log);
+        var reader = new PanmaeItemReader(host.CreateDefaultOptions(), host.Log);
         var barcodes = reader.ReadBarcodes();   // 판매박사 품목코드 (2026-12-12 변경)
         sb.AppendLine($"판매박사 품목코드(바코드) {barcodes.Count}개");
         var pans = targets.Select(t => reader.ReadStoreDay(t.Store, t.Date)).ToList();

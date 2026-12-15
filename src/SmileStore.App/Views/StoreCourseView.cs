@@ -17,7 +17,7 @@ public sealed class StoreCourseView : UserControl
     private readonly CourseRepository _repo;
 
     private readonly Label _sourceInfo = new() { AutoSize = true, Font = AppStyle.Font(9.5f), ForeColor = AppStyle.TextSecondary, Anchor = AnchorStyles.Right, Margin = new Padding(0, 0, 12, 0) };
-    private readonly AntdUI.Button _pull = AppStyle.SecondaryButton("메인 PC에서 최신 자료 가져오기");
+    private readonly AntdUI.Button _pull = AppStyle.SecondaryButton("판매박사 자료 다시 읽기");
     private readonly Panel _body = new() { Dock = DockStyle.Fill, Margin = new Padding(0) };
     private readonly Dictionary<string, UnderlineTab> _tabs = new();
     private string _tab = "print";
@@ -152,32 +152,17 @@ public sealed class StoreCourseView : UserControl
         _pull.Enabled = false;
         try
         {
-            if (pullFirst)
+            // 판매박사 서버에서 바로 읽음 (2026-12-15, requirement 5.3). 접속하지 못하면 비상 방법을 묻는다
+            if (pullFirst) _host.Log.Info("발주서 작성: [판매박사 자료 다시 읽기]");
+            if (_catalog is null) ShowMessage("판매박사 서버에 접속하는 중이에요...", null);
+            var options = await PanmaeGate.AcquireAsync(_host, this, "발주서 작성 자료 읽기");
+            if (options is null)
             {
-                if (_host.UsesPanmaeServer)
-                {
-                    _host.Log.Info("발주서 작성: 판매박사 서버에서 바로 다시 읽음(가져오기 없음)");
-                }
-                else if (_host.IsDevelopment)
-                {
-                    Ui.Info(this, "개발 모드에서는 메인 PC에서 가져오지 않고 db 폴더 파일을 다시 읽습니다.");
-                }
-                else
-                {
-                    _host.Log.Info("발주서 작성: 메인 PC 최신 DB 가져오기");
-                    using var f = new DbPullForm(_host);
-                    f.ShowDialog(this);
-                    if (!f.Succeeded)
-                    {
-                        Ui.Warn(this, "메인 PC에서 판매박사 DB를 가져오지 못했습니다.\n\n" + f.ErrorMessage +
-                                      "\n\n지금 이 PC에 있는 자료로 계속 볼 수 있어요.");
-                        if (_catalog is not null) return;
-                    }
-                }
+                if (_catalog is null) ShowMessage("판매박사 자료를 읽지 못했어요.", "다시 읽기");
+                return;
             }
 
             ShowMessage("판매박사 자료를 읽는 중이에요...", null);
-            var options = _host.CreatePanmaeOptions();
             var today = DateOnly.FromDateTime(DateTime.Today);
             var source = await Task.Run(() => new CourseSourceReader(options, _host.Log).Read(today));
             SyncDrivers(source);
@@ -185,7 +170,7 @@ public sealed class StoreCourseView : UserControl
             _coursePanel?.Dispose(); _coursePanel = null;
             _itemPanel?.Dispose(); _itemPanel = null;
             _printPanel?.Dispose(); _printPanel = null;
-            _sourceInfo.Text = $"판매박사 자료 · {SourceTimeText()} · 세븐 매장 {source.Stores.Count(s => s.IsSeven)}곳";
+            _sourceInfo.Text = $"판매박사 자료 · {SourceTimeText(options)} · 세븐 매장 {source.Stores.Count(s => s.IsSeven)}곳";
             ShowTab(_tab);
         }
         catch (PanmaeReadException ex)
@@ -209,10 +194,6 @@ public sealed class StoreCourseView : UserControl
     }
 
     /// <summary>
-    /// 지금 읽은 판매박사 자료가 언제 것인지 : 마지막으로 메인 PC에서 가져온 시각.
-    /// (DB 파일 수정 시각은 DB를 열기만 해도 바뀌어 기준으로 쓸 수 없다)
-    /// </summary>
-    /// <summary>
     /// 코스·발주서 작성 자료의 기사를 판매박사 직원번호로 맞춘다(2026-12-13). 예전에 이름으로 저장한 자료는 이때 옮긴다.
     /// 직원 목록에 없는 이름의 자료는 지우지 않고 남겨 두고 알린다(판매박사에 직원으로 등록하면 다음에 옮겨짐).
     /// </summary>
@@ -229,22 +210,11 @@ public sealed class StoreCourseView : UserControl
         }
     }
 
-    private string SourceTimeText()
-    {
-        if (_host.PanmaeServerText is { } server) return server;
-        if (_host.IsDevelopment) return "개발 모드 db 폴더 파일";
-        try
-        {
-            var last = new DbPullLogRepository(_host.Db).GetRecent(50)
-                .FirstOrDefault(e => e.Result == DbPullLogRepository.ResultSuccess);
-            return last is null ? "메인 PC에서 가져온 기록 없음" : $"{last.PulledAt:M월 d일 HH:mm}에 메인 PC에서 가져옴";
-        }
-        catch (Exception ex)
-        {
-            _host.Log.Warn($"가져오기 이력 읽기 실패: {ex.Message}");
-            return "가져온 시각 모름";
-        }
-    }
+    /// <summary>지금 읽은 판매박사 자료 설명 : 서버에서 읽은 시각, 비상이면 이 PC 자료 기준 시각.</summary>
+    private static string SourceTimeText(PanmaeDbOptions options) =>
+        options.IsServer ? $"서버에서 {DateTime.Now:M월 d일 HH:mm}에 읽음"
+        : options.Emergency ? $"⚠ 비상 : 이 PC 자료 ({options.DataTime:M월 d일 HH:mm} 기준)"
+        : "개발 모드 db 폴더 파일";
 
     /// <summary>내용 자리에 안내 문구(와 다시 시도 버튼)를 보여 준다.</summary>
     private void ShowMessage(string text, string? retry)

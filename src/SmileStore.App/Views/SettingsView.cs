@@ -14,10 +14,9 @@ public sealed class SettingsView : UserControl
     private readonly AntdUI.Input _backupDir = Tb("비워 두면 기본 폴더");
     private readonly AntdUI.Input _keepBackups = Tb("30");
     private readonly AntdUI.Input _safetyStock = Tb("0");
-    private readonly AntdUI.Switch _useLocalOnFail = new() { Size = new Size(52, 28), Margin = new Padding(0, 2, 12, 0) };
     private readonly AntdUI.Input _dataRoot = Tb();
     private readonly Dictionary<AntdUI.Input, AntdUI.Button> _browse = new();   // 경로 칸 → [찾아보기]
-    // 판매박사 서버 접속 (2026-12-13)
+    // 판매박사 서버 접속 (2026-12-13, 2026-12-15부터 운영은 항상 서버). _useServer는 개발 모드의 시험 서버 접속만
     private readonly AntdUI.Switch _useServer = new() { Size = new Size(52, 28), Margin = new Padding(0, 2, 12, 0) };
     private readonly AntdUI.Switch _slipWrite = new() { Size = new Size(52, 28), Margin = new Padding(0, 2, 12, 0) };
     private readonly AntdUI.Input _svHost = Tb("예: 100.x.x.x (Tailscale IP) 또는 PC 이름");
@@ -57,28 +56,29 @@ public sealed class SettingsView : UserControl
         head.Controls.Add(new Label { Text = "처음 한 번만 맞춰 두면 됩니다. 바꾼 뒤에는 아래 [저장]을 눌러 주세요.", AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(1, 0, 0, 0) });
         root.Controls.Add(head);
 
-        var db = Section("판매박사 DB", "일정산 때마다 메인 PC의 판매박사 DB를 이 PC로 가져와 읽습니다.",
-            ("이 PC 판매박사 DB 경로", _panmaeDb, null),
-            ("메인 PC 공유 경로 (DB 파일)", _mainShare, null),
-            ("판매박사 실행 파일 이름", _process, ".exe는 빼고 적어요"),
-            ("DB 백업 폴더", _backupDir, "비워 두면 기본 폴더를 써요"),
-            ("백업 보관 개수", _keepBackups, null));
-        AddSwitch(db, _useLocalOnFail, "메인 PC DB를 못 가져오면 물어본 뒤 이 PC DB로 정산하기",
-            "보통은 꺼 두세요. 켜면 메인 PC가 꺼져 있을 때도 이 PC의 (오래됐을 수 있는) DB로 정산할 수 있어요.");
-        root.Controls.Add(db);
-        var server = Section("판매박사 서버 접속",
-            "판매박사 PC에 Firebird 서버를 두고 쓰는 경우, DB를 가져오지 않고 그 서버에서 바로 읽습니다. 보통은 꺼 두세요.",
+        // 2026-12-15 : 서버 접속이 기본이라 서버 카드를 맨 위에, 가져오기(비상용 사본) 카드는 그 아래에 (requirement 5.3)
+        var server = Section("판매박사 서버 접속 (기본)",
+            "일정산·발주서 등 판매박사 자료는 모두 이 서버에서 바로 읽습니다. 접속하지 못하면 그때 비상 방법을 물어요.",
             ("서버 주소", _svHost, null),
             ("포트", _svPort, "보통 3050"),
             ("DB 경로 (서버 PC 기준)", _svDb, "서버 PC에서 보이는 경로"),
             ("사용자", _svUser, "보통 SYSDBA"),
             ("비밀번호", _svPw, "저장돼 있으면 비워 두세요"));
-        AddSwitch(server, _useServer, "판매박사 서버에 바로 접속하기",
-            "켜면 일정산 때 메인 PC DB를 가져오지 않고 위 서버에서 바로 읽어요. [접속 시험]으로 먼저 확인하세요.");
+        AddTestRow(server);   // [접속 시험]은 입력칸 바로 아래
+        if (_host.IsDevelopment)
+            AddSwitch(server, _useServer, "시험 서버 접속 (개발 모드)",
+                "끄면 db 폴더 파일을 읽어요. 운영 PC는 이 스위치 없이 항상 위 서버에 접속해요.");
         AddSwitch(server, _slipWrite, "발주서에서 판매박사에 전표 넣기 (시험 중)",
             "켜면 [판매박사 전표 미리 보기]에서 위 서버 DB에 전표를 넣을 수 있어요. 지금은 시험용 복사본 DB를 가리킬 때만 켜세요.");
-        AddTestRow(server);
         root.Controls.Add(server);
+        var db = Section("판매박사 DB (비상용 사본)",
+            "평소에는 쓰지 않아요. 판매박사 서버에 접속하지 못할 때만, 메인 PC의 판매박사 DB를 이 PC로 가져와 읽습니다.",
+            ("이 PC 판매박사 DB 경로", _panmaeDb, null),
+            ("메인 PC 공유 경로 (DB 파일)", _mainShare, null),
+            ("판매박사 실행 파일 이름", _process, ".exe는 빼고 적어요"),
+            ("DB 백업 폴더", _backupDir, "비워 두면 기본 폴더를 써요"),
+            ("백업 보관 개수", _keepBackups, null));
+        root.Controls.Add(db);
         root.Controls.Add(Section("자료 폴더", "일정산 결과 엑셀을 두는 완료 폴더가 만들어지는 위치입니다. 바꾸면 다음 실행부터 적용돼요.",
             ("자료 폴더", _dataRoot, null)));
         root.Controls.Add(Section("파트너포탈", "세븐일레븐 입고 · 반품 자료를 자동으로 내려받을 때 쓰는 계정입니다.",
@@ -251,9 +251,8 @@ public sealed class SettingsView : UserControl
         _backupDir.Text = s.Get(SettingsRepository.KeyBackupDir) ?? "";
         _keepBackups.Text = s.Get(SettingsRepository.KeyKeepBackups) ?? "30";
         _safetyStock.Text = s.GetInt(SettingsRepository.KeyOrderSafetyStock, 0).ToString();
-        _useLocalOnFail.Checked = s.Get(SettingsRepository.KeyUseLocalDbOnPullFail) == "1";
         _dataRoot.Text = s.Get(SettingsRepository.KeyDataRootDir) ?? _host.DataRootDir;
-        _useServer.Checked = _host.UsesPanmaeServer;
+        _useServer.Checked = s.Get(SettingsRepository.KeyPanmaeDevServer) == "server";
         _slipWrite.Checked = s.Get(SettingsRepository.KeyPanmaeSlipWrite) == "1";
         _svHost.Text = s.Get(SettingsRepository.KeyPanmaeServerHost) ?? "";
         _svPort.Text = s.Get(SettingsRepository.KeyPanmaeServerPort) ?? "3050";
@@ -282,7 +281,6 @@ public sealed class SettingsView : UserControl
             if (_browse.TryGetValue(_panmaeDb, out var b)) { b.Enabled = false; _panmaeDb.Cursor = Cursors.Default; }   // 개발 모드는 db 폴더 고정
             _mainShare.Enabled = false;
             _process.Enabled = false;
-            _useLocalOnFail.Enabled = false; // 개발 모드는 가져오기를 하지 않음
         }
     }
 
@@ -300,10 +298,8 @@ public sealed class SettingsView : UserControl
                     int.TryParse(_keepBackups.Text, out var n) && n > 0 ? n.ToString() : "30"),
                 new(SettingsRepository.KeyOrderSafetyStock,
                     int.TryParse(_safetyStock.Text.Trim(), out var ss) && ss >= 0 && ss <= 999 ? ss.ToString() : "0"),
-                new(SettingsRepository.KeyUseLocalDbOnPullFail, _useLocalOnFail.Checked ? "1" : "0"),
                 new(SettingsRepository.KeyDataRootDir, _dataRoot.Text.Trim()),
                 new(SettingsRepository.KeyPortalId, _portalId.Text.Trim()),
-                new(SettingsRepository.KeyPanmaeConnMode, _useServer.Checked ? "server" : "file"),
                 new(SettingsRepository.KeyPanmaeSlipWrite, _slipWrite.Checked ? "1" : "0"),
                 new(SettingsRepository.KeyPanmaeServerHost, _svHost.Text.Trim()),
                 new(SettingsRepository.KeyPanmaeServerPort,
@@ -313,6 +309,8 @@ public sealed class SettingsView : UserControl
             };
             if (!_host.IsDevelopment)
                 values.Add(new(SettingsRepository.KeyPanmaeDbPath, _panmaeDb.Text.Trim()));
+            else
+                values.Add(new(SettingsRepository.KeyPanmaeDevServer, _useServer.Checked ? "server" : "file"));
 
             // 바뀐 항목만 기록(이전 → 새 값). 비밀번호는 값 없이 '바뀜'만 남긴다.
             var changes = values
@@ -326,10 +324,11 @@ public sealed class SettingsView : UserControl
                 s.SetPanmaeServerPassword(_svPw.Text);
                 changes.Add("판매박사 서버 비밀번호: 새로 저장(값은 기록하지 않음)");
             }
-            if (_useServer.Checked && (_svHost.Text.Trim().Length == 0 || _svDb.Text.Trim().Length == 0))
-                Ui.Warn(this, "판매박사 서버 접속을 켰는데 서버 주소나 DB 경로가 비어 있어요.\n채운 뒤 다시 저장해 주세요.");
-            else if (_slipWrite.Checked && !_useServer.Checked)
-                Ui.Warn(this, "'판매박사에 전표 넣기'는 판매박사 서버 접속을 켰을 때만 쓸 수 있어요.\n(이 PC로 가져온 DB에 넣으면 메인 PC 판매박사에는 전표가 생기지 않아요)");
+            bool serverUsed = !_host.IsDevelopment || _useServer.Checked;
+            if (serverUsed && (_svHost.Text.Trim().Length == 0 || _svDb.Text.Trim().Length == 0))
+                Ui.Warn(this, "판매박사 서버 주소나 DB 경로가 비어 있어요.\n비어 있으면 판매박사 자료를 읽을 때마다 비상 방법을 물어요. 채운 뒤 다시 저장해 주세요.");
+            else if (_slipWrite.Checked && !serverUsed)
+                Ui.Warn(this, "'판매박사에 전표 넣기'는 판매박사 서버에 접속할 때만 쓸 수 있어요.\n(개발 모드는 시험 서버 접속을 켜 주세요)");
             if (!string.IsNullOrEmpty(_portalPw.Text))
             {
                 s.SetPortalPassword(_portalPw.Text);

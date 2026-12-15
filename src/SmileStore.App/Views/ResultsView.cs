@@ -309,7 +309,9 @@ public sealed class ResultsView : UserControl
             parts.Add($"정산일 {per.SettleDate:M월 d일}  ·  판매박사 출고일 {per.PanFrom:M/d} ~ {per.PanTo:M/d}  ·  세븐 입고일 {per.SevFrom:M/d} ~ {per.SevTo:M/d}");
         if (_rangeEnd is not null)
             parts.Add($"날짜별 결과 {_output.Days.Count}일을 합쳐서 보여 줘요 (날짜 = 출고일, 판매박사 쪽이 없으면 입고일)");
-        if (_output.PanmaeDbTime is { } dbt) parts.Add($"판매박사 DB {dbt:M월 d일 HH:mm} 기준");
+        if (_output.PanmaeEmergency)
+            parts.Add($"비상 : 판매박사 서버에 접속하지 못해 이 PC 자료({_output.PanmaeDbTime:M월 d일 HH:mm} 기준)로 정산 — 서버에 접속될 때 다시 정산해 주세요");
+        else if (_output.PanmaeDbTime is { } dbt) parts.Add($"판매박사 DB {dbt:M월 d일 HH:mm} 기준");
         parts.Add($"{(_rangeEnd is null ? "" : "마지막으로 ")}정산한 시각 {_output.RanAt:M월 d일 HH:mm}");
         var sub = string.Join("  ·  ", parts);
         flow.Controls.Add(new Label { Text = sub, AutoSize = true, Font = AppStyle.Font(9.5f), ForeColor = AppStyle.Faint, Margin = new Padding(1, 0, 0, 0) });
