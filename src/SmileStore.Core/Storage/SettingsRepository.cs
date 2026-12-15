@@ -21,6 +21,7 @@ public sealed class SettingsRepository
     public const string KeyKeepBackups = "db_backup_keep";         // 백업 보관 개수
     public const string KeyOrderPrinter = "order_printer";           // 발주서 인쇄에 마지막으로 고른 프린터 이름(2026-12-13, 비어 있으면 Windows 기본 프린터)
     public const string KeyOrderSafetyStock = "order_safety_stock"; // 발주서 출고 계산의 안전재고(품목마다 더할 개수, 기본 0)
+    public const string KeyOrderAvgMode = "order_avg_mode";         // 발주서 출고 계산의 판매량 평균 : "weighted"(최근 주에 무게) / 그 밖(같은 비율, 기본) (2026-12-15)
     // 2026-12-15 : 운영은 항상 판매박사 서버 접속(requirement 5.3). pull_fail_use_local_db는 없앰(비상 창이 대신함).
     // panmae_conn_mode는 개발 모드에서만 씀 : "server"면 시험 서버 접속, 아니면 db 폴더 파일
     public const string KeyPanmaeDevServer = "panmae_conn_mode";

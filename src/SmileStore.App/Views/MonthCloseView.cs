@@ -12,10 +12,10 @@ public sealed class MonthCloseView : UserControl
 {
     private readonly AppHost _host;
     private DateOnly _month;   // 그달 1일
-    private readonly Label _monthText = new() { AutoSize = true, Font = AppStyle.Font(15f, true), ForeColor = AppStyle.TextPrimary, Anchor = AnchorStyles.Left, Margin = new Padding(10, 0, 10, 0) };
+    private readonly Label _monthText = new() { AutoSize = true, Font = AppStyle.Font(20f, true), ForeColor = AppStyle.TextPrimary };
     private readonly AntdUI.Button _fetch = AppStyle.PineButton("마감 내역 가져오기 (파트너포탈)");
     private readonly Panel _body = new() { Dock = DockStyle.Fill, AutoScroll = true, Margin = new Padding(0) };
-    private readonly AntdUI.Button _next = AppStyle.SecondaryButton("›");   // 이번 달이면 누를 수 없게 (UI 점검 2026-12-15)
+    private readonly AntdUI.Button _next = AppStyle.SecondaryButton("");   // 이번 달이면 누를 수 없게 (UI 점검 2026-12-15)
 
     // 이번 실행에서 받은 결과 (달 → 일반·주류). 다시 그 달로 오면 바로 보여 준다.
     private readonly Dictionary<DateOnly, (CloseList General, CloseList Liquor, DateTime At)> _cache = new();
@@ -35,28 +35,43 @@ public sealed class MonthCloseView : UserControl
 
     private void Build()
     {
+        // 다른 화면과 같은 모양 (2026-12-15) : 제목 + 설명, 오른쪽 위에 이 화면의 할 일(초록 큰 버튼) →
+        // 그 아래 흰 카드에 정산월(큰 글씨 + ‹ ›) → 결과 카드들
         var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, BackColor = AppStyle.PageBg };
-        // 모든 화면 공통 머리 : 큰 제목 → 그 아래 한 줄 설명 (UI 점검 2026-12-15)
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 104));
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+        var head = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
+        head.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         var titleBox = AppStyle.PageHead("월정산 수행", "세븐일레븐 파트너포탈의 직납 마감 내역을 달마다 확인해요 (조회만)");
         titleBox.Anchor = AnchorStyles.Left | AnchorStyles.Top;
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, Math.Max(72, titleBox.PreferredSize.Height + titleBox.Margin.Vertical)));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 68));
-        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        root.Controls.Add(titleBox, 0, 0);
+        head.Controls.Add(titleBox, 0, 0);
+        _fetch.Height = AppStyle.BtnBig; AppStyle.FitWidth(_fetch, 44); _fetch.Anchor = AnchorStyles.Right | AnchorStyles.Top; _fetch.Margin = new Padding(12, 4, 0, 0);
+        _fetch.Click += async (_, _) => await FetchAsync();
+        head.Controls.Add(_fetch, 1, 0);
+        root.Controls.Add(head, 0, 0);
 
-        // 정산월 고르기 + 가져오기
-        var bar = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 5, RowCount = 1, Margin = new Padding(0, 0, 0, 12) };
+        // 정산월 카드 : 왼쪽 작은 설명 + 큰 달, 오른쪽 ‹ › (일정산 수행의 기준 출고일 카드와 같은 배치)
+        var monthCard = new Card { Dock = DockStyle.Fill, Padding = new Padding(22, 12, 22, 12), Margin = new Padding(0, 0, 0, 14) };
+        var bar = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0), BackColor = AppStyle.CardBg };
         bar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         bar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        var prev = AppStyle.SecondaryButton("‹");
-        prev.Width = 48; prev.Height = 44; prev.Font = AppStyle.Font(13f, true); prev.Anchor = AnchorStyles.Left; prev.Margin = new Padding(0);
+        var left = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Anchor = AnchorStyles.Left, Margin = new Padding(0), BackColor = AppStyle.CardBg };
+        left.Controls.Add(new Label { Text = "정산월 (기본은 지난달)", AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(2, 0, 0, 0) });
+        _monthText.Margin = new Padding(0);
+        left.Controls.Add(_monthText);
+        bar.Controls.Add(left, 0, 0);
+
+        var nav = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Anchor = AnchorStyles.Right, Margin = new Padding(0), BackColor = AppStyle.CardBg };
+        var prev = AppStyle.SecondaryButton(((char)0xE76B).ToString());
+        prev.Width = 44; prev.Height = AppStyle.BtnNormal; prev.Font = AppStyle.IconFont(10f); prev.Margin = new Padding(0, 0, 8, 0);
         prev.Click += (_, _) => { _month = _month.AddMonths(-1); ShowMonth(); };
         var next = _next;
-        next.Width = 48; next.Height = 44; next.Font = AppStyle.Font(13f, true); next.Anchor = AnchorStyles.Left; next.Margin = new Padding(0);
+        next.Text = ((char)0xE76C).ToString();
+        next.Width = 44; next.Height = AppStyle.BtnNormal; next.Font = AppStyle.IconFont(10f); next.Margin = new Padding(0);
         next.Click += (_, _) =>
         {
             var today = DateOnly.FromDateTime(DateTime.Today);
@@ -64,13 +79,11 @@ public sealed class MonthCloseView : UserControl
             _month = _month.AddMonths(1);
             ShowMonth();
         };
-        _fetch.Height = 48; AppStyle.FitWidth(_fetch, 44); _fetch.Anchor = AnchorStyles.Right; _fetch.Margin = new Padding(0);
-        _fetch.Click += async (_, _) => await FetchAsync();
-        bar.Controls.Add(prev, 0, 0);
-        bar.Controls.Add(_monthText, 1, 0);
-        bar.Controls.Add(next, 2, 0);
-        bar.Controls.Add(_fetch, 4, 0);
-        root.Controls.Add(bar, 0, 1);
+        nav.Controls.Add(prev);
+        nav.Controls.Add(next);
+        bar.Controls.Add(nav, 1, 0);
+        monthCard.Controls.Add(bar);
+        root.Controls.Add(monthCard, 0, 1);
 
         root.Controls.Add(_body, 0, 2);
         _body.Resize += (_, _) =>
@@ -82,7 +95,7 @@ public sealed class MonthCloseView : UserControl
 
     private void ShowMonth()
     {
-        _monthText.Text = $"{_month.Year}년 {_month.Month}월 정산";
+        _monthText.Text = $"{_month.Year}년 {_month.Month}월";
         var today = DateOnly.FromDateTime(DateTime.Today);
         _next.Enabled = _month < new DateOnly(today.Year, today.Month, 1);   // 이번 달보다 뒤로는 못 감
         if (_cache.TryGetValue(_month, out var c)) ShowResult(c.General, c.Liquor, c.At);
@@ -139,7 +152,8 @@ public sealed class MonthCloseView : UserControl
         ClearBody();
         // 글 길이에 맞춰 카드 높이를 정한다(긴 안내도 잘리지 않게)
         var card = new Card { Dock = DockStyle.Top, Padding = new Padding(28, 24, 28, 20) };
-        var label = new Label { AutoSize = true, Text = text, Font = AppStyle.Font(11.5f), ForeColor = color, Margin = new Padding(0) };
+        // 카드 여백 안쪽에 둔다(예전에는 카드 왼쪽 위 모서리에 붙어 있었음, 2026-12-15)
+        var label = new Label { AutoSize = true, Text = text, Font = AppStyle.Font(11.5f), ForeColor = color, Margin = new Padding(0), Location = new Point(card.Padding.Left, card.Padding.Top) };
         card.Controls.Add(label);
         void FitEmpty(int outer)
         {

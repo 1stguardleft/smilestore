@@ -14,7 +14,7 @@ namespace SmileStore.App.Views;
 /// <summary>
 /// 발주서 작성 (requirement 8.6, 2026-12-11) : 고른 코스의 발주서를 종이와 같은 배치(매장 6곳씩)로 보여 주고
 /// 재고·반품·출고·메모를 채운 뒤 인쇄·엑셀로 낸다. 칸을 고칠 때마다 바로 저장한다.
-/// 출고는 [출고 채우기]로 출고량 산정 기준 1단계(지난주·전전주 판매량 평균 + 안전재고 − 오늘 재고)를, 재고는 [재고 채우기]로 파트너포탈 직납 재고 현황(기말재고)을
+/// 출고는 [출고 채우기]로 출고량 산정 기준(최근 3주 판매량 평균 + 안전재고 − 오늘 재고, 설정에서 같은 비율·가중 선택)을, 재고는 [재고 채우기]로 파트너포탈 직납 재고 현황(기말재고)을
 /// 넣을 수 있다(2026-12-11). 반품은 사람이 입력한다.
 /// </summary>
 internal sealed class OrderFillPanel : UserControl
@@ -500,7 +500,7 @@ internal sealed class OrderFillPanel : UserControl
             Ui.Warn(this, "판매박사 품목과 연결된 발주서 품목이 없어 채울 수 없어요.\n[발주서 품목] 탭에서 [판매박사 상품으로 만들기]로 만들면 연결돼요.");
             return;
         }
-        var recent = OrderFill.RecentSameWeekdaySlips(_catalog.Source.Slips, c.StoreIds, _date, 2);
+        var recent = OrderFill.RecentSameWeekdaySlips(_catalog.Source.Slips, c.StoreIds, _date, 3);   // 최근 3주 (2026-12-15)
         _host.Log.Info($"===== 발주서 출고 채우기: {_date:yyyy-MM-dd} {CourseLabel} 매장 {c.StoreIds.Count}곳, 연결 품목 {linked.Count}개, 같은 요일 전표 있는 매장 {recent.Count}곳 =====");
         // 판매박사 서버 접속 (접속하지 못하면 비상 방법을 묻는다, requirement 5.3)
         _autoFill.Enabled = false;
@@ -516,9 +516,10 @@ internal sealed class OrderFillPanel : UserControl
                 step.Report(new StockFillStep("판매박사 전표에서 지난 배송 수량 읽는 중...", 0, 0));
                 var all = recent.Values.SelectMany(v => v).SelectMany(d => d.Slips).ToList();
                 var qty = await Task.Run(() => new CourseSourceReader(options, _host.Log).ReadSlipQuantities(all));
-                step.Report(new StockFillStep("지난주·전전주 재고 읽는 중...", 0, 0));
+                step.Report(new StockFillStep("지난 3주 재고 읽는 중...", 0, 0));
                 var past = _repo.GetCells(recent.SelectMany(kv => kv.Value.Select(d => (d.Date, kv.Key))));
                 int safety = Math.Max(0, _host.Settings.GetInt(SettingsRepository.KeyOrderSafetyStock, 0));
+                var mode = OrderFill.ParseAverage(_host.Settings.Get(SettingsRepository.KeyOrderAvgMode));
 
                 int? Delivered(List<long> nos, long panItemId)
                 {
@@ -540,17 +541,13 @@ internal sealed class OrderFillPanel : UserControl
                     {
                         var cur = Entry.Get(id, it.Name);
                         if (cur.Out is not null && !cur.OutAuto) { kept++; storeLog.Add($"{it.Name} {cur.Out}(직접)"); continue; }   // 사람이 적은 출고는 그대로 둔다
-                        var w1 = days[0];
-                        var p1 = past.GetValueOrDefault((w1.Date, id, it.Name));
-                        OutHistory h;
-                        if (days.Count > 1)
-                        {
-                            var w2 = days[1];
-                            var p2 = past.GetValueOrDefault((w2.Date, id, it.Name));
-                            h = new(Delivered(w1.Slips, it.PanItemId!.Value), p1?.Stock, p1?.Return, Delivered(w2.Slips, it.PanItemId!.Value), p2?.Stock);
-                        }
-                        else h = new(Delivered(w1.Slips, it.PanItemId!.Value), p1?.Stock, p1?.Return, null, null);
-                        var est = OrderFill.EstimateOut(cur.Stock, cur.Return, h, safety);
+                        // 지난주 · 전전주 · 3주 전 (그 주 배송이 없으면 그 앞 주는 쓰지 않음 → 2주 또는 1주로 계산)
+                        long pid = it.PanItemId!.Value;
+                        int? Out(int i) => days.Count > i ? Delivered(days[i].Slips, pid) : null;
+                        OrderEntryCell? Past(int i) => days.Count > i ? past.GetValueOrDefault((days[i].Date, id, it.Name)) : null;
+                        var h = new OutHistory(Out(0), Past(0)?.Stock, Past(0)?.Return, Out(1), Past(1)?.Stock,
+                                               Past(1)?.Return, Out(2), Past(2)?.Stock);
+                        var est = OrderFill.EstimateOut(cur.Stock, cur.Return, h, safety, mode);
                         if (est.Qty is not null) storeLog.Add($"{it.Name} {est.Qty}({BasisText(est.Basis)})");
                         var next = cur with { Out = est.Qty, OutAuto = est.Qty is not null };
                         if (est.Qty is not null)
@@ -577,9 +574,10 @@ internal sealed class OrderFillPanel : UserControl
 
                 var noSlip = c.StoreIds.Where(id => !recent.ContainsKey(id)).ToList();
                 var unlinked = _items.Where(i => i.PanItemId is null).ToList();
-                int calc = basisCount.GetValueOrDefault(OutBasis.TwoWeeks) + basisCount.GetValueOrDefault(OutBasis.OneWeek);
+                int calc = basisCount.GetValueOrDefault(OutBasis.ThreeWeeks) + basisCount.GetValueOrDefault(OutBasis.TwoWeeks) + basisCount.GetValueOrDefault(OutBasis.OneWeek);
+                int fewer = basisCount.GetValueOrDefault(OutBasis.TwoWeeks) + basisCount.GetValueOrDefault(OutBasis.OneWeek);
                 int plain = basisCount.GetValueOrDefault(OutBasis.LastDelivery);
-                _host.Log.Info($"발주서 출고 채우기: {_date:yyyy-MM-dd} {c.Driver} 채움 {filled}(계산 {calc}, 배송 수량 {plain}), 그대로 {kept}, 전표 없음 {noSlip.Count}곳, 안전재고 {safety}");
+                _host.Log.Info($"발주서 출고 채우기: {_date:yyyy-MM-dd} {c.Driver} 채움 {filled}(3주 {basisCount.GetValueOrDefault(OutBasis.ThreeWeeks)}, 2주 {basisCount.GetValueOrDefault(OutBasis.TwoWeeks)}, 1주 {basisCount.GetValueOrDefault(OutBasis.OneWeek)}, 배송 수량 {plain}), 그대로 {kept}, 전표 없음 {noSlip.Count}곳, 안전재고 {safety}, 평균 {AverageText(mode)}");
                 if (noSlip.Count > 0) _host.Log.Info($"  같은 요일 지난 배송 없음: {string.Join(", ", noSlip.Select(id => $"{_catalog.DisplayName(id)}({id})"))}");
                 if (unlinked.Count > 0) _host.Log.Info($"  판매박사 상품 연결 안 된 품목: {string.Join(", ", unlinked.Select(i => i.Name))}");
 
@@ -595,13 +593,13 @@ internal sealed class OrderFillPanel : UserControl
                     issues.Add(new("못 채운 품목", "(모든 매장)", it.Name, "판매박사 상품과 연결되지 않았어요",
                         "[발주서 품목] 탭에서 판매박사 상품을 연결해 주세요", FillTone.Muted, 2));
 
-                var sub = $"매장 {c.StoreIds.Count}곳 · 출고 = (전전주 + 지난주 판매량) ÷ 2 + 안전재고 {safety} − 오늘 재고" +
-                          "\n재고·반품 빈칸은 0으로 계산했어요.";
+                var sub = $"매장 {c.StoreIds.Count}곳 · 출고 = 최근 3주 판매량 {AverageText(mode)} + 안전재고 {safety} − 오늘 재고" +
+                          "\n3주 전 배송이 없으면 2주, 전전주도 없으면 지난주만으로 계산했어요. 재고·반품 빈칸은 0으로 계산했어요.";
                 if (options.Emergency) sub += $"\n⚠ 비상 : 이 PC 판매박사 자료({options.DataTime:M월 d일 HH:mm} 기준)로 계산했어요.";
                 return new FillReport(filled > 0 ? "✓ 출고를 채웠어요" : "채운 출고 칸이 없어요", true, sub,
                 [
                     new("채운 칸", filled, FillTone.Accent),
-                    new("판매량으로 계산", calc, FillTone.Normal, "지난주·전전주 판매량"),
+                    new("판매량으로 계산", calc, FillTone.Normal, fewer > 0 ? $"그중 2주·1주로 {fewer}칸" : "모두 최근 3주"),
                     new("그대로 둠", kept, FillTone.Normal, "직접 적은 칸"),
                 ], issues);
             }
@@ -632,9 +630,14 @@ internal sealed class OrderFillPanel : UserControl
         }
     }
 
-    /// <summary>로그용 짧은 출고 기준 : 2주 = 2주 판매량, 1주 = 지난주 판매량, 배송 = 지난주 배송 수량 그대로.</summary>
+    /// <summary>안내용 평균 방식 글 : "같은 비율 평균" / "가중 평균 (50:30:20)".</summary>
+    private static string AverageText(OutAverage mode) =>
+        mode == OutAverage.Weighted ? $"가중 평균 ({OrderFill.WeightsText(mode, 3).Replace(" ", "")})" : "같은 비율 평균";
+
+    /// <summary>로그용 짧은 출고 기준 : 3주·2주·1주 = 그 주 수만큼 판매량 평균, 배송 = 지난주 배송 수량 그대로.</summary>
     private static string BasisText(OutBasis b) => b switch
     {
+        OutBasis.ThreeWeeks => "3주",
         OutBasis.TwoWeeks => "2주",
         OutBasis.OneWeek => "1주",
         OutBasis.LastDelivery => "배송",

@@ -55,6 +55,40 @@ public sealed class OrderFillTests : IDisposable
     }
 
     [Fact]
+    public void 출고량산정_최근3주_같은비율과_가중평균()
+    {
+        // 판매량 : 지난주 8+15−5−1 = 17, 전전주 10+20−8−2 = 20, 3주 전 6+12−10−1 = 7
+        var h = new OutHistory(Out1: 15, Stock1: 8, Return1: 2, Out2: 20, Stock2: 10, Return2: 1, Out3: 12, Stock3: 6);
+        // 같은 비율 : (17+20+7)/3 = 14.67 + 안전 2 − 오늘 5 = 11.67 → 12
+        Assert.Equal(new OutEstimate(12, OutBasis.ThreeWeeks), OrderFill.EstimateOut(5, 1, h, 2));
+        // 가중 50:30:20 : 8.5+6+1.4 = 15.9 + 2 − 5 = 12.9 → 13
+        Assert.Equal(new OutEstimate(13, OutBasis.ThreeWeeks), OrderFill.EstimateOut(5, 1, h, 2, OutAverage.Weighted));
+
+        // 3주 전 배송이 없으면 2주 : 같은 비율 18.5 − 3 = 15.5 → 16, 가중 70:30 17.9 − 3 = 14.9 → 15
+        var two = h with { Out3 = null, Stock3 = null };
+        Assert.Equal(new OutEstimate(16, OutBasis.TwoWeeks), OrderFill.EstimateOut(5, 1, two, 2));
+        Assert.Equal(new OutEstimate(15, OutBasis.TwoWeeks), OrderFill.EstimateOut(5, 1, two, 2, OutAverage.Weighted));
+
+        // 전전주 배송이 없으면 3주 전이 있어도 지난주만 : 17 + 2 − 5 = 14 (어느 방식이든 같음)
+        var one = h with { Out2 = null };
+        Assert.Equal(new OutEstimate(14, OutBasis.OneWeek), OrderFill.EstimateOut(5, 1, one, 2));
+        Assert.Equal(new OutEstimate(14, OutBasis.OneWeek), OrderFill.EstimateOut(5, 1, one, 2, OutAverage.Weighted));
+
+        // 3주 전 재고·전전주 반품 빈칸은 0 : 3주 전 판매량 0+12−10−0 = 2 → (17+20+2)/3 = 13 + 2 − 5 = 10
+        Assert.Equal(10, OrderFill.EstimateOut(5, 1, h with { Stock3 = null, Return2 = null }, 2).Qty);
+
+        // 세 주 모두 배송 0이고 판매량도 0이면(다루지 않는 품목) 비움
+        Assert.Null(OrderFill.EstimateOut(null, null, new OutHistory(0, null, null, 0, null, null, 0, null), 3).Qty);
+
+        // 비율은 합이 1, 최근 주부터
+        foreach (var m in new[] { OutAverage.Equal, OutAverage.Weighted })
+            for (int n = 1; n <= 3; n++) Assert.Equal(1m, Math.Round(OrderFill.Weights(m, n).Sum(), 6));
+        Assert.Equal("50 : 30 : 20", OrderFill.WeightsText(OutAverage.Weighted, 3));
+        Assert.Equal(OutAverage.Weighted, OrderFill.ParseAverage("weighted"));
+        Assert.Equal(OutAverage.Equal, OrderFill.ParseAverage(null));
+    }
+
+    [Fact]
     public void 지난배송_재고는_코스와_상관없이_매장으로_찾는다()
     {
         var db = new SmileDatabase(Path.Combine(_root, "h.db"));

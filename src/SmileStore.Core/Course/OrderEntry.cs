@@ -67,36 +67,61 @@ public static class OrderFill
     }
 
     /// <summary>
-    /// 출고량 산정 (document/출고량산정기준.md 1단계, 2026-12-11) : 한 매장 × 품목.
+    /// 출고량 산정 (document/출고량산정기준.md, 2026-12-11 · 2026-12-15 최근 3주로) : 한 매장 × 품목.
     /// <list type="bullet">
     /// <item>지난주 판매량 = 지난주 재고 + 지난주 출고 − 오늘 재고 − 오늘 반품</item>
     /// <item>전전주 판매량 = 전전주 재고 + 전전주 출고 − 지난주 재고 − 지난주 반품</item>
-    /// <item>예상 판매량 = (전전주 + 지난주) ÷ 2 (전전주를 못 구하면 지난주만)</item>
+    /// <item>3주 전 판매량 = 3주 전 재고 + 3주 전 출고 − 전전주 재고 − 전전주 반품</item>
+    /// <item>예상 판매량 = 판매량 평균 (<see cref="Weights"/> : 같은 비율 또는 최근 주에 무게)</item>
     /// <item>출고 = 예상 판매량 + 안전재고 − 오늘 재고 (반올림, 0보다 작으면 0)</item>
     /// </list>
+    /// 3주 전 배송이 없으면 2주로, 전전주 배송도 없으면 지난주 1주로 계산한다.
     /// 재고·반품 빈칸은 0으로 본다(2026-12-15 사용자 결정 : 수기 재고 입력에서 다 팔린 칸을 비워 두는 실수 방지).
-    /// 전전주 배송(Out2)이 없으면 지난주 판매량만 쓴다.
     /// 판매량이 0보다 작게 나오면(중간 추가 납품 등) 0으로 본다. 결과가 0이면 비운다(null).
-    /// 지난주·전전주 모두 배송이 없고 판매량도 0이면(매장이 다루지 않는 품목) 안전재고만큼 잡지 않고 비운다.
+    /// 쓴 주 모두 배송이 없고 판매량도 0이면(매장이 다루지 않는 품목) 안전재고만큼 잡지 않고 비운다.
     /// </summary>
-    public static OutEstimate EstimateOut(int? stockNow, int? returnNow, OutHistory h, int safetyStock)
+    public static OutEstimate EstimateOut(int? stockNow, int? returnNow, OutHistory h, int safetyStock, OutAverage mode = OutAverage.Equal)
     {
         if (h.Out1 is not { } out1) return new(null, OutBasis.None);
-        int s0 = stockNow ?? 0, s1 = h.Stock1 ?? 0;
+        int s0 = stockNow ?? 0, s1 = h.Stock1 ?? 0, s2 = h.Stock2 ?? 0;
 
-        decimal sales1 = Math.Max(0, s1 + out1 - s0 - (returnNow ?? 0));
-        decimal avg = sales1;
-        var basis = OutBasis.OneWeek;
+        // 최근 주부터 : [지난주, 전전주, 3주 전]
+        var sales = new List<decimal> { Math.Max(0, s1 + out1 - s0 - (returnNow ?? 0)) };
         if (h.Out2 is { } out2)
         {
-            decimal sales2 = Math.Max(0, (h.Stock2 ?? 0) + out2 - s1 - (h.Return1 ?? 0));
-            avg = (sales1 + sales2) / 2m;
-            basis = OutBasis.TwoWeeks;
+            sales.Add(Math.Max(0, s2 + out2 - s1 - (h.Return1 ?? 0)));
+            if (h.Out3 is { } out3) sales.Add(Math.Max(0, (h.Stock3 ?? 0) + out3 - s2 - (h.Return2 ?? 0)));
         }
-        if (avg == 0 && out1 == 0 && (h.Out2 ?? 0) == 0) return new(null, basis);
+        var w = Weights(mode, sales.Count);
+        decimal avg = 0;
+        for (int i = 0; i < sales.Count; i++) avg += sales[i] * w[i];
+        var basis = sales.Count switch { 1 => OutBasis.OneWeek, 2 => OutBasis.TwoWeeks, _ => OutBasis.ThreeWeeks };
+
+        bool delivered = out1 != 0 || (h.Out2 ?? 0) != 0 || (sales.Count > 2 && (h.Out3 ?? 0) != 0);
+        if (avg == 0 && !delivered) return new(null, basis);
         int q = (int)Math.Max(0, Math.Round(avg + safetyStock - s0, MidpointRounding.AwayFromZero));
         return new(q > 0 ? q : null, basis);
     }
+
+    /// <summary>
+    /// 판매량 평균의 비율 (최근 주부터, 합 = 1). 같은 비율 : 1/n씩.
+    /// 가중 비율 : 3주 50 : 30 : 20, 2주 70 : 30 (출고량산정기준.md의 30:70 제안), 1주 100.
+    /// </summary>
+    public static decimal[] Weights(OutAverage mode, int weeks) => (mode, weeks) switch
+    {
+        (_, <= 1) => [1m],
+        (OutAverage.Weighted, 2) => [0.7m, 0.3m],
+        (OutAverage.Weighted, _) => [0.5m, 0.3m, 0.2m],
+        (_, 2) => [0.5m, 0.5m],
+        _ => [1m / 3, 1m / 3, 1m / 3],
+    };
+
+    /// <summary>화면·안내용 비율 글 : "50 : 30 : 20"(지난주부터).</summary>
+    public static string WeightsText(OutAverage mode, int weeks) =>
+        string.Join(" : ", Weights(mode, weeks).Select(x => Math.Round(x * 100, MidpointRounding.AwayFromZero).ToString("0")));
+
+    /// <summary>설정 값 → 평균 방식 ("weighted"만 가중, 그 밖은 같은 비율).</summary>
+    public static OutAverage ParseAverage(string? value) => value == "weighted" ? OutAverage.Weighted : OutAverage.Equal;
 
     /// <summary>
     /// 종이 메모 칸에 찍을 글 : 반품이 있으면 "반품 : 바나나 2, 방울 1"을 앞에, 매장 메모를 뒤에.
@@ -121,8 +146,21 @@ public static class OrderFill
     }
 }
 
-/// <summary>출고량 산정에 쓰는 지난 배송 기록 (한 매장 × 품목). 1 = 지난주, 2 = 전전주. 모르면 null.</summary>
-public sealed record OutHistory(int? Out1, int? Stock1, int? Return1, int? Out2, int? Stock2);
+/// <summary>
+/// 출고량 산정에 쓰는 지난 배송 기록 (한 매장 × 품목). 1 = 지난주, 2 = 전전주, 3 = 3주 전. 모르면 null.
+/// Out = 그날 판매박사 배송 수량(배송이 없던 주는 null), Stock·Return = 그날 발주서에 적은 재고·반품.
+/// </summary>
+public sealed record OutHistory(int? Out1, int? Stock1, int? Return1, int? Out2, int? Stock2,
+                                int? Return2 = null, int? Out3 = null, int? Stock3 = null);
+
+/// <summary>판매량 평균 방식 (설정 '발주서', 2026-12-15).</summary>
+public enum OutAverage
+{
+    /// <summary>같은 비율 (3주면 1/3씩).</summary>
+    Equal,
+    /// <summary>최근 주에 무게 (3주 50:30:20, 2주 70:30).</summary>
+    Weighted,
+}
 
 /// <summary>출고량을 어떻게 구했는지.</summary>
 public enum OutBasis
@@ -133,8 +171,10 @@ public enum OutBasis
     LastDelivery,
     /// <summary>지난주 판매량만으로 계산 (전전주 재고·배송을 모름).</summary>
     OneWeek,
-    /// <summary>전전주·지난주 판매량 평균으로 계산.</summary>
+    /// <summary>전전주·지난주 판매량 평균으로 계산 (3주 전 배송이 없음).</summary>
     TwoWeeks,
+    /// <summary>3주 전·전전주·지난주 판매량 평균으로 계산.</summary>
+    ThreeWeeks,
 }
 
 public sealed record OutEstimate(int? Qty, OutBasis Basis);
