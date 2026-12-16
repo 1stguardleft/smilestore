@@ -455,5 +455,15 @@ public sealed class SmileDatabase
             dev_mode    INTEGER NOT NULL DEFAULT 0
         );
         CREATE INDEX IF NOT EXISTS ix_pan_addr_update_store ON pan_addr_update (store_id);
+
+        -- 매장 좌표 (2026-12-16) : 세븐 PC 홈페이지 지도 점포찾기에서 받은 위도·경도. 판매박사에는 좌표 칸이 없어 여기에만 둠
+        CREATE TABLE IF NOT EXISTS store_coord (
+            store_id    INTEGER PRIMARY KEY,   -- GOGAEKCOUNT
+            lat         REAL    NOT NULL,
+            lng         REAL    NOT NULL,
+            branch_name TEXT,                  -- 짝지은 홈페이지 지점 이름
+            branch_addr TEXT,                  -- 그 지점 주소 (홈페이지)
+            fetched_at  TEXT    NOT NULL       -- yyyy-MM-dd HH:mm:ss
+        );
         """;
 }

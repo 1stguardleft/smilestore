@@ -24,6 +24,7 @@ public sealed class StoreAddressView : UserControl
     private readonly Label _notice = AppStyle.NoticeBand("", "warn");
     private readonly AntdUI.Button _reload = AppStyle.SecondaryButton("홈페이지와 다시 맞춰 보기");
     private readonly AntdUI.Button _apply = AppStyle.PineButton("판매박사에 넣기");
+    private readonly AntdUI.Button _coordBtn = AppStyle.SecondaryButton("세븐 홈페이지에서 좌표 받기");
     private readonly AntdUI.Input _search = AntdKit.Input("매장 이름이나 주소로 찾기");
     private readonly ComboBox _filter = new() { DropDownStyle = ComboBoxStyle.DropDownList, Font = AppStyle.Font(11f), Width = 260, Margin = new Padding(16, 10, 0, 0) };
 
@@ -34,11 +35,12 @@ public sealed class StoreAddressView : UserControl
     private bool _devWrite;
     private string? _whyNot;
     private bool _busy;
+    private IReadOnlyDictionary<long, StoreCoord> _coords = new Dictionary<long, StoreCoord>();
 
-    private const int ColPut = 0, ColStore = 1, ColDriver = 2, ColState = 3, ColNow = 4, ColNew = 5, ColEdit = 6;
+    private const int ColPut = 0, ColStore = 1, ColDriver = 2, ColState = 3, ColNow = 4, ColNew = 5, ColCoord = 6, ColEdit = 7;
 
     private static readonly string[] Filters =
-        ["손볼 곳 (같은 곳 빼고)", "넣을 곳", "확인 필요", "직접 고쳐야 할 곳", "직접 고친 곳", "이미 같은 곳", "모두"];
+        ["손볼 곳 (같은 곳 빼고)", "넣을 곳", "확인 필요", "직접 고쳐야 할 곳", "직접 고친 곳", "이미 같은 곳", "좌표 없는 세븐 매장", "모두"];
 
     /// <summary>매장 1곳 : 자동 짝짓기 결과 + 사용자가 고친 주소.</summary>
     private sealed class Item(PanStore store, StoreAddressStatus status, IReadOnlyList<SevenBranch> candidates, bool personal)
@@ -93,8 +95,9 @@ public sealed class StoreAddressView : UserControl
 
         var titleBox = AppStyle.PageHead("매장 주소", "판매박사 매장 주소를 세븐일레븐 홈페이지 주소로 맞춰요. 자동으로 못 찾은 매장은 직접 고쳐요");
         titleBox.Anchor = AnchorStyles.Left | AnchorStyles.Top;
-        var head = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 3, RowCount = 1, Margin = new Padding(0) };
+        var head = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 4, RowCount = 1, Margin = new Padding(0) };
         head.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         head.Controls.Add(titleBox, 0, 0);
@@ -102,8 +105,12 @@ public sealed class StoreAddressView : UserControl
         _reload.Click += async (_, _) => await LoadAsync(fetchBranches: true);
         _apply.Height = AppStyle.BtnBig; AppStyle.FitWidth(_apply, 48, 180); _apply.Anchor = AnchorStyles.Right | AnchorStyles.Top; _apply.Margin = new Padding(12, 4, 0, 0);
         _apply.Click += async (_, _) => await ApplyAsync();
-        head.Controls.Add(_reload, 1, 0);
-        head.Controls.Add(_apply, 2, 0);
+        // 좌표 받기 (2026-12-16) : 세븐 PC 홈페이지 지도 점포찾기에서 서울·인천·경기 지점 좌표를 받아 프로그램 DB에 저장
+        _coordBtn.Height = AppStyle.BtnBig; AppStyle.FitWidth(_coordBtn, 40, 120); _coordBtn.Anchor = AnchorStyles.Right | AnchorStyles.Top; _coordBtn.Margin = new Padding(12, 4, 0, 0);
+        _coordBtn.Click += async (_, _) => await FetchCoordsAsync();
+        head.Controls.Add(_coordBtn, 1, 0);
+        head.Controls.Add(_reload, 2, 0);
+        head.Controls.Add(_apply, 3, 0);
         root.Controls.Add(head, 0, 0);
 
         _notice.Visible = false;
@@ -121,6 +128,7 @@ public sealed class StoreAddressView : UserControl
         _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "상태", Width = 200, ReadOnly = true, SortMode = DataGridViewColumnSortMode.NotSortable });
         _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "판매박사 지금 주소", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, FillWeight = 45, ReadOnly = true, SortMode = DataGridViewColumnSortMode.NotSortable });
         _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "넣을 주소", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, FillWeight = 55, ReadOnly = true, SortMode = DataGridViewColumnSortMode.NotSortable });
+        _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "좌표", Width = 110, ReadOnly = true, SortMode = DataGridViewColumnSortMode.NotSortable });
         _grid.Columns.Add(new DataGridViewButtonColumn { HeaderText = "", Text = "직접 고치기", UseColumnTextForButtonValue = true, Width = 120, FlatStyle = FlatStyle.Flat });
         _grid.CurrentCellDirtyStateChanged += (_, _) => { if (_grid.IsCurrentCellDirty) _grid.CommitEdit(DataGridViewDataErrorContexts.Commit); };
         _grid.CellValueChanged += (_, e) =>
@@ -234,6 +242,7 @@ public sealed class StoreAddressView : UserControl
             _dbInfo.Text = options.IsServer ? $"판매박사 자료 : 서버에서 {saved:M월 d일 HH:mm}에 읽음"
                 : options.Emergency ? $"⚠ 비상 : 이 PC 판매박사 자료 ({options.DataTime:M월 d일 HH:mm} 기준)"
                 : $"판매박사 자료 : {saved:M월 d일 HH:mm} 저장본 (개발 모드 db 폴더)";
+            _coords = new StoreCoordRepository(_host.Db).GetAll();
             ShowNotice(branchError);
             _host.Log.Info($"매장 주소 화면: 매장 {_items.Count}곳, 넣을 곳 {_items.Count(i => i.Put)}, 직접 고쳐야 할 곳 {_items.Count(i => i.NeedsHand)}");
         }
@@ -246,6 +255,59 @@ public sealed class StoreAddressView : UserControl
         {
             _host.Log.Error("매장 주소 화면: 읽기", ex);
             Ui.Error(this, "매장 주소를 읽지 못했어요.\n잠시 뒤 [홈페이지와 다시 맞춰 보기]를 눌러 보고, 또 안 되면 [문제 기록] 화면을 사진 찍어 보내 주세요.");
+        }
+        finally
+        {
+            _busy = false;
+            if (!IsDisposed) { SetBusy(false, null); Fill(); }
+        }
+    }
+
+    /// <summary>
+    /// 세븐 PC 홈페이지 지도 점포찾기에서 서울·인천·경기 지점 좌표를 받아 세븐 매장과 짝지어 프로그램 DB에 저장 (2026-12-16 사용자 요청).
+    /// 판매박사는 바꾸지 않는다. 지역 이름만 보내고 우리 매장 이름·주소는 보내지 않는다.
+    /// </summary>
+    private async Task FetchCoordsAsync()
+    {
+        if (_busy) return;
+        var seven = _items.Where(i => !i.Personal).Select(i => i.Store).ToList();
+        if (seven.Count == 0) { Ui.Info(this, "판매박사 세븐 매장을 먼저 읽어야 해요.\n[홈페이지와 다시 맞춰 보기]를 눌러 주세요."); return; }
+        if (!Ui.Confirm(this, "세븐일레븐 홈페이지에서 서울·인천·경기 점포 좌표를 받아요.\n지역마다 차례로 받아 1~2분쯤 걸려요. 판매박사는 바꾸지 않아요.\n\n받을까요?")) return;
+        _busy = true;
+        SetBusy(true, "세븐일레븐 홈페이지에서 좌표를 받는 중...");
+        try
+        {
+            var progress = new Progress<string>(t => { if (!IsDisposed) _summary.Text = "좌표 받는 중 : " + t; });
+            var (branches, failed, regions) = await SevenBranchSite.FetchCapitalMapAsync(progress);
+            _host.Log.Info($"좌표 받기: 지역 {regions}곳, 지점 {branches.Count}곳, 못 받은 지역 {failed.Count}" + (failed.Count > 0 ? $" ({string.Join(", ", failed)})" : ""));
+            if (branches.Count < 500)
+            {
+                Ui.Warn(this, $"세븐일레븐 홈페이지에서 지점을 {branches.Count}곳만 받았어요. 홈페이지 모양이 바뀌었을 수 있어요.\n좌표는 저장하지 않았어요.");
+                return;
+            }
+            var rows = StoreCoordMatcher.Match(seven, branches);
+            var at = DateTime.Now;
+            new StoreCoordRepository(_host.Db).Save(at, rows);
+            _coords = new StoreCoordRepository(_host.Db).GetAll();
+            var miss = rows.Where(r => r.Pick is null).ToList();
+            foreach (var r in miss) _host.Log.Info($"  좌표 못 찾음: {r.Store.FullName}({r.Store.Id}) - {r.How}");
+            int byAddr = rows.Count(r => r.How is "주소" or "이름·주소");
+            Ui.Info(this,
+                $"세븐 매장 {seven.Count}곳 중 {rows.Count - miss.Count}곳의 좌표를 저장했어요." +
+                (byAddr > 0 ? $"\n(그중 {byAddr}곳은 주소로 가려 짝지었어요)" : "") +
+                (miss.Count > 0 ? $"\n\n못 찾은 곳 {miss.Count}곳 : 목록 칸에서 '좌표 없는 세븐 매장'을 골라 보세요.\n대개 홈페이지 이름과 판매박사 이름이 달라서예요." : "") +
+                (failed.Count > 0 ? $"\n\n받지 못한 지역 {failed.Count}곳이 있어요({string.Join(", ", failed.Take(5))}{(failed.Count > 5 ? " …" : "")}). 잠시 뒤 다시 받아 보세요." : ""));
+            if (miss.Count > 0) _filter.SelectedIndex = 6;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
+        {
+            _host.Log.Warn($"좌표 받기 실패: {ex.Message}");
+            Ui.Warn(this, ex is InvalidOperationException ? ex.Message : "세븐일레븐 홈페이지에 연결하지 못했어요. 인터넷 연결을 확인하고 다시 해 주세요.");
+        }
+        catch (Exception ex)
+        {
+            _host.Log.Error("좌표 받기", ex);
+            Ui.Error(this, "좌표를 받지 못했어요.\n잠시 뒤 다시 해 보고, 또 안 되면 [문제 기록] 화면을 사진 찍어 보내 주세요.");
         }
         finally
         {
@@ -267,6 +329,7 @@ public sealed class StoreAddressView : UserControl
     private void SetBusy(bool busy, string? text)
     {
         _reload.Enabled = !busy;
+        _coordBtn.Enabled = !busy;
         _apply.Enabled = !busy;
         if (text is not null) _summary.Text = text;
     }
@@ -283,6 +346,7 @@ public sealed class StoreAddressView : UserControl
             3 => it.NeedsHand,
             4 => it.Manual is not null,
             5 => it.Status == StoreAddressStatus.Same && it.Manual is null,
+            6 => !it.Personal && !_coords.ContainsKey(it.Store.Id),
             _ => true,
         };
         if (!ok) return false;
@@ -320,6 +384,18 @@ public sealed class StoreAddressView : UserControl
             else if (change is null) state.Style.ForeColor = AppStyle.GrayText;
             if (it.Store.Address.Length == 0) row.Cells[ColNow].Style.ForeColor = AppStyle.GrayText;
             if (it.Manual is not null) row.Cells[ColNew].Style.ForeColor = AppStyle.Info;
+            var coord = row.Cells[ColCoord];
+            if (_coords.TryGetValue(it.Store.Id, out var co))
+            {
+                coord.Value = $"있음 ({co.FetchedAt:M/d})";
+                coord.Style.ForeColor = AppStyle.OkGreenText;
+                coord.ToolTipText = $"홈페이지 지점 : {co.BranchName}\n{co.BranchAddress}\n위도 {co.Lat:0.00000}, 경도 {co.Lng:0.00000}";
+            }
+            else
+            {
+                coord.Value = it.Personal ? "-" : "없음";
+                coord.Style.ForeColor = it.Personal ? AppStyle.GrayText : AppStyle.Attn;
+            }
             if (keep == it.Store.Id) { _grid.ClearSelection(); row.Selected = true; _grid.CurrentCell = row.Cells[ColStore]; }
         }
         if (keep is null) _grid.ClearSelection();

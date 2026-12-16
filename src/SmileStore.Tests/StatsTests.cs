@@ -147,13 +147,16 @@ public class StatsTests
             new StoreDay(1, new DateOnly(2026, 11, 30), "기사A", 9m, 0m),          // 기간 밖
         };
         var courses = new[] { new Core.Course.CourseEntry(7, "기사A", DayOfWeek.Monday, [3, 1, 99]) };
-        var json = DriverCoursePayload.Build(new StoreDaySource(stores, lines, from, new DateOnly(2026, 12, 14), new DateOnly(2026, 12, 14)), courses, "시험");
+        var json = DriverCoursePayload.Build(new StoreDaySource(stores, lines, from, new DateOnly(2026, 12, 14), new DateOnly(2026, 12, 14)), courses, "시험",
+            coords: new Dictionary<long, (double, double)> { [1] = (37.5, 127.0123456789) });
         using var doc = JsonDocument.Parse(json);
         var r = doc.RootElement;
         Assert.Equal(14, r.GetProperty("days").GetInt32());
         Assert.Equal(["기사A", "담당 없음"], r.GetProperty("drivers").EnumerateArray().Select(x => x.GetString()!));
         Assert.Equal(["가매장점", "나매장점", "다매장점"], r.GetProperty("stores").EnumerateArray().Select(x => x.GetProperty("n").GetString()!));
         Assert.Equal("서울 강남구", r.GetProperty("stores")[0].GetProperty("r").GetString());
+        Assert.Equal(127.012346, r.GetProperty("stores")[0].GetProperty("p")[1].GetDouble());
+        Assert.Equal(JsonValueKind.Null, r.GetProperty("stores")[1].GetProperty("p").ValueKind);
         var rows = r.GetProperty("rows").EnumerateArray().Select(x => x.EnumerateArray().Select(v => v.GetInt64()).ToArray()).ToList();
         Assert.Equal(2, rows.Count);
         Assert.Equal([0L, 6L, 0L, 1000L, 0L], rows[0]);

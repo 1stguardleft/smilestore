@@ -65,7 +65,7 @@ dotnet exec SmileStore.Tests/bin/Debug/net10.0-windows/SmileStore.Tests.dll
   지금은 메인 PC에 만든 **시험용 복사본**을 서버 DB 경로로 두고 검증 중. 실제 DB에 넣는 것은 사용자가 판매박사 화면으로 확인한 뒤.
 - 세븐 매장 주소 넣기(2026-12-16, `requirement.txt` 8.2 · `analysis.txt` 7.2): 판매박사 DB를 고치는 **두 번째** 기능(거래처 주소1·2만).
   일괄 작업 `스마일상회.exe --store-address [--apply]`(`Batch/StoreAddressCommand`)과 화면 관리 › 매장 주소(`Views/StoreAddressView`, 자동으로 안 되는 매장은 [직접 고치기], 2026-12-16). 세븐 홈페이지 지점찾기 주소를
-  이름으로 짝지어 넣음. 넣기 조건은 전표 넣기와 같음, 원래 주소는 `pan_addr_update`. 주소는 `PanStore.Address`로 읽음.
+  이름으로 짝지어 넣음. 넣기 조건은 전표 넣기와 같음, 원래 주소는 `pan_addr_update`. 주소는 `PanStore.Address`로 읽음. 매장 좌표는 같은 화면 [세븐 홈페이지에서 좌표 받기](PC 홈페이지 지도 점포찾기, 서울·인천·경기 구·군별) → 프로그램 DB `store_coord`(2026-12-16).
 - 통계(2026-12-16, `requirement.txt` 10 · `plan.txt` 7): 왼쪽 메뉴 "통계" 묶음, 종합 대시보드(최근 24개월)·매장 순위(전체 기간 매장×달, 주요 매장 년·월별 추이)·매장 흐름(해마다 새로 시작·거래 멈춤, 매장 순위와 같은 자료)·기사·코스(최근 12주 전표 기사·요일, 프로그램 코스 순서 노선도). 판매박사 판매 전표 **읽기만**(`SalesStatsReader`),
   화면은 WebView2 + `SmileStore.App/Stats/web/*.html`(틀 `Views/StatsWebView.cs`)(Tabler 디자인·ECharts 그래프·지도 exe에 넣음, 인터넷 안 씀). 지역은 거래처 주소1·2에서 시·도/시·군·구(`RegionKey`).
 - 자동이 안 될 때만 "넣는곳 엑셀" 대체(plan 3.3). 엑셀 직접 넣기를 기본 경로로 만들지 않는다.

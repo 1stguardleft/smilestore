@@ -123,9 +123,9 @@ html,body{overflow-x:hidden}
         <div class="route mb-3" id="route"></div>
         <div class="row g-3">
           <div class="col-xl-6"><h4 class="mb-1">코스 순서대로 한 번 평균</h4><div id="cbar" class="chart" style="height:360px"></div></div>
-          <div class="col-xl-6"><h4 class="mb-1">지나는 지역</h4><div id="cmap" class="chart" style="height:360px"></div><div class="hint" id="mapNote">구·시 가운데를 코스 순서대로 이은 대략적인 길이에요(매장 정확한 위치는 아님).</div></div>
+          <div class="col-xl-6"><div class="d-flex align-items-center mb-1"><h4 class="mb-0">코스 경로</h4><button type="button" class="btn btn-sm btn-outline-primary ms-auto" id="suggBtn" hidden>추천 순서 겹쳐 보기</button></div><div id="cmap" class="chart" style="height:420px"></div><div class="small mt-1" id="suggText"></div><div class="hint" id="mapNote"></div></div>
         </div>
-        <div class="tbl-wrap mt-3"><table class="table table-sm card-table mb-0" id="ctbl"><thead><tr><th>순서</th><th>매장</th><th>지역</th><th class="text-end">배송한 날</th><th class="text-end">한 번 평균</th><th class="text-end">기간 합계</th><th class="text-end">반품률</th></tr></thead><tbody></tbody></table></div>
+        <div class="tbl-wrap mt-3"><table class="table table-sm card-table mb-0" id="ctbl"><thead><tr><th>순서</th><th>매장</th><th>지역</th><th class="text-end">앞 매장에서</th><th class="text-end">배송한 날</th><th class="text-end">한 번 평균</th><th class="text-end">기간 합계</th><th class="text-end">반품률</th></tr></thead><tbody></tbody></table></div>
       </div>
     </div>
 
@@ -170,7 +170,7 @@ function prepGeo(t){
 
 /* 자료 */
 let D,WD,FROM;
-const ST={wk:8,meas:'s',d:0,w:1};
+const ST={wk:8,meas:'s',d:0,w:1,sugg:false};
 function load(d){
   D=d;FROM=new Date(d.from+'T00:00:00');
   WD=new Int8Array(d.days);for(let i=0;i<d.days;i++){const x=new Date(FROM);x.setDate(x.getDate()+i);WD[i]=x.getDay()}
@@ -264,6 +264,23 @@ function drawHeat(){
   chart('heat').off('click');chart('heat').on('click',p=>pick(p.data.k,p.data.w));
 }
 
+/* 거리 : 직선(구면) km, 열린 경로 길이, 가장 짧은 순서 찾기(가까운 곳 먼저 + 2-opt) */
+const km=(a,b)=>{const R=6371,r=Math.PI/180,dLa=(b[1]-a[1])*r,dLo=(b[0]-a[0])*r;const h=Math.sin(dLa/2)**2+Math.cos(a[1]*r)*Math.cos(b[1]*r)*Math.sin(dLo/2)**2;return 2*R*Math.asin(Math.min(1,Math.sqrt(h)))};
+const pathLen=ps=>{let t=0;for(let i=1;i<ps.length;i++)t+=km(ps[i-1],ps[i]);return t};
+const fmtKm=v=>(v<10?v.toFixed(1):Math.round(v))+'km';
+function twoOpt(ord,ps){const n=ord.length;let imp=true,guard=0;const d=(i,j)=>km(ps[ord[i]],ps[ord[j]]);
+  while(imp&&guard++<200){imp=false;for(let i=0;i<n-1;i++)for(let k=i+1;k<n;k++){
+    const before=(i>0?d(i-1,i):0)+(k<n-1?d(k,k+1):0);const after=(i>0?d(i-1,k):0)+(k<n-1?d(i,k+1):0);
+    if(after+1e-9<before){ord.splice(i,k-i+1,...ord.slice(i,k+1).reverse());imp=true}}}
+  return ord}
+function bestOrder(ps){const n=ps.length;let best={order:[...Array(n).keys()],len:pathLen(ps)};
+  const tryOrd=o=>{o=twoOpt(o,ps);const l=pathLen(o.map(i=>ps[i]));if(l<best.len-1e-9)best={order:o,len:l}};
+  tryOrd([...Array(n).keys()]);
+  for(let st0=0;st0<n;st0++){const left=new Set([...Array(n).keys()]);left.delete(st0);const o=[st0];
+    while(left.size){const c=o[o.length-1];let bi=-1,bd=1e9;for(const j of left){const dd=km(ps[c],ps[j]);if(dd<bd){bd=dd;bi=j}}o.push(bi);left.delete(bi)}tryOrd(o)}
+  return best}
+let mapHl=()=>{};
+
 /* 고른 코스 */
 function drawCourse(){
   const k=ST.d,w=ST.w,col=dcol(k),s0=AG.s0;
@@ -284,7 +301,7 @@ function drawCourse(){
   const b=$('#cBadge');b.textContent=course?`프로그램 코스 ${course.s.length}곳`:'프로그램에 코스 없음 · 전표로 본 매장';b.className='badge '+(course?'bg-green-lt':'bg-yellow-lt');
   const delivered=seq.filter(s=>st(s).days.size>0).length;
   const sumV=seq.reduce((a,s)=>a+st(s).v,0)+extra.reduce((a,s)=>a+st(s).v,0);
-  const kpi=(l,v,sub)=>`<div class="col-6 col-lg-3"><div class="hint">${l}</div><div class="h2 mb-0 num">${v}</div><div class="kpi-mini hint">${sub}</div></div>`;
+  const kpi=(l,v,sub)=>`<div class="col-6 col-lg"><div class="hint">${l}</div><div class="h2 mb-0 num">${v}</div><div class="kpi-mini hint">${sub}</div></div>`;
   $('#cKpi').innerHTML=kpi(`${WDN[w]}요일 배송한 날`,`${N}일`,`최근 ${ST.wk}주 중`)+kpi('하루 평균',N?won(sumV/N):'-',ST.meas==='s'?'이 코스 매장 매출 합계 ÷ 배송한 날':'반품 합계 ÷ 배송한 날')+
     kpi('코스 매장 중 배송한 곳',course?`${delivered} / ${seq.length}곳`:`${seq.length}곳`,course?'이 기간 이 요일에 한 번이라도':'전표로 본 매장')+
     kpi('코스 밖 배송',`${extra.length}곳`,course?'코스에 없는데 이 기사가 이 요일에 배송':'-');
@@ -307,31 +324,71 @@ function drawCourse(){
       label:{show:true,position:'right',fontFamily:FONT,fontSize:11,color:'#5f6775',formatter:p=>p.value?wonS(p.value):''}}]},true);
   $('#cbar').style.height=Math.max(220,all.length*24+20)+'px';charts.cbar.resize();
 
-  // 지도 : 지나는 구·시
-  const regs=[];const cnt=new Map();let unknown=0;
-  for(const x of all){const r=D.stores[x.s].r;if(!r||!CEN.has(r)){unknown++;continue}cnt.set(r,(cnt.get(r)||0)+1);if(!x.extra&&regs[regs.length-1]!==r)regs.push(r)}
-  const pts=regs.map(r=>CEN.get(r));
-  const keys=[...cnt.keys()];
-  let bc=null;if(keys.length){const xs=keys.map(r=>CEN.get(r)[0]),ys=keys.map(r=>CEN.get(r)[1]);const pad=.12;bc=[[Math.min(...xs)-pad,Math.max(...ys)+pad*.8],[Math.max(...xs)+pad,Math.min(...ys)-pad*.8]]}
-  $('#mapNote').textContent=(keys.length?'구·시 가운데를 코스 순서대로 이은 대략적인 길이에요(매장 정확한 위치는 아님).':'지역을 아는 매장이 없어 지도에 표시할 수 없어요.')+(unknown?` 지역 모름 ${unknown}곳은 빠졌어요(관리 › 매장 주소에서 넣을 수 있어요).`:'');
-  chart('cmap').setOption({animationDuration:300,
-    tooltip:{...TIP,trigger:'item',formatter:p=>p.seriesType==='scatter'?`<b>${esc(p.data.name)}</b><br>이 코스 매장 ${p.data.c}곳`:p.name?esc(p.name):''},
-    geo:{map:'capital',roam:true,scaleLimit:{min:.8,max:12},...(bc?{boundingCoords:bc}:{layoutCenter:['50%','50%'],layoutSize:'95%'}),
-      itemStyle:{areaColor:'#f1f3f5',borderColor:'rgba(31,36,48,.45)',borderWidth:.8},emphasis:{disabled:true},selectedMode:false,
-      label:{show:false},regions:keys.map(r=>({name:r,itemStyle:{areaColor:col+'33',borderColor:col,borderWidth:1.5},label:{show:true,formatter:r.split(' ').slice(1).join(' '),fontFamily:FONT,fontSize:11,color:INK}}))},
-    series:[
-      {type:'lines',coordinateSystem:'geo',polyline:true,data:pts.length>1?[{coords:pts}]:[],lineStyle:{color:col,width:4,opacity:.85},effect:{show:true,period:6,symbol:'arrow',symbolSize:9,color:col,trailLength:0},z:3},
-      {type:'scatter',coordinateSystem:'geo',z:4,data:keys.map(r=>({name:r,c:cnt.get(r),value:[...CEN.get(r),cnt.get(r)]})),symbolSize:v=>10+Math.sqrt(v[2])*7,
-        itemStyle:{color:'#fff',borderColor:col,borderWidth:3},label:{show:true,formatter:p=>p.data.c,fontFamily:FONT,fontWeight:800,fontSize:11,color:INK}}]},true);
+  // 지도 : 좌표가 있으면 매장 점을 코스 순서대로 이은 경로(직선), 없으면 구·시 가운데를 이은 대략적인 길
+  const P=s=>D.stores[s].p?[D.stores[s].p[1],D.stores[s].p[0]]:null;   // [경도, 위도]
+  const withP=all.filter(x=>P(x.s));
+  const pathS=seq.filter(s=>P(s));
+  const noP=all.filter(x=>!P(x.s));
+  const legKm=new Map();for(let i=1;i<pathS.length;i++)legKm.set(pathS[i],km(P(pathS[i-1]),P(pathS[i])));
+  const cur=pathLen(pathS.map(P));
+  const best=pathS.length>=3?bestOrder(pathS.map(P)):null;
+  const sugg=best&&cur-best.len>=0.5&&(cur-best.len)/cur>=0.05?{order:best.order.map(i=>pathS[i]),len:best.len}:null;
+  const numOf=new Map(all.map((x,i)=>[x.s,x.extra?'+':String(i+1)]));
+  $('#cKpi').insertAdjacentHTML('beforeend',kpi('코스 거리 (직선)',pathS.length>=2?fmtKm(cur):'-',
+    pathS.length<2?'좌표 있는 매장이 2곳 넘어야 해요':sugg?`추천 순서면 ${fmtKm(sugg.len)} (${fmtKm(cur-sugg.len)} 짧음)`:'지금 순서가 거의 가장 짧아요'));
+  const sb=$('#suggBtn');sb.hidden=!sugg;sb.classList.toggle('active',!!ST.sugg);sb.textContent=ST.sugg?'추천 순서 끄기':'추천 순서 겹쳐 보기';
+  $('#suggText').innerHTML=sugg&&ST.sugg?`<b>추천 순서</b> (지금 번호) : ${sugg.order.map(s=>numOf.get(s)).join(' → ')} · ${fmtKm(sugg.len)}`:'';
+  if(withP.length){
+    const pts=withP.map(x=>P(x.s));
+    const xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]);
+    const pad=Math.max(.012,(Math.max(...xs)-Math.min(...xs))*.15,(Math.max(...ys)-Math.min(...ys))*.15);
+    const bc=[[Math.min(...xs)-pad,Math.max(...ys)+pad],[Math.max(...xs)+pad,Math.min(...ys)-pad]];
+    const regsOn=[...new Set(withP.map(x=>D.stores[x.s].r).filter(r=>r&&CEN.has(r)))];
+    $('#mapNote').textContent=`매장 사이 직선거리예요(실제 도로 거리는 더 길어요). 첫 매장 → 마지막 매장만 세고 창고 오가는 길은 빠져요.`+
+      (noP.length?` 좌표 없는 ${noP.length}곳(${noP.slice(0,3).map(x=>D.stores[x.s].n).join(', ')}${noP.length>3?' …':''})은 지도에서 빠졌어요(관리 › 매장 주소 › 좌표 받기).`:'');
+    chart('cmap').setOption({animationDuration:300,
+      tooltip:{...TIP,trigger:'item',formatter:p=>{if(p.seriesType!=='scatter')return p.seriesName==='추천'?'추천 순서':'';const s=p.data.s,o=st(s);const lk=legKm.get(s);
+        return `<b>${numOf.get(s)}. ${esc(D.stores[s].n)}</b>${p.data.extra?' (코스 밖)':''}<br>${o.days.size?`한 번 평균 ${won(one(o))} · ${o.days.size}번`:'이 기간 배송 없음'}${lk!=null?`<br>앞 매장에서 ${fmtKm(lk)}`:''}`}},
+      geo:{map:'capital',roam:true,scaleLimit:{min:.5,max:60},boundingCoords:bc,
+        itemStyle:{areaColor:'#f5f6f8',borderColor:'rgba(31,36,48,.35)',borderWidth:.8},emphasis:{disabled:true},selectedMode:false,label:{show:false},
+        regions:regsOn.map(r=>({name:r,itemStyle:{areaColor:col+'14'},label:{show:true,formatter:r.split(' ').slice(1).join(' '),fontFamily:FONT,fontSize:12,color:'#8a94a6'}}))},
+      series:[
+        {name:'추천',type:'lines',coordinateSystem:'geo',polyline:true,data:sugg&&ST.sugg?[{coords:sugg.order.map(P)}]:[],lineStyle:{color:INK,width:2.5,type:'dashed',opacity:.75},z:2},
+        {name:'코스',type:'lines',coordinateSystem:'geo',polyline:true,data:pathS.length>1?[{coords:pathS.map(P)}]:[],lineStyle:{color:col,width:4,opacity:.9},
+          effect:{show:true,period:8,symbol:'arrow',symbolSize:10,color:col,trailLength:0,constantSpeed:0},z:3},
+        {type:'scatter',coordinateSystem:'geo',z:4,symbolSize:22,
+          data:withP.map(x=>{const none=st(x.s).days.size===0;return{s:x.s,extra:x.extra,value:P(x.s),
+            itemStyle:{color:'#fff',borderColor:none?'#c8cfd8':col,borderWidth:3,borderType:x.extra?'dashed':'solid'},
+            label:{show:true,formatter:numOf.get(x.s),fontFamily:FONT,fontWeight:800,fontSize:11,color:none?'#8a94a6':INK}}}),
+          emphasis:{scale:1.4,itemStyle:{color:col},label:{color:'#fff'}}}]},true);
+    mapHl=s=>{const i=withP.findIndex(x=>x.s===s);charts.cmap.dispatchAction({type:'downplay',seriesIndex:2});if(i>=0)charts.cmap.dispatchAction({type:'highlight',seriesIndex:2,dataIndex:i})};
+  }else{
+    mapHl=()=>{};
+    const regs=[];const cnt=new Map();let unknown=0;
+    for(const x of all){const r=D.stores[x.s].r;if(!r||!CEN.has(r)){unknown++;continue}cnt.set(r,(cnt.get(r)||0)+1);if(!x.extra&&regs[regs.length-1]!==r)regs.push(r)}
+    const pts=regs.map(r=>CEN.get(r));
+    const keys=[...cnt.keys()];
+    let bc=null;if(keys.length){const xs=keys.map(r=>CEN.get(r)[0]),ys=keys.map(r=>CEN.get(r)[1]);const pad=.12;bc=[[Math.min(...xs)-pad,Math.max(...ys)+pad*.8],[Math.max(...xs)+pad,Math.min(...ys)-pad*.8]]}
+    $('#mapNote').textContent=(keys.length?'매장 좌표가 없어 구·시 가운데를 코스 순서대로 이은 대략적인 길이에요. 관리 › 매장 주소에서 [세븐 홈페이지에서 좌표 받기]를 하면 실제 매장 위치로 보여요.':'지역을 아는 매장이 없어 지도에 표시할 수 없어요.')+(unknown?` 지역 모름 ${unknown}곳은 빠졌어요.`:'');
+    chart('cmap').setOption({animationDuration:300,
+      tooltip:{...TIP,trigger:'item',formatter:p=>p.seriesType==='scatter'?`<b>${esc(p.data.name)}</b><br>이 코스 매장 ${p.data.c}곳`:p.name?esc(p.name):''},
+      geo:{map:'capital',roam:true,scaleLimit:{min:.8,max:12},...(bc?{boundingCoords:bc}:{layoutCenter:['50%','50%'],layoutSize:'95%'}),
+        itemStyle:{areaColor:'#f1f3f5',borderColor:'rgba(31,36,48,.45)',borderWidth:.8},emphasis:{disabled:true},selectedMode:false,
+        label:{show:false},regions:keys.map(r=>({name:r,itemStyle:{areaColor:col+'33',borderColor:col,borderWidth:1.5},label:{show:true,formatter:r.split(' ').slice(1).join(' '),fontFamily:FONT,fontSize:11,color:INK}}))},
+      series:[
+        {type:'lines',coordinateSystem:'geo',polyline:true,data:pts.length>1?[{coords:pts}]:[],lineStyle:{color:col,width:4,opacity:.85},effect:{show:true,period:6,symbol:'arrow',symbolSize:9,color:col,trailLength:0},z:3},
+        {type:'scatter',coordinateSystem:'geo',z:4,data:keys.map(r=>({name:r,c:cnt.get(r),value:[...CEN.get(r),cnt.get(r)]})),symbolSize:v=>10+Math.sqrt(v[2])*7,
+          itemStyle:{color:'#fff',borderColor:col,borderWidth:3},label:{show:true,formatter:p=>p.data.c,fontFamily:FONT,fontWeight:800,fontSize:11,color:INK}}]},true);
+  }
 
   // 표
   $('#ctbl tbody').innerHTML=all.map((x,i)=>{const o=st(x.s);const none=o.days.size===0;
     return `<tr data-s="${x.s}" class="${none?'muted-row':''}"><td><span class="rank${x.extra?'':' top'}">${x.extra?'+':i+1}</span></td><td>${esc(D.stores[x.s].n)}${x.extra?' <span class="badge bg-yellow-lt ms-1">코스 밖</span>':''}</td>
-      <td>${esc(D.stores[x.s].r?D.stores[x.s].r:'지역 모름')}</td><td class="text-end num">${o.days.size}${N?' / '+N:''}일</td><td class="text-end num">${none?'-':won(one(o))}</td>
+      <td>${esc(D.stores[x.s].r?D.stores[x.s].r:'지역 모름')}</td><td class="text-end num">${legKm.has(x.s)?fmtKm(legKm.get(x.s)):(x.extra||!P(x.s)?'-':'')}</td><td class="text-end num">${o.days.size}${N?' / '+N:''}일</td><td class="text-end num">${none?'-':won(one(o))}</td>
       <td class="text-end num">${won(o.v)}</td><td class="text-end num">${o.sales?pct(o.ret/o.sales):'-'}</td></tr>`}).join('');
 
   // 노선도 ↔ 표 ↔ 막대 함께 표시
-  const hl=s=>{document.querySelectorAll('#route .stop').forEach(e=>e.classList.toggle('hl',+e.dataset.s===s));document.querySelectorAll('#ctbl tbody tr').forEach(e=>e.classList.toggle('hl',+e.dataset.s===s));
+  const hl=s=>{document.querySelectorAll('#route .stop').forEach(e=>e.classList.toggle('hl',+e.dataset.s===s));document.querySelectorAll('#ctbl tbody tr').forEach(e=>e.classList.toggle('hl',+e.dataset.s===s));mapHl(s);
     const i=all.findIndex(x=>x.s===s);charts.cbar.dispatchAction({type:'downplay',seriesIndex:0});if(i>=0)charts.cbar.dispatchAction({type:'highlight',seriesIndex:0,dataIndex:i})};
   document.querySelectorAll('#route .stop,#ctbl tbody tr').forEach(e=>{e.onmouseenter=()=>hl(+e.dataset.s);e.onmouseleave=()=>hl(-1)});
 }
@@ -341,6 +398,7 @@ const seg=(id,f)=>$('#'+id).onclick=e=>{const b=e.target.closest('button');if(!b
 seg('wk',k=>{ST.wk=+k;drawAll()});
 seg('meas',k=>{ST.meas=k;drawAll()});
 const stepW=dir=>{const W=usedW();let i=W.indexOf(ST.w);i=(i+dir+W.length)%W.length;ST.w=W[i];drawCards();drawHeat();drawCourse()};
+$('#suggBtn').onclick=()=>{ST.sugg=!ST.sugg;drawCourse()};
 $('#prevD').onclick=()=>stepW(-1);$('#nextD').onclick=()=>stepW(1);
 let raf=0;addEventListener('resize',()=>{cancelAnimationFrame(raf);raf=requestAnimationFrame(()=>Object.values(charts).forEach(c=>c.resize()))});
 

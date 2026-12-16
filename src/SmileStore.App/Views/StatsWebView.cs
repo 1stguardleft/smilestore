@@ -43,7 +43,9 @@ public sealed class StatsWebView : UserControl
         "기사마다 요일별 매출과, 코스 순서대로 매장 매출을 봐요 (최근 12주, 판매박사는 읽기만 해요)",
         "driver-course.html", "최근 12주 판매 전표를 읽어요. 잠시만 기다려 주세요.",
         (opt, log, today) => DriverCoursePayload.Build(new SalesStatsReader(opt, log).ReadStoreDays(today, 12),
-                                                       new SmileStore.Core.Storage.CourseRepository(host.Db).GetAllCourses(), opt.Describe()));
+                                                       new SmileStore.Core.Storage.CourseRepository(host.Db).GetAllCourses(), opt.Describe(),
+                                                       coords: new SmileStore.Core.Storage.StoreCoordRepository(host.Db).GetAll()
+                                                               .ToDictionary(kv => kv.Key, kv => (kv.Value.Lat, kv.Value.Lng))));
 
     private readonly string _title, _subtitle, _page, _busyText;
     private readonly Func<PanmaeDbOptions, SmileStore.Core.Logging.AppLog, DateOnly, string> _build;
