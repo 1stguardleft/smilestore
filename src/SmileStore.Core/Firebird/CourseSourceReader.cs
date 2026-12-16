@@ -58,6 +58,27 @@ public sealed class CourseSourceReader
         }
     }
 
+    /// <summary>거래처만 읽는다(전표·품목 없이, 2026-12-16 매장 주소 넣기 미리 보기용). 읽기 전용.</summary>
+    public IReadOnlyList<PanStore> ReadStoresOnly()
+    {
+        var src = _opt.Check();
+        try
+        {
+            using var conn = new FbConnection(PanmaeConnection.BuildConnectionString(_opt));
+            conn.Open();
+            using var tx = PanmaeConnection.BeginReadOnly(conn);
+            var stores = ReadStores(conn, tx);
+            tx.Commit();
+            _log?.Info($"거래처 읽기: {src.FullName} {stores.Count}곳 (세븐 {stores.Count(s => s.IsSeven)}곳)");
+            return stores;
+        }
+        catch (FbException ex)
+        {
+            _log?.Error($"거래처 읽기 실패: {src.FullName}", ex);
+            throw new PanmaeReadException("판매박사 DB를 읽지 못했습니다.\n" + _opt.OpenFailHint + $"({src.FullName})", ex);
+        }
+    }
+
     private static List<PanStore> ReadStores(FbConnection conn, FbTransaction tx)
     {
         using var cmd = conn.CreateCommand();
@@ -69,7 +90,9 @@ public sealed class CourseSourceReader
                    CAST(DAMDANGNAME AS VARCHAR(50)  CHARACTER SET OCTETS),
                    CAST(GOGUBUN     AS VARCHAR(50)  CHARACTER SET OCTETS),
                    CAST(TEL1        AS VARCHAR(50)  CHARACTER SET OCTETS),
-                   CAST(HANDPHON    AS VARCHAR(50)  CHARACTER SET OCTETS)
+                   CAST(HANDPHON    AS VARCHAR(50)  CHARACTER SET OCTETS),
+                   CAST(ADDR1       AS VARCHAR(100) CHARACTER SET OCTETS),
+                   CAST(ADDR2       AS VARCHAR(100) CHARACTER SET OCTETS)
               FROM GOGAEK
             """;
         var list = new List<PanStore>();
@@ -81,18 +104,20 @@ public sealed class CourseSourceReader
             if (full.Length == 0) continue;
             list.Add(ToStore(Convert.ToInt64(r.GetValue(0)), full,
                 KoreanText.Decode(r.GetValue(2)), KoreanText.Decode(r.GetValue(3)),
-                KoreanText.Decode(r.GetValue(4)), KoreanText.Decode(r.GetValue(5))));
+                KoreanText.Decode(r.GetValue(4)), KoreanText.Decode(r.GetValue(5)),
+                KoreanText.Decode(r.GetValue(6)), KoreanText.Decode(r.GetValue(7))));
         }
         return list;
     }
 
     /// <summary>거래처 한 줄을 PanStore로 (점포코드 분리는 일정산과 같은 규칙).</summary>
-    public static PanStore ToStore(long id, string fullName, string driver, string vendor, string tel, string mobile)
+    public static PanStore ToStore(long id, string fullName, string driver, string vendor, string tel, string mobile,
+                                   string addr1 = "", string addr2 = "")
     {
         var full = fullName.Trim();
         var (code, name) = ReconcileRules.SplitStore(full);
         if (code.StartsWith("코드없음:", StringComparison.Ordinal)) code = "";
-        return new PanStore(id, full, code, name, driver.Trim(), vendor.Trim(), tel.Trim(), mobile.Trim());
+        return new PanStore(id, full, code, name, driver.Trim(), vendor.Trim(), tel.Trim(), mobile.Trim(), addr1.Trim(), addr2.Trim());
     }
 
     /// <summary>판매박사 직원(JIKWON) : 직원번호 + 이름. 이름이 빈 직원은 뺀다. 이름 순.</summary>

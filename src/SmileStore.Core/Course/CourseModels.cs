@@ -11,9 +11,14 @@ namespace SmileStore.Core.Course;
 /// <param name="Vendor">업체구분 (세븐일레븐 / 거래중지점포 / 이관점포 / 대기점포 / 개인편의점)</param>
 /// <param name="Tel">전화 (TEL1)</param>
 /// <param name="Mobile">휴대폰 (HANDPHON)</param>
+/// <param name="Addr1">주소1 (ADDR1, 2026-12-16 : 세븐 홈페이지 주소를 넣음)</param>
+/// <param name="Addr2">주소2 (ADDR2)</param>
 public sealed record PanStore(long Id, string FullName, string Code, string Name, string Driver,
-                              string Vendor, string Tel, string Mobile)
+                              string Vendor, string Tel, string Mobile, string Addr1 = "", string Addr2 = "")
 {
+    /// <summary>주소 = 주소1 + 주소2 (연락처처럼 판매박사에서 읽어 씀, 2026-12-16). 없으면 빈 값.</summary>
+    public string Address => $"{Addr1.Trim()} {Addr2.Trim()}".Trim();
+
     /// <summary>세븐일레븐 매장인지 (파트너포탈 재고·입고 대상).</summary>
     public bool IsSeven => Vendor.Replace(" ", "") == "세븐일레븐";
 

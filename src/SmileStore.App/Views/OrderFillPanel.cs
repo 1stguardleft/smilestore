@@ -28,7 +28,9 @@ internal sealed class OrderFillPanel : UserControl
     private readonly DateOnly _date;
     private readonly IReadOnlyList<OrderItem> _allItems;
     private readonly List<OrderItem> _items;       // 쓰는 품목(발주서 순서)
-    private readonly IReadOnlyList<CourseEntry> _courses;
+    private readonly List<CourseEntry> _courses;
+    /// <summary>긴급 발주로 이 날짜에만 더한 매장 : 코스 기사 직원번호 → 매장 (2026-12-16).</summary>
+    private readonly Dictionary<long, List<long>> _extras;
     private readonly Dictionary<long, OrderEntrySheet> _entries = new();   // 코스 기사 직원번호 → 작성 내용
     private int _current;
     private bool _filling;
@@ -99,7 +101,8 @@ internal sealed class OrderFillPanel : UserControl
         _date = date;
         _allItems = items;
         _items = items.Where(i => i.InUse).ToList();
-        _courses = courses;
+        _courses = courses.ToList();
+        _extras = _repo.GetExtraStores(date);
         BackColor = AppStyle.PageBg;
         foreach (var c in courses) _entries[c.DriverId] = _repo.Get(date, c.DriverId);
         Build();
@@ -129,6 +132,10 @@ internal sealed class OrderFillPanel : UserControl
         _root.Controls.Add(BuildSumCard(), 0, 3);
         _scroll.Controls.Add(_blocks);
         _scroll.Resize += (_, _) => LayoutBlocks();
+        // 화면을 굴리거나 다른 화면으로 가면 숫자 안내 풍선이 옛 자리에 남지 않게 닫는다 (2026-12-16)
+        _scroll.Scroll += (_, _) => HideTips();
+        _scroll.MouseWheel += (_, _) => HideTips();
+        VisibleChanged += (_, _) => HideTips();
         _root.Controls.Add(_scroll, 0, 4);
         _root.Controls.Add(new Label
         {
@@ -150,10 +157,11 @@ internal sealed class OrderFillPanel : UserControl
 
     private Control BuildHeader()
     {
-        var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 6, RowCount = 1, Margin = new Padding(0) };
+        var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 7, RowCount = 1, Margin = new Padding(0) };
         t.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -171,6 +179,12 @@ internal sealed class OrderFillPanel : UserControl
         t.Controls.Add(left, 1, 0);
 
         t.Controls.Add(_saved, 2, 0);
+        // 긴급 매장 더하기 (2026-12-16 사용자 요청) : 긴급 발주로 코스에 없는 매장 1~2곳을 이 날짜 발주서에만 더함
+        var extra = AppStyle.SecondaryButton("＋ 긴급 매장 더하기");
+        extra.Height = AppStyle.BtnNormal; AppStyle.FitWidth(extra, 48); extra.Anchor = AnchorStyles.Right; extra.Margin = new Padding(0, 0, 10, 0);
+        extra.Click += (_, _) => Ui.RunSafe(this, _host.Log, "긴급 매장 더하기", AddExtraStores);
+        new ToolTip().SetToolTip(extra, "코스에 없는 매장을 이 날짜 발주서에만 더해요 (코스는 그대로). 맨 뒤에 들어가요.");
+        t.Controls.Add(extra, 3, 0);
         // 판매박사 전표 넣기 (requirement 8.7) : 먼저 미리 보기 창이 뜨고, 그 창에서 확인한 뒤에만 넣는다.
         // 시험 중인 기능이라 설정 '전표 넣기'가 켜졌을 때만 보인다(UI 점검 2026-12-15).
         var slips = AppStyle.SecondaryButton("판매박사 전표 넣기…");
@@ -179,15 +193,15 @@ internal sealed class OrderFillPanel : UserControl
         _slips = slips;
         UpdateSlipButton();
         VisibleChanged += (_, _) => { if (Visible) UpdateSlipButton(); };   // 설정을 바꾸고 돌아왔을 때
-        t.Controls.Add(slips, 3, 0);
+        t.Controls.Add(slips, 4, 0);
         var excel = AppStyle.SecondaryButton("엑셀로 저장");
         excel.Height = AppStyle.BtnNormal; AppStyle.FitWidth(excel, 48); excel.Anchor = AnchorStyles.Right; excel.Margin = new Padding(0, 0, 10, 0);
         excel.Click += (_, _) => Ui.RunSafe(this, _host.Log, "발주서 엑셀 저장", SaveExcel);
-        t.Controls.Add(excel, 4, 0);
+        t.Controls.Add(excel, 5, 0);
         var print = AppStyle.PineButton("인쇄");
         print.Height = 48; print.Font = AppStyle.Font(12f, true); AppStyle.FitWidth(print, 48, 130); print.Anchor = AnchorStyles.Right; print.Margin = new Padding(0);
         print.Click += (_, _) => Ui.RunSafe(this, _host.Log, "발주서 인쇄", Print);
-        t.Controls.Add(print, 5, 0);
+        t.Controls.Add(print, 6, 0);
         return t;
     }
 
@@ -226,7 +240,7 @@ internal sealed class OrderFillPanel : UserControl
         // 입력 방법 (예전에는 화면 맨 아래 작은 글씨였음, UI 점검 2026-12-15)
         legend.Controls.Add(new Label
         {
-            Text = "|   Enter → 아래 칸  ·  Delete / Backspace → 칸 비우기",
+            Text = "|   Enter → 아래 칸 (마지막 출고 → 메모 → 다음 매장)  ·  Tab → 다음 매장  ·  Delete / Backspace → 칸 비우기",
             AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 1, 0, 0),
         });
 
@@ -308,6 +322,7 @@ internal sealed class OrderFillPanel : UserControl
 
         AppStyle.StyleGrid(_sumGrid);
         _sumGrid.ReadOnly = true;
+        _sumGrid.ShowCellToolTips = false;   // 표 기본 풍선 글이 안 사라지는 일이 많아 끔 (2026-12-16 사용자 요청)
         _sumGrid.AllowUserToAddRows = false;
         _sumGrid.AllowUserToDeleteRows = false;
         _sumGrid.AllowUserToResizeRows = false;
@@ -349,7 +364,8 @@ internal sealed class OrderFillPanel : UserControl
         int pages = Math.Max(1, (c.StoreIds.Count + OrderSheetLayout.StoresPerPage - 1) / OrderSheetLayout.StoresPerPage);
         var sheet = _catalog.BuildSheet(c, _date, _allItems);
         _title.Text = $"{sheet.Title} 발주서";
-        _sub.Text = $"{sheet.DateText} · 매장 {c.StoreIds.Count}곳 · 품목 {_items.Count}개 · A4 {pages}쪽";
+        int extraCount = c.StoreIds.Count(IsExtra);
+        _sub.Text = $"{sheet.DateText} · 매장 {c.StoreIds.Count}곳{(extraCount > 0 ? $" (긴급 {extraCount}곳)" : "")} · 품목 {_items.Count}개 · A4 {pages}쪽";
 
         _blocks.SuspendLayout();
         foreach (var b in _storeBlocks) b.Dispose();
@@ -358,7 +374,9 @@ internal sealed class OrderFillPanel : UserControl
         for (int i = 0; i < c.StoreIds.Count; i++)
         {
             long id = c.StoreIds[i];
-            var block = new StoreBlock(this, id, i + 1, _catalog.DisplayName(id), _catalog.Store(id)?.Contact ?? "", ItemNames);
+            bool isExtra = IsExtra(id);
+            var block = new StoreBlock(this, id, i + 1, _catalog.DisplayName(id), _catalog.Store(id)?.Contact ?? "", ItemNames,
+                                       isExtra ? () => Ui.RunSafe(this, _host.Log, "긴급 매장 빼기", () => RemoveExtraStore(id)) : null);
             _storeBlocks.Add(block);
             _blocks.Controls.Add(block);
         }
@@ -367,6 +385,50 @@ internal sealed class OrderFillPanel : UserControl
         Refill();
         UpdateCourseButtons();
         _scroll.AutoScrollPosition = Point.Empty;
+    }
+
+    private bool IsExtra(long storeId) =>
+        _extras.TryGetValue(Course.DriverId, out var list) && list.Contains(storeId);
+
+    /// <summary>
+    /// 긴급 매장 더하기 (2026-12-16 사용자 요청) : 코스에 없는 매장을 이 날짜 이 코스 발주서에만 맨 뒤로 더한다.
+    /// 코스는 바꾸지 않는다. 더한 매장은 재고·출고 채우기, 인쇄·엑셀, 전표 넣기에 다른 매장처럼 들어간다.
+    /// </summary>
+    private void AddExtraStores()
+    {
+        CommitEdits();
+        using var f = new ExtraStoreForm(_catalog, Course, _date, _courses);
+        if (f.ShowDialog(this) != DialogResult.OK || f.Selected.Count == 0) return;
+        var c = Course;
+        foreach (var id in f.Selected) _repo.AddExtraStore(_date, c.DriverId, id);
+        if (!_extras.TryGetValue(c.DriverId, out var list)) _extras[c.DriverId] = list = [];
+        list.AddRange(f.Selected.Where(id => !list.Contains(id)));
+        _courses[_current] = OrderExtra.Apply(c, f.Selected);
+        _host.Log.Info($"긴급 매장 더하기: {_date:yyyy-MM-dd} {CourseLabel} ← {string.Join(", ", f.Selected.Select(_catalog.DisplayName))}");
+        ShowCourse(_current);
+        MarkSaved();
+        // 더한 매장(맨 뒤)이 보이게 아래로
+        if (_storeBlocks.Count > 0) _scroll.ScrollControlIntoView(_storeBlocks[^1]);
+    }
+
+    /// <summary>더한 매장을 이 날짜 발주서에서 뺀다. 그 매장에 적은 숫자·메모도 지운다(먼저 물어봄).</summary>
+    private void RemoveExtraStore(long storeId)
+    {
+        CommitEdits();
+        var name = _catalog.DisplayName(storeId);
+        var e = Entry;
+        bool hasData = e.Cells.Keys.Any(k => k.StoreId == storeId) || e.Memo(storeId).Length > 0;
+        var msg = $"'{name}'을(를) {_date:M월 d일} {CourseLabel}요일 발주서에서 뺄까요?" +
+                  (hasData ? "\n이 매장에 적은 재고·반품·출고·메모도 지워져요. 되돌릴 수 없어요." : "");
+        if (!Ui.ConfirmDanger(this, "긴급 매장 빼기", msg, "빼기")) return;
+        var c = Course;
+        _repo.RemoveExtraStore(_date, c.DriverId, storeId);
+        if (_extras.TryGetValue(c.DriverId, out var list)) list.Remove(storeId);
+        _courses[_current] = c with { StoreIds = c.StoreIds.Where(id => id != storeId).ToList() };
+        _entries[c.DriverId] = _repo.Get(_date, c.DriverId);
+        _host.Log.Info($"긴급 매장 빼기: {_date:yyyy-MM-dd} {CourseLabel} → {name}");
+        ShowCourse(_current);
+        MarkSaved();
     }
 
     /// <summary>매장 칸을 한 줄에 6곳씩, 화면 너비에 맞춰 늘린다(종이 발주서와 같은 배치).</summary>
@@ -1045,6 +1107,39 @@ internal sealed class OrderFillPanel : UserControl
             Ui.OpenFolder(Path.GetDirectoryName(paths[0].Path)!);
     }
 
+    private void HideTips()
+    {
+        foreach (var b in _storeBlocks) b.HideTip();
+    }
+
+    /// <summary>
+    /// 다음(step = 1)·앞(step = -1) 매장 칸으로 간다(2026-12-16 사용자 요청 : 손으로 적다가 Tab·메모 Enter로 다음 매장).
+    /// 첫째 품목 줄, 하던 칸(재고·반품·출고)으로. 처음·마지막 매장이면 그대로 둔다.
+    /// </summary>
+    private void FocusStore(StoreBlock from, int step, int column)
+    {
+        int i = _storeBlocks.IndexOf(from) + step;
+        if (i < 0 || i >= _storeBlocks.Count) return;
+        var to = _storeBlocks[i];
+        to.FocusCell(0, column);
+        _scroll.ScrollControlIntoView(to);
+    }
+
+    /// <summary>Tab·Enter를 표가 칸 이동으로 쓰기 전에 가로챈다(편집 중이든 아니든).</summary>
+    private sealed class EntryGrid : DataGridView
+    {
+        public Func<Keys, bool>? KeyIntercept;
+        protected override bool ProcessDialogKey(Keys keyData) => KeyIntercept?.Invoke(keyData) == true || base.ProcessDialogKey(keyData);
+        protected override bool ProcessDataGridViewKey(KeyEventArgs e) => KeyIntercept?.Invoke(e.KeyData) == true || base.ProcessDataGridViewKey(e);
+    }
+
+    /// <summary>메모 칸 : Enter·Tab을 가로챈다.</summary>
+    private sealed class MemoInput : AntdUI.Input
+    {
+        public Func<Keys, bool>? KeyIntercept;
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData) => KeyIntercept?.Invoke(keyData) == true || base.ProcessCmdKey(ref msg, keyData);
+    }
+
     // ------------------------------------------------------------------ 매장 칸 1개
 
     /// <summary>발주서의 매장 칸 1개 : 이름·연락처(연한 파랑) → 품목/재고/반품/출고 표 → 메모.</summary>
@@ -1054,15 +1149,17 @@ internal sealed class OrderFillPanel : UserControl
         private readonly OrderFillPanel _owner;
         private readonly long _storeId;
         private readonly IReadOnlyList<string> _items;
-        private readonly DataGridView _grid = new();
-        private readonly AntdUI.Input _memo = new() { Font = AppStyle.Font(10.5f), BackColor = AppStyle.MemoYellow, PlaceholderText = "메모", PlaceholderColor = AppStyle.Faint, Radius = 6 };
+        private readonly EntryGrid _grid = new();
+        private readonly MemoInput _memo = new() { Font = AppStyle.Font(10.5f), BackColor = AppStyle.MemoYellow, PlaceholderText = "메모", PlaceholderColor = AppStyle.Faint, Radius = 6 };
         private readonly Label _chip = new() { AutoSize = true, Font = AppStyle.Font(9.5f, true), Padding = new Padding(5, 1, 5, 1) };
         private readonly ToolTip _tip = new();
         /// <summary>잘못된 수량 안내 : 행 머리글을 숨겨 ErrorText가 안 보이므로 그 칸 바로 아래에 풍선으로 보여 준다(UI 점검 2026-12-15).</summary>
         private readonly ToolTip _errTip = new() { IsBalloon = true, ToolTipIcon = ToolTipIcon.Warning, ToolTipTitle = "숫자를 확인해 주세요" };
         private OrderEntrySheet? _entry;
+        /// <summary>표에서 마지막으로 있던 수량 칸(메모에서 Enter로 다음 매장에 갈 때 같은 칸으로).</summary>
+        private int _lastCol = ColStock;
 
-        public StoreBlock(OrderFillPanel owner, long storeId, int no, string name, string contact, IReadOnlyList<string> items)
+        public StoreBlock(OrderFillPanel owner, long storeId, int no, string name, string contact, IReadOnlyList<string> items, Action? onRemove = null)
         {
             _owner = owner;
             _storeId = storeId;
@@ -1073,11 +1170,15 @@ internal sealed class OrderFillPanel : UserControl
             Paint += (_, e) => { using var p = new Pen(Color.FromArgb(0xC9, 0xCE, 0xD6), 2); e.Graphics.DrawLine(p, 1, 0, 1, Height); };
 
             // 1줄 : 매장 이름(너비 전체, 잘리면 마우스를 올려 전체 이름) / 2줄 : 연락처 + 재고 표시
-            var head = new Panel { Dock = DockStyle.Top, Height = 56, BackColor = NameFill, Padding = new Padding(8, 4, 6, 2) };
-            var nameLabel = new Label { Text = $"{no}. {name}", Dock = DockStyle.Top, Height = 26, Font = AppStyle.Font(12f, true), ForeColor = AppStyle.TextPrimary, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
-            _tip.SetToolTip(nameLabel, $"{no}. {name}");
-            var bottom = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, BackColor = NameFill, Margin = new Padding(0) };
+            // 긴급으로 더한 매장(onRemove 있음)은 이름 줄을 노랗게 + "긴급" 표시 + [✕ 빼기] (2026-12-16)
+            var fill = onRemove is null ? NameFill : AppStyle.AttnBadgeBg;
+            var head = new Panel { Dock = DockStyle.Top, Height = 56, BackColor = fill, Padding = new Padding(8, 4, 6, 2) };
+            var title = onRemove is null ? $"{no}. {name}" : $"{no}. [긴급] {name}";
+            var nameLabel = new Label { Text = title, Dock = DockStyle.Top, Height = 26, Font = AppStyle.Font(12f, true), ForeColor = AppStyle.TextPrimary, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
+            _tip.SetToolTip(nameLabel, onRemove is null ? title : title + "\n긴급 발주로 이 날짜 발주서에만 더한 매장이에요 (코스에는 없어요)");
+            var bottom = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, BackColor = fill, Margin = new Padding(0) };
             bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             bottom.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             var contactText = contact.Length > 0 ? contact : "연락처 없음";
@@ -1086,6 +1187,17 @@ internal sealed class OrderFillPanel : UserControl
             bottom.Controls.Add(contactLabel, 0, 0);
             _chip.Anchor = AnchorStyles.Right; _chip.Margin = new Padding(4, 0, 0, 0);
             bottom.Controls.Add(_chip, 1, 0);
+            if (onRemove is not null)
+            {
+                var remove = new LinkLabel
+                {
+                    Text = "✕ 빼기", AutoSize = true, Font = AppStyle.Font(9.5f, true), Anchor = AnchorStyles.Right, Margin = new Padding(6, 0, 0, 0),
+                    LinkColor = AppStyle.Problem, ActiveLinkColor = AppStyle.Problem, LinkBehavior = LinkBehavior.HoverUnderline,
+                };
+                remove.LinkClicked += (_, _) => onRemove();
+                _tip.SetToolTip(remove, "이 날짜 발주서에서 이 매장을 빼요");
+                bottom.Controls.Add(remove, 2, 0);
+            }
             head.Controls.Add(bottom);   // Fill은 먼저 넣어야 이름 줄 아래 나머지를 차지함
             head.Controls.Add(nameLabel);
 
@@ -1122,7 +1234,9 @@ internal sealed class OrderFillPanel : UserControl
                 });
             _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "", Width = 6, ReadOnly = true, SortMode = DataGridViewColumnSortMode.NotSortable, DefaultCellStyle = { SelectionBackColor = AppStyle.CardBg } });
             _grid.CellPainting += OnPaintCell;
-            _grid.Leave += (_, _) => _grid.ClearSelection();
+            _grid.ShowCellToolTips = false;   // 표 기본 풍선 글(긴 품목 이름 등)이 클릭·이동 뒤에도 남는 일이 많아 끔 (2026-12-16 사용자 요청)
+            _grid.Leave += (_, _) => { _grid.ClearSelection(); HideTip(); };
+            _grid.Scroll += (_, _) => HideTip();
             foreach (var it in items) _grid.Rows.Add(it, "", "", "", "");
             _grid.Height = 28 + items.Count * 30 + 2;
             _grid.Dock = DockStyle.Top;
@@ -1131,12 +1245,18 @@ internal sealed class OrderFillPanel : UserControl
             _grid.KeyDown += OnGridKeyDown;
             _grid.CellFormatting += OnFormatting;
             _grid.DataError += (_, e) => e.ThrowException = false;
-            _grid.CurrentCellChanged += (_, _) => _grid.Invalidate();
+            _grid.CurrentCellChanged += (_, _) =>
+            {
+                if (_grid.CurrentCell is { ColumnIndex: >= ColStock and <= ColOut } c) _lastCol = c.ColumnIndex;
+                _grid.Invalidate();
+            };
+            _grid.KeyIntercept = OnGridNavKey;
             _grid.GotFocus += (_, _) => _grid.Invalidate();
 
             var memoHost = new Panel { Dock = DockStyle.Top, Height = 46, Padding = new Padding(6, 6, 6, 4), BackColor = AppStyle.CardBg };   // 입력칸 안쪽 높이 36
             _memo.Dock = DockStyle.Fill;
             _memo.Leave += (_, _) => Ui.RunSafe(this, _owner._host.Log, "발주서 메모 저장", () => _owner.OnMemoEdited(_storeId, _memo.Text));
+            _memo.KeyIntercept = OnMemoNavKey;
             memoHost.Controls.Add(_memo);
 
             Controls.Add(memoHost);
@@ -1147,7 +1267,7 @@ internal sealed class OrderFillPanel : UserControl
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { _tip.Dispose(); _errTip.Dispose(); }
+            if (disposing) { HideTip(); _tip.RemoveAll(); _tip.Dispose(); _errTip.Dispose(); }
             base.Dispose(disposing);
         }
 
@@ -1193,6 +1313,7 @@ internal sealed class OrderFillPanel : UserControl
                 _grid.Rows[e.RowIndex].ErrorText = "0 ~ 9999 사이 숫자만 넣을 수 있어요";
                 // 칸 바로 아래에 안내 풍선 (편집은 그대로 이어지고, 3초 뒤 사라짐)
                 var r = _grid.GetCellDisplayRectangle(e.ColumnIndex, e.RowIndex, false);
+                _errTip.Hide(_grid);   // 앞 풍선을 닫고 새로 띄워야 겹쳐 남지 않음
                 _errTip.Show("0 ~ 9999 사이 숫자만 넣을 수 있어요.\n지우려면 칸을 비우세요.", _grid, r.Left, r.Bottom, 3000);
             }
         }
@@ -1217,6 +1338,45 @@ internal sealed class OrderFillPanel : UserControl
             if (string.IsNullOrEmpty(cell.Value?.ToString())) return;
             cell.Value = "";
             SaveRow(cell.RowIndex, cell.ColumnIndex);
+        }
+
+        /// <summary>숫자 안내 풍선을 닫는다.</summary>
+        public void HideTip()
+        {
+            if (!_grid.IsDisposed) _errTip.Hide(_grid);
+        }
+
+        /// <summary>다른 매장에서 넘어올 때 : 이 표의 그 칸을 고른다.</summary>
+        public void FocusCell(int row, int column)
+        {
+            if (_grid.RowCount == 0) return;
+            column = Math.Clamp(column, ColStock, ColOut);
+            _grid.Focus();
+            _grid.CurrentCell = _grid.Rows[Math.Clamp(row, 0, _grid.RowCount - 1)].Cells[column];
+        }
+
+        /// <summary>
+        /// Tab → 다음 매장(Shift+Tab → 앞 매장), 마지막 품목의 출고 칸에서 Enter → 메모 (2026-12-16 사용자 요청).
+        /// 적던 숫자가 잘못됐으면 넘어가지 않고 그 칸에 남는다.
+        /// </summary>
+        private bool OnGridNavKey(Keys key)
+        {
+            bool tab = key is Keys.Tab or (Keys.Tab | Keys.Shift);
+            if (!tab && key != Keys.Enter) return false;
+            if (_grid.CurrentCell is not { } cell) return false;
+            if (!tab && !(cell.RowIndex == _grid.RowCount - 1 && cell.ColumnIndex == ColOut)) return false;
+            if (_grid.IsCurrentCellInEditMode && !_grid.EndEdit()) return true;
+            if (tab) _owner.FocusStore(this, key == Keys.Tab ? 1 : -1, cell.ColumnIndex);
+            else _memo.Focus();
+            return true;
+        }
+
+        /// <summary>메모에서 Enter·Tab → 다음 매장, Shift+Tab → 앞 매장. 메모는 칸을 떠날 때 저장된다.</summary>
+        private bool OnMemoNavKey(Keys key)
+        {
+            if (key is not (Keys.Enter or Keys.Tab or (Keys.Tab | Keys.Shift))) return false;
+            _owner.FocusStore(this, key == (Keys.Tab | Keys.Shift) ? -1 : 1, _lastCol);
+            return true;
         }
 
         /// <summary>그 줄의 재고·출고·반품 칸 값을 저장(손으로 고친 칸 = columnIndex).</summary>

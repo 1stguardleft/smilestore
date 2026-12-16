@@ -349,4 +349,33 @@ public sealed class CourseTests : IDisposable
         Assert.Equal(new DateOnly(2026, 12, 14), CourseChecker.NextDeliveryDate(new DateOnly(2026, 12, 11), courses));  // 금 → 월
         Assert.Equal(new DateOnly(2026, 12, 9), CourseChecker.NextDeliveryDate(new DateOnly(2026, 12, 8), []));          // 코스 없음 → 내일
     }
+
+    [Fact]
+    public void 긴급_매장_더하기()
+    {
+        var db = new SmileDatabase(Path.Combine(_root, "extra.db"));
+        db.EnsureCreated();
+        var repo = new OrderEntryRepository(db);
+        var day = new DateOnly(2026, 12, 16);
+        repo.AddExtraStore(day, 7, 30);
+        repo.AddExtraStore(day, 7, 10);   // 이미 코스에 있는 매장
+        repo.AddExtraStore(day, 7, 31);
+        repo.AddExtraStore(day, 7, 30);   // 두 번 더해도 한 번
+        repo.SaveCell(day, 7, 30, "바나나", new OrderEntryCell(2, 5, false, null));
+        repo.SaveCell(day, 7, 10, "바나나", new OrderEntryCell(1, 1, false, null));
+
+        var extras = repo.GetExtraStores(day);
+        Assert.Equal([30L, 10L, 31L], extras[7]);
+        Assert.Empty(repo.GetExtraStores(day.AddDays(7)));   // 그 날짜에만
+
+        var courses = OrderExtra.Apply([new CourseEntry(7, "A", DayOfWeek.Wednesday, [10, 11]), new CourseEntry(8, "B", DayOfWeek.Wednesday, [12])], extras);
+        Assert.Equal([10L, 11L, 30L, 31L], courses[0].StoreIds);   // 코스 매장 뒤에, 겹치는 매장은 한 번만
+        Assert.Equal([12L], courses[1].StoreIds);
+
+        repo.RemoveExtraStore(day, 7, 30);
+        Assert.Equal([10L, 31L], repo.GetExtraStores(day)[7]);
+        var e = repo.Get(day, 7);
+        Assert.Equal(OrderEntryCell.Empty, e.Get(30, "바나나"));   // 뺀 매장의 숫자도 지움
+        Assert.Equal(new OrderEntryCell(1, 1, false, null), e.Get(10, "바나나"));
+    }
 }

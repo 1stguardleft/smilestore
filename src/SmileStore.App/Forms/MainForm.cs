@@ -5,7 +5,7 @@ using SmileStore.Core.DailyClose;
 namespace SmileStore.App.Forms;
 
 // 판매박사 DB 가져오기는 별도 메뉴 없이 일정산 실행 때 자동으로 한다(DailyCloseView.EnsureLatestDb).
-public enum NavKey { Home, DailyClose, DailyCloseLookup, ProductBarcode, Settings, Log, StoreCourse, MonthClose }
+public enum NavKey { Home, DailyClose, DailyCloseLookup, ProductBarcode, Settings, Log, StoreCourse, MonthClose, StatsDashboard, StatsStoreRank }
 
 /// <summary>
 /// 셸 화면: 흰 사이드바(전체 메뉴) + 우측 콘텐츠 + 하단 모드 배너.
@@ -31,14 +31,21 @@ public sealed class MainForm : Form
 
     private sealed record MenuDef(NavKey Key, int Icon, string Caption);
 
-    // 매일 쓰는 순서 : 일정산 수행 바로 아래 일정산 조회(2026-12-06 사용자 요청), 그다음 발주서 작성
+    // 하루 업무 순서 : 홈 다음 발주서 작성을 맨 위로(2026-12-16 사용자 요청), 그다음 일정산 수행, 바로 아래 일정산 조회(2026-12-06 사용자 요청)
     private static readonly MenuDef[] Primary =
     [
         new(NavKey.Home, 0xE80F, "홈"),
+        new(NavKey.StoreCourse, 0xE719, "발주서 작성"),        // 2차 (requirement 8장)
         new(NavKey.DailyClose, 0xE9D5, "일정산 수행"),
         new(NavKey.DailyCloseLookup, 0xE721, "일정산 조회"),   // 저장된 날짜별 결과(SQLite)를 결과 화면 모양으로 보기
-        new(NavKey.StoreCourse, 0xE719, "발주서 작성"),        // 2차 (requirement 8장)
         new(NavKey.MonthClose, 0xE787, "월정산 수행"),          // 2026-12-11 사용자 요청 이름, 1단계 : 파트너포탈 직납 마감 내역 조회(PPOD0160)
+    ];
+
+    // 통계 (2026-12-16 사용자 요청) : 관리처럼 묶음 이름 아래에 둔다. 판매박사 전표를 읽기만 하는 화면들, 첫 화면은 종합 대시보드
+    private static readonly MenuDef[] Stats =
+    [
+        new(NavKey.StatsDashboard, 0xE9D2, "종합 대시보드"),
+        new(NavKey.StatsStoreRank, 0xE8CB, "매장 순위"),
     ];
 
     // 관리 : 가끔 쓰는 것. 상품 바코드(포탈 입고 넣기용, requirement 5.8) · 설정 · 문제 기록(예전 "로그")
@@ -100,6 +107,8 @@ public sealed class MainForm : Form
         };
 
         foreach (var d in Primary) list.Controls.Add(MakeNav(d));
+        list.Controls.Add(SectionLabel("통계"));
+        foreach (var d in Stats) list.Controls.Add(MakeNav(d));
 
         // 관리(상품 바코드·설정·문제 기록)와 메뉴 접기는 맨 아래에 붙인다
         var bottom = new FlowLayoutPanel
@@ -223,6 +232,7 @@ public sealed class MainForm : Form
     private void NavigateTo(NavKey key, bool reload)
     {
         _host.Log.Info($"화면 이동: {CaptionOf(key)}"); // 문제 생기기 전 사용자가 어떤 순서로 움직였는지 추적용(한글 메뉴 이름)
+        Diagnostics.AppWatch.SetScreen(CaptionOf(key));
         if (!_views.TryGetValue(key, out var view))
         {
             try
@@ -263,12 +273,14 @@ public sealed class MainForm : Form
         NavKey.Log => new LogView(_host),
         NavKey.StoreCourse => new StoreCourseView(_host),
         NavKey.MonthClose => new MonthCloseView(_host),
+        NavKey.StatsDashboard => StatsWebView.Dashboard(_host),
+            NavKey.StatsStoreRank => StatsWebView.StoreRank(_host),
         _ => throw new ArgumentOutOfRangeException(nameof(key), key, null),
     };
 
     /// <summary>메뉴 키의 한글 이름(기록·안내용).</summary>
     private static string CaptionOf(NavKey key)
-        => Primary.Concat(Manage).FirstOrDefault(d => d.Key == key)?.Caption ?? key.ToString();
+        => Primary.Concat(Stats).Concat(Manage).FirstOrDefault(d => d.Key == key)?.Caption ?? key.ToString();
 
     /// <summary>결과 화면의 [지금 자료로 다시 맞춰 보기] : 일정산 수행 화면으로 가서 그 기준 출고일로 다시 실행한다(끝나면 결과 화면으로 돌아옴).</summary>
     public void RerunDailyClose(DateOnly baseDate)

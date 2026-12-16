@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>종합 대시보드</title>
+<!-- 디자인 : Tabler 1.0.0 (MIT), 그래프 : Apache ECharts 5.6.0 (Apache-2.0), 지도 변환 : topojson-client 3.1.0 (ISC). 모두 프로그램 안에 넣어 인터넷 없이 씀 -->
+<link rel="stylesheet" href="tabler.min.css">
+<style>
+:root{
+  --tblr-font-sans-serif:"Segoe UI","맑은 고딕","Malgun Gothic",system-ui,sans-serif;
+  --tblr-primary:#1c6b4a;--tblr-primary-rgb:28,107,74;--tblr-primary-darken:#165a3e;--tblr-primary-lt:#e8f3ed;
+  --tblr-body-font-size:.9375rem;
+}
+body{background:#f4f5f3}
+.page-body{margin:0;padding:12px 14px 24px}
+html,body{overflow-x:hidden}
+.btn-primary,.btn-outline-primary.active,.btn-outline-primary:active{--tblr-btn-bg:#1c6b4a;--tblr-btn-border-color:#1c6b4a;--tblr-btn-hover-bg:#165a3e;--tblr-btn-hover-border-color:#165a3e;--tblr-btn-active-bg:#165a3e;--tblr-btn-active-border-color:#165a3e;--tblr-btn-color:#fff}
+.btn-outline-primary{--tblr-btn-color:#1c6b4a;--tblr-btn-border-color:#c9ddd2;--tblr-btn-hover-bg:#e8f3ed;--tblr-btn-hover-color:#1c6b4a;--tblr-btn-hover-border-color:#1c6b4a}
+.hero{background:linear-gradient(135deg,#14523a 0%,#1c6b4a 55%,#2a8a62 100%);color:#fff;border:0}
+.hero .subheader{color:rgba(255,255,255,.72)}
+.hero .big{font-size:2.6rem;font-weight:800;line-height:1.1;letter-spacing:-.02em}
+.hero .stat-label{color:rgba(255,255,255,.7);font-size:.8125rem}
+.hero .stat-value{font-size:1.25rem;font-weight:700}
+.hero .divider{border-left:1px solid rgba(255,255,255,.18)}
+.trend{display:inline-flex;align-items:center;gap:.25rem;padding:.2rem .6rem;border-radius:999px;font-weight:700;font-size:.875rem;background:rgba(255,255,255,.16)}
+.chip{display:inline-flex;align-items:center;gap:.4rem}
+.card{box-shadow:0 1px 2px rgba(16,24,40,.04),0 4px 16px rgba(16,24,40,.05);border-color:#e7eaee}
+.card-title{font-weight:700}
+.list-group-item-action{cursor:pointer}
+.list-group-item.sel{background:#e8f3ed}
+.list-group-item.dim{opacity:.45}
+.rank{width:1.6rem;height:1.6rem;border-radius:.5rem;display:inline-flex;align-items:center;justify-content:center;font-weight:700;font-size:.8125rem;background:#f1f3f5;color:#5f6775}
+.rank.top{background:#e8f3ed;color:#1c6b4a}
+.progress{height:.45rem;background:#eef1f4}
+.progress-bar{transition:width .35s ease}
+.tbl-wrap{max-height:520px;overflow:auto}
+.tbl-wrap thead th{position:sticky;top:0;z-index:1;background:#f8fafc}
+tr.sel td{background:#e8f3ed!important;font-weight:600}
+tbody tr{cursor:pointer}
+.swatch{display:inline-block;width:.65rem;height:.65rem;border-radius:3px;margin-right:.4rem;vertical-align:0}
+#wait .placeholder{border-radius:.5rem}
+.chart{width:100%}
+.num{font-variant-numeric:tabular-nums}
+.zoombar{position:absolute;top:12px;right:12px;z-index:2}
+.zoombar .btn{width:2.25rem;height:2.25rem;padding:0;font-size:1.05rem;font-weight:700}
+</style>
+</head>
+<body>
+<div class="page-body">
+<div class="container-fluid px-0">
+
+  <!-- 기다리는 동안 : 회색 자리 표시 -->
+  <div id="wait">
+    <div class="card hero mb-3"><div class="card-body p-4"><div class="subheader mb-2">종합 대시보드</div><div class="big" id="waitText" style="font-size:1.4rem">판매박사 자료를 기다리는 중이에요…</div></div></div>
+    <div class="row row-cards placeholder-glow">
+      <div class="col-lg-5"><div class="card"><div class="card-body"><span class="placeholder col-12" style="height:380px"></span></div></div></div>
+      <div class="col-lg-7"><div class="card"><div class="card-body"><span class="placeholder col-12" style="height:380px"></span></div></div></div>
+    </div>
+  </div>
+
+  <div id="app" hidden>
+    <!-- 위 띠 : 매출 크게 + 작년 대비 + 24개월 흐름 + 숫자 4개 -->
+    <div class="card hero mb-3">
+      <div class="card-body p-4">
+        <div class="row g-4 align-items-center">
+          <div class="col-lg-5">
+            <div class="subheader mb-1" id="heroLabel">매출</div>
+            <div class="d-flex align-items-baseline gap-3 flex-wrap"><div class="big num" id="heroValue">—</div><span class="trend" id="heroTrend"></span></div>
+            <div class="mt-1" style="color:rgba(255,255,255,.75)" id="heroSub"></div>
+          </div>
+          <div class="col-lg-7"><div id="spark" class="chart" style="height:96px"></div></div>
+        </div>
+        <div class="row g-0 mt-3 pt-3" style="border-top:1px solid rgba(255,255,255,.18)" id="heroStats"></div>
+      </div>
+    </div>
+
+    <!-- 거른 조건 + 보는 값·기간 -->
+    <div class="d-flex flex-wrap gap-3 align-items-center justify-content-between mb-3">
+      <div class="d-flex flex-wrap gap-2 align-items-center" id="chips" style="min-height:2.25rem"></div>
+      <div class="d-flex flex-wrap gap-3 align-items-center">
+        <div class="btn-group" role="group" aria-label="보는 값" id="meas">
+          <button type="button" class="btn btn-outline-primary active" data-k="s">매출</button>
+          <button type="button" class="btn btn-outline-primary" data-k="r">반품</button>
+        </div>
+        <div class="btn-group" role="group" aria-label="기간" id="win">
+          <button type="button" class="btn btn-outline-primary" data-k="3">최근 3개월</button>
+          <button type="button" class="btn btn-outline-primary" data-k="6">6개월</button>
+          <button type="button" class="btn btn-outline-primary active" data-k="12">12개월</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="row row-deck row-cards">
+      <div class="col-lg-5">
+        <div class="card">
+          <div class="card-header"><div><h3 class="card-title">지역</h3><div class="text-secondary small">누르면 그 지역만 · 휠·＋－로 크게, 끌어서 옮기기</div></div>
+            <div class="card-actions" id="unk"></div></div>
+          <div class="card-body p-2 position-relative"><div id="map" class="chart" style="height:440px"></div>
+            <div class="zoombar btn-group-vertical shadow-sm" role="group" aria-label="지도 크기">
+              <button type="button" class="btn btn-white" id="zIn" title="크게 보기" aria-label="크게 보기">＋</button>
+              <button type="button" class="btn btn-white" id="zOut" title="작게 보기" aria-label="작게 보기">－</button>
+              <button type="button" class="btn btn-white" id="zReset" title="처음 크기로" aria-label="처음 크기로">⟲</button>
+            </div></div>
+        </div>
+      </div>
+      <div class="col-lg-7">
+        <div class="card">
+          <div class="card-header"><div><h3 class="card-title">달마다</h3><div class="text-secondary small" id="monthNote">막대를 누르면 그달만 봐요</div></div>
+            <div class="card-actions small text-secondary"><span class="swatch" id="swNow"></span>올해 <span class="swatch ms-3" style="background:#9aa3ae"></span>작년 같은 달</div></div>
+          <div class="card-body p-2"><div id="month" class="chart" style="height:440px"></div></div>
+        </div>
+      </div>
+
+      <div class="col-md-6 col-xl-4">
+        <div class="card"><div class="card-header"><div><h3 class="card-title">품목</h3><div class="text-secondary small">판매 많은 상품 순</div></div></div>
+          <div class="list-group list-group-flush" id="prod"></div></div>
+      </div>
+      <div class="col-md-6 col-xl-4">
+        <div class="card"><div class="card-header"><div><h3 class="card-title">기사</h3><div class="text-secondary small">판매박사 매장 담당</div></div></div>
+          <div class="list-group list-group-flush" id="drv"></div></div>
+      </div>
+      <div class="col-md-6 col-xl-4">
+        <div class="card"><div class="card-header"><div><h3 class="card-title">업체 구분</h3><div class="text-secondary small">판매박사 거래처 구분</div></div></div>
+          <div class="list-group list-group-flush" id="ven"></div></div>
+      </div>
+
+      <div class="col-12">
+        <div class="card">
+          <div class="card-header"><div><h3 class="card-title">매장</h3><div class="text-secondary small" id="storeNote">줄을 누르면 그 매장만 봐요</div></div>
+            <div class="card-actions"><input class="form-control" id="find" placeholder="매장 이름·코드로 찾기" aria-label="매장 찾기" style="width:240px"></div></div>
+          <div class="tbl-wrap">
+            <table class="table table-vcenter card-table table-hover">
+              <thead><tr><th class="w-1">순위</th><th>매장</th><th>코드</th><th>지역</th><th>기사</th><th style="width:22%"></th><th class="text-end" id="valHead">매출</th><th class="text-end">반품률</th></tr></thead>
+              <tbody id="stores"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="text-secondary small mt-3" id="foot"></div>
+  </div>
+</div>
+</div>
+
+<script src="echarts.min.js"></script>
+<script src="topojson-client.min.js"></script>
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const won=v=>{v=Math.round(v);const a=Math.abs(v);if(a>=1e8)return (v/1e8).toFixed(2).replace(/\.?0+$/,'')+'억 원';if(a>=1e4)return Math.round(v/1e4).toLocaleString('ko-KR')+'만 원';return v.toLocaleString('ko-KR')+' 원'};
+const wonS=v=>v>=1e8?(v/1e8).toFixed(1).replace(/\.0$/,'')+'억':v>=1e4?Math.round(v/1e4).toLocaleString('ko-KR')+'만':String(Math.round(v));
+const pct=v=>v==null||!isFinite(v)?'—':(v*100).toFixed(1)+'%';
+const sgn=v=>v==null||!isFinite(v)?'—':(v>=0?'+':'')+(v*100).toFixed(1)+'%';
+const range=(a,b)=>Array.from({length:Math.max(0,b-a)},(_,i)=>a+i);
+const max=a=>a.reduce((m,v)=>v>m?v:m,0);
+const FONT='"Segoe UI","맑은 고딕","Malgun Gothic",sans-serif';
+const GREEN=['#e7f4ee','#c3e5d3','#93cfb2','#5db48b','#2f936a','#1c6b4a','#0f4730'];
+const SALES='#1f8a5f',RETURNS='#d9534f',GRAY='#9aa3ae';
+const CAT=['#206bc4','#f59f00','#2fb344','#ae3ec9','#d63939','#17a2b8','#f76707','#74b816'];
+const mText=s=>{const[y,m]=s.split('-');return `${+y}년 ${+m}월`};
+const TIP={backgroundColor:'#1f2430',borderWidth:0,textStyle:{color:'#fff',fontFamily:FONT,fontSize:13},extraCssText:'border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.18);padding:8px 12px;'};
+
+/* 지도 : 서울·경기·인천 구·시 (경기 일반구는 시로 합쳐 둠) */
+let REG=[],REGI=new Map(),MESH=[];
+function prepGeo(t){
+  const groups=new Map();
+  for(const g of t.objects.m.geometries){const k=g.properties.s+' '+g.properties.g;if(!groups.has(k))groups.set(k,[]);groups.get(k).push(g)}
+  const features=[];
+  [...groups].forEach(([k,arr],i)=>{
+    const [s,...n]=k.split(' ');
+    REG.push({i,key:k,sido:s,name:n.join(' ')});REGI.set(k,i);
+    features.push({type:'Feature',properties:{name:k},geometry:arr.length>1?topojson.merge(t,arr):topojson.feature(t,arr[0]).geometry});
+  });
+  echarts.registerMap('capital',{type:'FeatureCollection',features});
+  const mesh=topojson.mesh(t,t.objects.m,(a,b)=>a!==b&&a.properties.s!==b.properties.s);
+  MESH=(mesh.type==='MultiLineString'?mesh.coordinates:[mesh.coordinates]).map(c=>({coords:c}));
+}
+
+/* 자료 */
+let D=null,ST=[],NS=0,NP=0,ND=0,NV=0,M=0,PART=0,CMP=[];
+const F={r:null,m:null,p:null,d:null,v:null,s:null};
+let WIN=12,MEAS='s',FIND='';
+const MAPV={zoom:1,center:null};const ZMAX=12,ZLABEL=2.5;
+const charts={};
+const chart=id=>charts[id]||(charts[id]=echarts.init($('#'+id),null,{renderer:'canvas'}));
+
+function load(d){
+  D=d;M=d.months.length;NS=d.stores.length;NP=d.products.length;ND=d.drivers.length;NV=d.vendors.length;
+  ST=d.stores.map(s=>({...s,ri:s.r!=null&&REGI.has(s.r)?REGI.get(s.r):-1}));
+  for(const k in F)F[k]=null;
+  PART=0;if(d.lastSlip&&d.lastSlip.slice(0,7)===d.months[M-1]){const[y,m,dd]=d.lastSlip.split('-').map(Number);if(dd<new Date(y,m,0).getDate())PART=dd}
+  // 비교용 행 : 마지막 달이 덜 찼으면 작년 같은 달은 같은 날까지만(앱이 따로 읽어 보냄). 그 밖의 달은 그대로
+  CMP=d.rows;
+  if(PART&&d.part&&M>12){const pm=M-13;CMP=d.rows.filter(x=>x[1]!==pm).concat(d.part.rows.map(x=>[x[0],pm,x[1],x[2],x[3]]))}
+  $('#wait').hidden=true;$('#app').hidden=false;
+  $('#foot').textContent=`자료 : ${d.source} · 마지막 전표 ${d.lastSlip??'없음'} · 판매박사 판매 전표의 품목 금액(반품은 음수 금액)으로 계산 · 기사·업체 구분·지역은 지금 거래처 정보 기준`;
+  draw();
+  Object.values(charts).forEach(c=>c.resize());
+}
+const drvColor=i=>D.drivers[i]==='담당 없음'?GRAY:CAT[i%CAT.length];
+
+/* 한 번 훑어 합치기. skip = 이 칸의 거르기는 빼고 셈(누른 칸 말고 나머지가 그 조건으로 바뀌게). shift = 작년 비교(12) */
+function agg(skip,shift=0,lo=null,rows=D.rows){
+  const W0=M-WIN;if(lo==null)lo=skip==='m'?W0-12:W0;
+  const o={r:new Float64Array(REG.length+1),rc:new Float64Array(REG.length+1),m:new Float64Array(M),p:new Float64Array(NP),d:new Float64Array(ND),v:new Float64Array(NV),s:new Float64Array(NS),sr:new Float64Array(NS),S:0,R:0,n:new Set()};
+  const ss=skip==='r'?new Float64Array(NS):null;
+  for(const x of rows){
+    const m=x[1]+shift;if(m>=M)continue;
+    if(F.m!=null&&skip!=='m'){if(m!==F.m)continue}else if(m<lo)continue;
+    const s=x[0],st=ST[s];
+    if(skip!=='r'&&F.r!=null&&st.ri!==F.r)continue;
+    if(skip!=='p'&&F.p!=null&&x[2]!==F.p)continue;
+    if(skip!=='d'&&F.d!=null&&st.d!==F.d)continue;
+    if(skip!=='v'&&F.v!=null&&st.v!==F.v)continue;
+    if(skip!=='s'&&F.s!=null&&s!==F.s)continue;
+    const val=MEAS==='s'?x[3]:x[4];
+    switch(skip){
+      case 'r':o.r[st.ri+1]+=val;ss[s]+=x[3];break;
+      case 'm':o.m[m]+=val;break;
+      case 'p':o.p[x[2]]+=val;break;
+      case 'd':o.d[st.d]+=val;break;
+      case 'v':o.v[st.v]+=val;break;
+      case 's':o.s[s]+=x[3];o.sr[s]+=x[4];break;
+      default:o.S+=x[3];o.R+=x[4];if(x[3]>0)o.n.add(s);
+    }
+  }
+  if(ss)ss.forEach((v,s)=>{if(v>0)o.rc[ST[s].ri+1]++});
+  return o;
+}
+const tog=(k,v)=>{F[k]=F[k]===v?null:v;draw()};
+const valName=()=>MEAS==='s'?'매출':'반품';
+const valColor=()=>MEAS==='s'?SALES:RETURNS;
+
+function draw(){chips();hero();drawMap();drawMonth();lists();drawStores()}
+
+function lab(k,v){return k==='r'?(v===-1?'지역 모름':REG[v].sido+' '+REG[v].name):k==='m'?mText(D.months[v]):k==='p'?D.products[v]:k==='d'?D.drivers[v]:k==='v'?D.vendors[v]:ST[v].n}
+const DIMN={r:'지역',m:'달',p:'품목',d:'기사',v:'업체',s:'매장'};
+function chips(){
+  const on=Object.keys(F).filter(k=>F[k]!=null);
+  $('#chips').innerHTML=on.length
+    ?on.map(k=>`<button class="btn btn-primary btn-sm chip" data-k="${k}" title="이 조건 풀기"><span class="opacity-75">${DIMN[k]}</span> ${esc(lab(k,F[k]))} <span aria-hidden="true">✕</span></button>`).join('')+`<button class="btn btn-sm btn-ghost-secondary" id="clear">모두 풀기</button>`
+    :`<span class="text-secondary">지도·막대·줄을 누르면 그 조건으로 모든 숫자가 다시 계산돼요</span>`;
+  document.querySelectorAll('#chips .chip').forEach(b=>b.onclick=()=>{F[b.dataset.k]=null;draw()});
+  if($('#clear'))$('#clear').onclick=()=>{for(const k in F)F[k]=null;draw()};
+}
+function hero(){
+  const a=agg(null),p=agg(null,12,null,CMP);
+  const ch=p.S>0?a.S/p.S-1:null;
+  const partTxt=PART&&(F.m==null||F.m===M-1)?` · ${+D.months[M-1].slice(5)}월은 ${PART}일까지`+(D.part?`(작년도 ${PART}일까지로 비교)`:''):'';
+  $('#heroLabel').textContent=F.m!=null?`${mText(D.months[F.m])} 매출`:`최근 ${WIN}개월 매출`;
+  $('#heroValue').textContent=won(a.S);
+  $('#heroTrend').innerHTML=ch==null?'작년 자료 없음':`${ch>=0?'▲':'▼'} ${sgn(ch)} <span class="opacity-75 fw-normal">작년보다</span>`;
+  $('#heroSub').textContent=(F.m!=null?mText(D.months[F.m]):`${mText(D.months[M-WIN])} ~ ${mText(D.months[M-1])}`)+partTxt+(p.S>0?` · 작년 같은 기간 ${won(p.S)}`:'');
+  const stats=[['반품',won(a.R)],['반품률',a.S?pct(a.R/a.S):'—'],['판매가 있었던 매장',a.n.size.toLocaleString('ko-KR')+'곳'],['매장당 평균',a.n.size?won(a.S/a.n.size):'—']];
+  $('#heroStats').innerHTML=stats.map(([l,v],i)=>`<div class="col-6 col-md-3 ${i?'divider ps-md-4':''}"><div class="stat-label">${l}</div><div class="stat-value num">${v}</div></div>`).join('');
+  // 24개월 흐름(거른 조건 그대로, 보는 값 = 매출)
+  const keep=MEAS;MEAS='s';const all=agg('m',0,0);MEAS=keep;
+  chart('spark').setOption({animationDuration:500,grid:{left:4,right:4,top:8,bottom:20},
+    tooltip:{...TIP,trigger:'axis',formatter:ps=>`<b>${mText(D.months[ps[0].dataIndex])}</b><br>매출 ${won(ps[0].value)}`},
+    xAxis:{type:'category',data:D.months.map(s=>+s.slice(5)===1?s.slice(0,4)+'년':''),axisLine:{show:false},axisTick:{show:false},axisLabel:{color:'rgba(255,255,255,.65)',fontFamily:FONT,interval:0}},
+    yAxis:{type:'value',show:false,min:0},
+    series:[{type:'line',data:Array.from(all.m),smooth:true,symbol:'none',lineStyle:{color:'#fff',width:2},
+      areaStyle:{color:new echarts.graphic.LinearGradient(0,0,0,1,[{offset:0,color:'rgba(255,255,255,.35)'},{offset:1,color:'rgba(255,255,255,0)'}])},
+      markArea:{silent:true,itemStyle:{color:'rgba(255,255,255,.10)'},data:[[{xAxis:F.m!=null?F.m:M-WIN},{xAxis:F.m!=null?F.m:M-1}]]}}]},true);
+}
+function drawMap(){
+  const a=agg('r');const vals=REG.map(r=>a.r[r.i+1]);const mx=max(vals)||1;
+  const data=REG.map(r=>{const v=a.r[r.i+1];const sel=F.r===r.i;const it={name:r.key,value:v>0?v:null,count:a.rc[r.i+1]};
+    it.itemStyle={opacity:F.r==null||sel?1:.35};if(sel)it.itemStyle={...it.itemStyle,borderColor:'#1f2430',borderWidth:2.5};return it});
+  const labels=[['서울',[126.99,37.56]],['인천',[126.56,37.43]],['경기',[127.42,37.98]]];
+  chart('map').setOption({
+    animationDurationUpdate:400,
+    tooltip:{...TIP,trigger:'item',formatter:p=>{if(p.seriesType!=='map'&&p.componentType!=='geo')return '';const[s,...n]=p.name.split(' ');return `<b>${esc(s)} ${esc(n.join(' '))}</b><br>${valName()} ${p.value?won(p.value):'없음'}<br>매장 ${p.data?.count??0}곳`}},
+    visualMap:{type:'continuous',min:0,max:mx,inRange:{color:MEAS==='s'?GREEN:['#fdecea','#f7b9b5','#ee8580','#d9534f','#a52d2a']},left:8,bottom:8,itemWidth:10,itemHeight:110,text:[wonS(mx),'0'],textStyle:{color:'#5f6775',fontFamily:FONT},formatter:v=>wonS(v),calculable:false,realtime:false},
+    geo:{map:'capital',roam:true,zoom:MAPV.zoom,center:MAPV.center||undefined,scaleLimit:{min:1,max:ZMAX},aspectScale:0.79,
+      label:{show:MAPV.zoom>=ZLABEL,formatter:p=>p.name.split(' ').slice(1).join(' '),fontFamily:FONT,fontSize:11,color:'#1f2430',textBorderColor:'rgba(255,255,255,.9)',textBorderWidth:2},layoutCenter:['50%','50%'],layoutSize:'96%',selectedMode:false,itemStyle:{areaColor:'#eef1f4',borderColor:'#fff',borderWidth:1},
+      emphasis:{label:{show:MAPV.zoom>=ZLABEL},itemStyle:{areaColor:'#f5c84c',borderColor:'#1f2430',borderWidth:1.5}},
+      regions:F.r==null||F.r<0?[]:REG.map(r=>r.i===F.r?{name:r.key,itemStyle:{borderColor:'#1f2430',borderWidth:3,opacity:1}}:{name:r.key,itemStyle:{opacity:.35}})},
+    series:[
+      {type:'map',map:'capital',geoIndex:0,data},
+      {type:'lines',coordinateSystem:'geo',polyline:true,silent:true,data:MESH,lineStyle:{color:'#1f2430',width:1.4,opacity:.8},zlevel:1},
+      {type:'scatter',coordinateSystem:'geo',silent:true,symbolSize:0,zlevel:2,data:MAPV.zoom>=ZLABEL?[]:labels.map(([n,c])=>({name:n,value:c})),
+        label:{show:true,formatter:'{b}',color:'#1f2430',fontWeight:800,fontSize:15,fontFamily:FONT,textBorderColor:'#fff',textBorderWidth:3}}
+    ]},true);
+  const unkN=a.rc[0],unkV=a.r[0];
+  $('#unk').innerHTML=unkN>0||F.r===-1?`<button class="btn btn-sm ${F.r===-1?'btn-primary':'btn-outline-secondary'}" id="unkBtn" title="주소에 시·도가 없거나 서울·경기·인천이 아닌 매장">지역 모름 ${unkN}곳 · ${won(unkV)}${F.r===-1?' ✕':''}</button>`:'';
+  if($('#unkBtn'))$('#unkBtn').onclick=()=>tog('r',-1);
+}
+function drawMonth(){
+  const a=agg('m',0,null,CMP);const W0=M-WIN;const ks=range(W0,M);
+  $('#swNow').style.background=valColor();
+  $('#monthNote').textContent='막대를 누르면 그달만 봐요'+(PART?` · * 마지막 달은 ${PART}일까지`+(D.part?', 작년도 같은 날까지':''):'');
+  const cats=ks.map(k=>{const[y,m]=D.months[k].split('-');const t=+m===1||k===W0?`${y.slice(2)}년 ${+m}월`:`${+m}월`;return k===M-1&&PART?t+'*':t});
+  const now=ks.map(k=>({value:a.m[k],itemStyle:{opacity:F.m==null||F.m===k?1:.3}}));
+  const prev=ks.map(k=>k-12>=0&&a.m[k-12]>0?a.m[k-12]:null);
+  chart('month').setOption({
+    animationDurationUpdate:450,
+    grid:{left:56,right:16,top:20,bottom:30},
+    tooltip:{...TIP,trigger:'axis',axisPointer:{type:'shadow',shadowStyle:{color:'rgba(28,107,74,.06)'}},formatter:ps=>{const i=ps[0].dataIndex,k=ks[i],v=a.m[k],p=prev[i];return `<b>${mText(D.months[k])}${k===M-1&&PART?` (${PART}일까지)`:''}</b><br>${valName()} ${won(v)}${p?`<br>작년 같은 달${k===M-1&&PART&&D.part?` 1~${PART}일`:''} ${won(p)} (${sgn(v/p-1)})`:''}`}},
+    xAxis:{type:'category',data:cats,axisTick:{show:false},axisLine:{lineStyle:{color:'#dce1e7'}},axisLabel:{color:'#5f6775',fontFamily:FONT}},
+    yAxis:{type:'value',axisLabel:{color:'#8a94a6',fontFamily:FONT,formatter:wonS},splitLine:{lineStyle:{color:'#eef1f4',type:'dashed'}}},
+    series:[
+      {type:'bar',data:now,barMaxWidth:46,itemStyle:{color:new echarts.graphic.LinearGradient(0,0,0,1,[{offset:0,color:valColor()},{offset:1,color:MEAS==='s'?'#5db48b':'#ee8580'}]),borderRadius:[8,8,0,0]},emphasis:{itemStyle:{color:MEAS==='s'?'#16704c':'#b83c38'}}},
+      {type:'line',data:prev,smooth:true,symbol:'circle',symbolSize:7,connectNulls:false,lineStyle:{color:GRAY,width:2,type:'dashed'},itemStyle:{color:'#fff',borderColor:GRAY,borderWidth:2},z:3}
+    ]},true);
+  const c=chart('month');c.off('click');c.getZr().off('click');
+  // 막대뿐 아니라 그 달 칸 어디를 눌러도 고름
+  c.getZr().on('click',e=>{const p=[e.offsetX,e.offsetY];if(!c.containPixel('grid',p))return;const i=c.convertFromPixel({seriesIndex:0},p)[0];if(i>=0&&i<ks.length)tog('m',ks[i])});
+}
+function listHtml(items,mx,dim){
+  if(!items.length)return '<div class="list-group-item text-secondary">없음</div>';
+  return items.map((d,k)=>`<button type="button" class="list-group-item list-group-item-action${F[dim]===d.i?' sel':F[dim]!=null?' dim':''}" data-i="${d.i}" aria-pressed="${F[dim]===d.i}">
+    <div class="row align-items-center g-3"><div class="col-auto"><span class="rank${k<3?' top':''}">${k+1}</span></div>
+    <div class="col text-truncate"><div class="d-flex justify-content-between gap-2"><span class="text-truncate fw-medium" title="${esc(d.n)}">${d.sw?`<span class="swatch" style="background:${d.sw}"></span>`:''}${esc(d.n)}</span><span class="fw-bold num text-nowrap">${won(d.v)}</span></div>
+    <div class="progress mt-1"><div class="progress-bar" style="width:${mx?Math.max(0,d.v)/mx*100:0}%;background:${d.c}"></div></div></div></div></button>`).join('');
+}
+function lists(){
+  const col=valColor();
+  const ap=agg('p');let it=D.products.map((n,i)=>({i,n,v:ap.p[i],c:n==='그 밖의 상품'?GRAY:col})).filter(d=>d.v>0||F.p===d.i).sort((x,y)=>(x.n==='그 밖의 상품')-(y.n==='그 밖의 상품')||y.v-x.v);
+  $('#prod').innerHTML=listHtml(it,max(it.map(d=>d.v)),'p');
+  const ad=agg('d');it=D.drivers.map((n,i)=>({i,n,v:ad.d[i],c:drvColor(i),sw:drvColor(i)})).filter(d=>d.v>0||F.d===d.i).sort((x,y)=>y.v-x.v);
+  $('#drv').innerHTML=listHtml(it,max(it.map(d=>d.v)),'d');
+  const av=agg('v');it=D.vendors.map((n,i)=>({i,n,v:av.v[i],c:'#5f6775'})).filter(d=>d.v>0||F.v===d.i).sort((x,y)=>y.v-x.v);
+  $('#ven').innerHTML=listHtml(it,max(it.map(d=>d.v)),'v');
+  document.querySelectorAll('#prod [data-i]').forEach(b=>b.onclick=()=>tog('p',+b.dataset.i));
+  document.querySelectorAll('#drv [data-i]').forEach(b=>b.onclick=()=>tog('d',+b.dataset.i));
+  document.querySelectorAll('#ven [data-i]').forEach(b=>b.onclick=()=>tog('v',+b.dataset.i));
+}
+function drawStores(){
+  const a=agg('s');const q=FIND.trim();
+  const val=i=>MEAS==='s'?a.s[i]:a.sr[i];
+  let L=range(0,NS).filter(i=>a.s[i]>0||a.sr[i]>0||F.s===i).sort((x,y)=>val(y)-val(x));
+  const rank=new Map(L.map((i,k)=>[i,k+1]));
+  if(q)L=L.filter(i=>ST[i].n.includes(q)||ST[i].c.includes(q));
+  const shown=L.slice(0,q?200:50);const mx=max(shown.map(val))||1;
+  $('#valHead').textContent=valName();
+  $('#storeNote').textContent=`줄을 누르면 그 매장만 봐요 · ${valName()} 많은 순 ${q?'찾은 '+L.length+'곳':'위 '+shown.length+'곳'} (모두 ${rank.size}곳)`;
+  const col=valColor();
+  $('#stores').innerHTML=shown.map(i=>{const s=ST[i],r=rank.get(i);const rg=s.ri>=0?REG[s.ri].sido+' '+REG[s.ri].name:'<span class="text-secondary">지역 모름</span>';
+    return `<tr data-i="${i}" tabindex="0" class="${F.s===i?'sel':''}"><td><span class="rank${r<=3?' top':''}">${r}</span></td><td class="fw-medium">${esc(s.n)}</td><td class="text-secondary num">${esc(s.c)}</td><td>${s.ri>=0?esc(rg):rg}</td><td><span class="swatch" style="background:${drvColor(s.d)}"></span>${esc(D.drivers[s.d])}</td><td><div class="progress"><div class="progress-bar" style="width:${val(i)/mx*100}%;background:${col}"></div></div></td><td class="text-end fw-bold num">${won(val(i))}</td><td class="text-end num text-secondary">${a.s[i]?pct(a.sr[i]/a.s[i]):'—'}</td></tr>`}).join('')
+    ||`<tr><td colspan="8" class="text-secondary">맞는 매장이 없어요</td></tr>`;
+  document.querySelectorAll('#stores tr[data-i]').forEach(r=>{r.onclick=()=>tog('s',+r.dataset.i);r.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();tog('s',+r.dataset.i)}}});
+}
+const setSeg=(id,k)=>document.querySelectorAll(`#${id} button`).forEach(b=>b.classList.toggle('active',b.dataset.k===k));
+$('#meas').onclick=e=>{const b=e.target.closest('button');if(!b)return;MEAS=b.dataset.k;setSeg('meas',MEAS);draw()};
+$('#win').onclick=e=>{const b=e.target.closest('button');if(!b)return;WIN=+b.dataset.k;if(F.m!=null&&F.m<M-WIN)F.m=null;setSeg('win',String(WIN));draw()};
+$('#find').oninput=e=>{FIND=e.target.value;drawStores()};
+// 확대·옮기기 : 휠·끌기는 ECharts가 처리, 상태만 기억해 다시 그릴 때 그대로 둠
+let roamT=0;
+chart('map').on('georoam',()=>{const g=chart('map').getOption().geo[0];const was=MAPV.zoom>=ZLABEL;MAPV.zoom=g.zoom;MAPV.center=g.center;
+  clearTimeout(roamT);if(was!==(MAPV.zoom>=ZLABEL))roamT=setTimeout(drawMap,120)});
+const zoomBy=f=>{MAPV.zoom=Math.min(ZMAX,Math.max(1,MAPV.zoom*f));if(MAPV.zoom===1)MAPV.center=null;drawMap()};
+$('#zIn').onclick=()=>zoomBy(1.6);$('#zOut').onclick=()=>zoomBy(1/1.6);
+$('#zReset').onclick=()=>{MAPV.zoom=1;MAPV.center=null;drawMap()};
+chart('map').on('click',p=>{if((p.seriesType==='map'||p.componentType==='geo')&&REGI.has(p.name))tog('r',REGI.get(p.name))});
+let raf=0;addEventListener('resize',()=>{cancelAnimationFrame(raf);raf=requestAnimationFrame(()=>Object.values(charts).forEach(c=>c.resize()))});
+
+/* 앱(WebView2)과 주고받기 : 준비되면 "ready", 앱이 자료(JSON 글)를 보냄 */
+const fail=msg=>{$('#wait').hidden=false;$('#app').hidden=true;$('#waitText').textContent=msg};
+fetch('capital.json').then(r=>r.json()).then(t=>{
+  prepGeo(t);
+  const wv=window.chrome&&window.chrome.webview;
+  if(wv){
+    wv.addEventListener('message',e=>{try{const m=typeof e.data==='string'?JSON.parse(e.data):e.data;if(m.type==='data')load(m.data);else if(m.type==='wait')fail(m.text)}catch(err){console.error(err);fail('자료를 그리지 못했어요. [판매박사에서 다시 읽기]를 눌러 주세요.')}});
+    wv.postMessage('ready');
+  }else{
+    fetch('payload.json').then(r=>r.json()).then(load).catch(()=>fail('자료 파일이 없어요(개발용 payload.json).'));
+  }
+}).catch(err=>{console.error(err);fail('지도를 읽지 못했어요.')});
+}
+</script>
+</body>
+</html>

@@ -30,9 +30,16 @@ public sealed class AppLog
         sb.Append(now.ToString("yyyy-MM-dd HH:mm:ss"))
           .Append("  [").Append(level.ToString().ToUpperInvariant()).Append("]  ")
           .Append(message);
+        // 예외는 안쪽 예외(InnerException)·여러 개 묶인 예외까지 모두 남긴다(2026-12-16, 예전엔 바깥 메시지·위치만).
+        // 이어지는 줄은 들여써서 문제 기록 화면이 앞 기록의 '자세히'로 붙인다.
         if (ex is not null)
-            sb.Append("\n    ").Append(ex.GetType().Name).Append(": ").Append(ex.Message)
-              .Append('\n').Append(ex.StackTrace);
+        {
+            sb.Append("\n    ").Append(ex.GetType().Name).Append(": ").Append(ex.Message);
+            string detail;
+            try { detail = ex.ToString(); } catch { detail = ex.StackTrace ?? ""; }
+            foreach (var l in detail.Split('\n'))
+                if (l.TrimEnd('\r').Length > 0) sb.Append("\n    ").Append(l.TrimEnd('\r'));
+        }
 
         var line = sb.ToString();
         try

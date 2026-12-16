@@ -105,6 +105,7 @@ internal sealed class OrderPrintPanel : UserControl
         _grid.AllowUserToResizeRows = false;
         _grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
         _grid.MultiSelect = false;
+        _grid.ShowCellToolTips = false;   // 표 기본 풍선 글이 안 사라지는 일이 많아 끔 (2026-12-16 사용자 요청)
         _grid.RowTemplate.Height = 48;
         // 칸 정렬 (2026-12-15) : 코스 이름은 제목·글 모두 왼쪽, 숫자 칸(매장 수·쪽 수)은 제목·글 모두 오른쪽으로 맞춤
         _grid.Columns.Add(new DataGridViewCheckBoxColumn { HeaderText = "출력", Width = 80, SortMode = DataGridViewColumnSortMode.NotSortable,
@@ -232,7 +233,10 @@ internal sealed class OrderPrintPanel : UserControl
         var d = Date;
         _dateText.Text = $"{d.Month}월 {d.Day}일 {DayText.Short(d.DayOfWeek)}요일";
         var all = _repo.GetAllCourses();
-        _dayCourses = all.Where(c => c.Day == d.DayOfWeek && c.StoreIds.Count > 0).ToList();
+        // 긴급 발주로 이 날짜에만 더한 매장을 코스 매장 뒤에 붙인다 (2026-12-16)
+        var extras = new OrderEntryRepository(_host.Db).GetExtraStores(d);
+        var plain = all.Where(c => c.Day == d.DayOfWeek && c.StoreIds.Count > 0).ToList();
+        _dayCourses = OrderExtra.Apply(plain, extras);
         _items = _repo.GetItems();
         int used = _items.Count(i => i.InUse);
 
@@ -242,10 +246,12 @@ internal sealed class OrderPrintPanel : UserControl
             .GroupBy(x => x).ToDictionary(g => g.Key, g => g.Count());
 
         _grid.Rows.Clear();
-        foreach (var c in _dayCourses)
+        for (int i = 0; i < _dayCourses.Count; i++)
         {
+            var c = _dayCourses[i];
             int pages = (c.StoreIds.Count + OrderSheetLayout.StoresPerPage - 1) / OrderSheetLayout.StoresPerPage;
-            _grid.Rows.Add(true, $"{c.Driver} {DayText.Short(c.Day)}요일 코스", $"{c.StoreIds.Count}곳", $"{pages}쪽");
+            int added = c.StoreIds.Count - plain[i].StoreIds.Count;
+            _grid.Rows.Add(true, $"{c.Driver} {DayText.Short(c.Day)}요일 코스", added > 0 ? $"{c.StoreIds.Count}곳 (긴급 +{added})" : $"{c.StoreIds.Count}곳", $"{pages}쪽");
         }
         _listTitle.Text = _dayCourses.Count == 0
             ? $"{DayText.Short(d.DayOfWeek)}요일 코스가 없어요 (코스 탭에서 만들 수 있어요)"

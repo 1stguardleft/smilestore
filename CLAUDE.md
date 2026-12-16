@@ -63,6 +63,11 @@ dotnet exec SmileStore.Tests/bin/Debug/net10.0-windows/SmileStore.Tests.dll
 - 판매박사 전표 넣기(2026-12-13, `requirement.txt` 8.7 · 구조는 `analysis.txt` 5.7): 발주서 출고·반품 → 판매박사 판매 전표. 판매박사 DB를 **고치는 유일한 기능**이 될 예정.
   2단계 넣기(2026-12-13 사용자 결정) : **서버 접속 중(비상 아님) + 설정 '전표 넣기' 켜짐일 때만** `PanSlipWriter`로 넣음(다시 읽어 미리 보기와 같을 때만 한 트랜잭션, 넣은 전표 `pan_slip_insert`·시도 `pan_slip_attempt`, 미리 보기 창 [전송 이력 보기]. 넣기 전 백업은 2026-12-13에 뺌 : 너무 큼). 지우기는 판매박사에서 직접(2026-12-13), 지운 매장은 다시 넣을 수 있음(두 번 넣기 판단은 판매박사 DB 실제 전표로).
   지금은 메인 PC에 만든 **시험용 복사본**을 서버 DB 경로로 두고 검증 중. 실제 DB에 넣는 것은 사용자가 판매박사 화면으로 확인한 뒤.
+- 세븐 매장 주소 넣기(2026-12-16, `requirement.txt` 8.2 · `analysis.txt` 7.2): 판매박사 DB를 고치는 **두 번째** 기능(거래처 주소1·2만).
+  화면 버튼 없이 일괄 작업 `스마일상회.exe --store-address [--apply]`(`Batch/StoreAddressCommand`). 세븐 홈페이지 지점찾기 주소를
+  이름으로 짝지어 넣음. 넣기 조건은 전표 넣기와 같음, 원래 주소는 `pan_addr_update`. 주소는 `PanStore.Address`로 읽음(화면 표시는 아직 없음).
+- 통계(2026-12-16, `requirement.txt` 10 · `plan.txt` 7): 왼쪽 메뉴 "통계" 묶음, 종합 대시보드(최근 24개월)·매장 순위(전체 기간 매장×달, 주요 매장 년·월별 추이). 판매박사 판매 전표 **읽기만**(`SalesStatsReader`),
+  화면은 WebView2 + `SmileStore.App/Stats/web/*.html`(틀 `Views/StatsWebView.cs`)(Tabler 디자인·ECharts 그래프·지도 exe에 넣음, 인터넷 안 씀). 지역은 거래처 주소1·2에서 시·도/시·군·구(`RegionKey`).
 - 자동이 안 될 때만 "넣는곳 엑셀" 대체(plan 3.3). 엑셀 직접 넣기를 기본 경로로 만들지 않는다.
   2026-12-06 사용자 요청으로 일정산 화면의 "자동으로 안 될 때 · 자료 직접 넣기" 링크는 없앰(읽기 코드는 남김). 오류 안내에 엑셀 직접 넣기를 권하지 않는다.
 - 판매박사 접속(2026-12-15 변경, `requirement.txt` 5.3 · `plan.txt` 3.2·11단계): **서버 접속이 기본**. 모든 화면은 작업 시작 때 `PanmaeGate.AcquireAsync`로

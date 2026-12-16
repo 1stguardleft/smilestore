@@ -40,6 +40,23 @@ public sealed class OrderEntrySheet
     public bool HasReturn(long storeId) => Cells.Any(kv => kv.Key.StoreId == storeId && kv.Value.Return is > 0);
 }
 
+/// <summary>긴급 발주로 그 날짜에만 더한 매장 (requirement 8.6, 2026-12-16).</summary>
+public static class OrderExtra
+{
+    /// <summary>코스 매장 뒤에 더한 매장을 붙인 코스. 이미 코스에 있는 매장은 다시 넣지 않는다.</summary>
+    public static CourseEntry Apply(CourseEntry course, IReadOnlyList<long>? extras)
+    {
+        if (extras is null || extras.Count == 0) return course;
+        var have = course.StoreIds.ToHashSet();
+        var add = extras.Where(have.Add).ToList();
+        return add.Count == 0 ? course : course with { StoreIds = course.StoreIds.Concat(add).ToList() };
+    }
+
+    /// <summary>그 날짜 코스들에 더한 매장을 붙인다 (extras = 기사 직원번호 → 매장들).</summary>
+    public static List<CourseEntry> Apply(IEnumerable<CourseEntry> courses, IReadOnlyDictionary<long, List<long>> extras) =>
+        courses.Select(c => Apply(c, extras.GetValueOrDefault(c.DriverId))).ToList();
+}
+
 /// <summary>발주서 작성 규칙 (requirement 8.6).</summary>
 public static class OrderFill
 {

@@ -294,6 +294,16 @@ public sealed class SmileDatabase
             updated_at TEXT    NOT NULL,
             PRIMARY KEY (ship_date, driver_id, store_id, item_name)
         );
+        -- 긴급 발주로 그 날짜 발주서에만 더한 매장 (2026-12-16 사용자 요청). 코스(course_store)는 바꾸지 않음.
+        -- 발주서에서는 코스 매장 뒤에 seq 순서로 붙음
+        CREATE TABLE IF NOT EXISTS order_extra_store (
+            ship_date  TEXT    NOT NULL,      -- 배송 날짜 yyyy-MM-dd
+            driver_id  INTEGER NOT NULL,      -- 코스 기사 직원번호
+            store_id   INTEGER NOT NULL,      -- 판매박사 GOGAEKCOUNT
+            seq        INTEGER NOT NULL,
+            updated_at TEXT    NOT NULL,
+            PRIMARY KEY (ship_date, driver_id, store_id)
+        );
         CREATE TABLE IF NOT EXISTS order_memo (
             ship_date  TEXT    NOT NULL,
             driver_id  INTEGER NOT NULL,
@@ -426,5 +436,21 @@ public sealed class SmileDatabase
             dev_mode      INTEGER NOT NULL DEFAULT 0
         );
         CREATE INDEX IF NOT EXISTS ix_pan_slip_attempt_at ON pan_slip_attempt (attempt_at);
+
+        -- 판매박사 매장 주소 넣기 (2026-12-16) : 바꾼 매장마다 한 줄. 원래 주소를 남겨 두어 되돌릴 수 있게
+        CREATE TABLE IF NOT EXISTS pan_addr_update (
+            id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            update_at   TEXT    NOT NULL,      -- yyyy-MM-dd HH:mm:ss
+            target      TEXT    NOT NULL,      -- 고친 판매박사 DB
+            store_id    INTEGER NOT NULL,      -- GOGAEKCOUNT
+            store_name  TEXT,
+            old_addr1   TEXT,
+            old_addr2   TEXT,
+            new_addr1   TEXT,
+            new_addr2   TEXT,
+            source      TEXT,                  -- 짝지은 세븐 홈페이지 지점 이름
+            dev_mode    INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS ix_pan_addr_update_store ON pan_addr_update (store_id);
         """;
 }

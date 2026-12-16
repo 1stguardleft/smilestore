@@ -30,6 +30,8 @@
 
   <ItemGroup>
     <EmbeddedResource Include="app.ico" LogicalName="SmileStore.App.app.ico" />
+    <!-- 통계 화면(WebView2)의 웹 파일 : 대시보드 html, Tabler(디자인)·ECharts(그래프)·topojson-client(인터넷 없이 쓰도록 같이 넣음), 서울·경기·인천 경계 지도 -->
+    <EmbeddedResource Include="Stats\web\*.html;Stats\web\*.js;Stats\web\*.json;Stats\web\*.css" LogicalName="stats/%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>
@@ -40,6 +42,7 @@
     <!-- 파트너포탈 자동 다운로드 (헤드리스 Edge) -->
     <PackageReference Include="AntdUI" Version="2.4.22" />
     <PackageReference Include="Microsoft.Playwright" Version="1.65.2" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
   </ItemGroup>
 
   <ItemGroup>

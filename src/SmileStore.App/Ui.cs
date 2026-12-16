@@ -149,6 +149,7 @@ internal static class Ui
     /// </summary>
     public static bool RunSafe(IWin32Window? owner, AppLog? log, string actionName, Action action)
     {
+        var watch = Diagnostics.AppWatch.BeginAction(actionName);   // 멈춤·오류 때 "하던 작업"으로 적힘
         try
         {
             action();
@@ -162,11 +163,12 @@ internal static class Ui
         catch (OperationCanceledException) { log?.Info($"[{actionName}] 사용자가 취소"); }
         catch (Exception ex)
         {
-            log?.Error($"[{actionName}] 오류", ex);
+            log?.Error($"[{actionName}] 오류" + Diagnostics.AppWatch.Context(), ex);
             Error(owner,
                 $"{actionName} 중 문제가 생겼어요.\n\n" +
                 "한 번 더 해 보고, 또 생기면 왼쪽 메뉴 [문제 기록] 화면을 사진 찍어 보내 주세요.");
         }
+        finally { Diagnostics.AppWatch.EndAction(actionName, watch); }
         return false;
     }
 
