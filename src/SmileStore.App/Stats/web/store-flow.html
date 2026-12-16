@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>매장 흐름</title>
+<!-- 디자인 : Tabler 1.0.0 (MIT), 그래프 : Apache ECharts 5.6.0 (Apache-2.0). 프로그램 안에 넣어 인터넷 없이 씀 -->
+<link rel="stylesheet" href="tabler.min.css">
+<style>
+:root{
+  --tblr-font-sans-serif:"Segoe UI","맑은 고딕","Malgun Gothic",system-ui,sans-serif;
+  --tblr-primary:#1c6b4a;--tblr-primary-rgb:28,107,74;--tblr-primary-darken:#165a3e;--tblr-primary-lt:#e8f3ed;
+  --tblr-body-font-size:.9167rem;   /* 14.7px = 왼쪽 메뉴 11pt */
+}
+body{background:#f4f5f3}
+html,body{overflow-x:hidden}
+.page-body{margin:0;padding:12px 14px 24px}
+.btn-primary,.btn-outline-primary.active,.btn-outline-primary:active{--tblr-btn-bg:#1c6b4a;--tblr-btn-border-color:#1c6b4a;--tblr-btn-hover-bg:#165a3e;--tblr-btn-hover-border-color:#165a3e;--tblr-btn-active-bg:#165a3e;--tblr-btn-active-border-color:#165a3e;--tblr-btn-color:#fff}
+.btn-outline-primary{--tblr-btn-color:#1c6b4a;--tblr-btn-border-color:#c9ddd2;--tblr-btn-hover-bg:#e8f3ed;--tblr-btn-hover-color:#1c6b4a;--tblr-btn-hover-border-color:#1c6b4a}
+.form-select:focus,.form-control:focus{border-color:#1c6b4a;box-shadow:0 0 0 .2rem rgba(28,107,74,.15)}
+.hero{background:linear-gradient(135deg,#14523a 0%,#1c6b4a 55%,#2a8a62 100%);color:#fff;border:0}
+.hero .stat-label{color:rgba(255,255,255,.72);font-size:.8125rem}
+.hero .stat-value{font-size:1.5rem;font-weight:800;letter-spacing:-.01em;line-height:1.2}
+.hero .stat-sub{color:rgba(255,255,255,.8);font-size:.8125rem}
+.hero .divider{border-left:1px solid rgba(255,255,255,.18)}
+.card{box-shadow:0 1px 2px rgba(16,24,40,.04),0 4px 16px rgba(16,24,40,.05);border-color:#e7eaee}
+.card-title{font-weight:700}
+.rank{width:1.75rem;height:1.75rem;border-radius:.5rem;display:inline-flex;align-items:center;justify-content:center;font-weight:700;font-size:.8125rem;background:#f1f3f5;color:#5f6775}
+.rank.top{background:#e8f3ed;color:#1c6b4a}
+.move{font-size:.8125rem;font-weight:700;white-space:nowrap}
+.up{color:#1f8a5f}.down{color:#d63939}.flat{color:#8a94a6}.new{color:#206bc4}
+.tbl-wrap{max-height:560px;overflow:auto}
+.tbl-wrap thead th{position:sticky;top:0;z-index:1;background:#f8fafc}
+#rank tbody tr{cursor:pointer}
+#rank tbody tr.sel td{background:#f3f9f5}
+.dot{display:inline-block;width:.7rem;height:.7rem;border-radius:50%;margin-right:.4rem;vertical-align:-.05rem;border:2px solid transparent}
+.dot.off{border-color:#c8cfd8;background:transparent}
+.spark{display:block}
+.num{font-variant-numeric:tabular-nums}
+.chips .chip{display:inline-flex;align-items:center;gap:.35rem}
+.yt td,.yt th{white-space:nowrap}
+.yt .cell{line-height:1.15}
+.yt .cell small{display:block;font-weight:700}
+.chart{width:100%}
+.hint{color:#8a94a6;font-size:.8125rem}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#1f2430;color:#fff;padding:.6rem 1rem;border-radius:.6rem;box-shadow:0 8px 24px rgba(0,0,0,.2);opacity:0;transition:opacity .2s;pointer-events:none;z-index:9}
+#toast.show{opacity:1}
+
+.badge-new{background:#e7f0fb;color:#206bc4}.badge-stop{background:#fdecec;color:#d63939}
+.ycard{cursor:pointer}
+.tbl-wrap{max-height:460px}
+.kpi-mini{font-size:.8125rem;color:#5f6775}
+</style>
+</head>
+<body>
+<div class="page-body">
+<div class="container-fluid px-0">
+
+  <div id="wait">
+    <div class="card hero mb-3"><div class="card-body p-4"><div class="stat-label mb-2">매장 흐름</div><div class="stat-value" id="waitText" style="font-size:1.4rem">판매박사 자료를 기다리는 중이에요...</div></div></div>
+    <div class="row row-cards placeholder-glow">
+      <div class="col-lg-6"><div class="card"><div class="card-body"><span class="placeholder col-12" style="height:360px"></span></div></div></div>
+      <div class="col-lg-6"><div class="card"><div class="card-body"><span class="placeholder col-12" style="height:360px"></span></div></div></div>
+    </div>
+  </div>
+
+  <div id="app" hidden>
+    <div class="d-flex flex-wrap gap-3 align-items-end mb-3">
+      <div>
+        <div class="hint mb-1">업체 구분</div>
+        <select class="form-select" id="ven" style="min-width:150px" aria-label="업체 구분"></select>
+      </div>
+      <div>
+        <div class="hint mb-1">기사</div>
+        <select class="form-select" id="drv" style="min-width:130px" aria-label="기사"></select>
+      </div>
+      <div>
+        <div class="hint mb-1">거래 멈춤으로 보는 기준</div>
+        <div class="btn-group" role="group" aria-label="거래 멈춤 기준" id="gap">
+          <button type="button" class="btn btn-outline-primary active" data-k="3">3개월 판매 없음</button>
+          <button type="button" class="btn btn-outline-primary" data-k="6">6개월</button>
+          <button type="button" class="btn btn-outline-primary" data-k="12">12개월</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card hero mb-3"><div class="card-body p-4"><div class="row g-3 align-items-center" id="hero"></div></div></div>
+
+    <div class="row row-cards mb-3">
+      <div class="col-xl-6">
+        <div class="card h-100"><div class="card-header"><h3 class="card-title">거래 중인 매장 수</h3>
+          <div class="card-actions btn-group" role="group" id="unit">
+            <button type="button" class="btn btn-sm btn-outline-primary active" data-k="y">해마다 (그해 말)</button>
+            <button type="button" class="btn btn-sm btn-outline-primary" data-k="m">달마다</button>
+          </div></div>
+          <div class="card-body"><div id="count" class="chart" style="height:330px"></div><div class="hint">점이나 막대를 누르면 그해 매장 목록이 아래에 나와요.</div></div></div>
+      </div>
+      <div class="col-xl-6">
+        <div class="card h-100"><div class="card-header"><h3 class="card-title">해마다 새로 시작 · 거래 멈춤</h3></div>
+          <div class="card-body"><div id="flow" class="chart" style="height:330px"></div><div class="hint">위 = 새로 시작, 아래 = 거래 멈춤, 선 = 늘어난 수(새로 시작 − 멈춤)</div></div></div>
+      </div>
+    </div>
+
+    <div class="card mb-3">
+      <div class="card-header"><h3 class="card-title" id="yTitle"></h3>
+        <div class="card-actions d-flex gap-2 align-items-center"><button class="btn btn-sm btn-outline-primary" id="prevY">‹ 앞 해</button><button class="btn btn-sm btn-outline-primary" id="nextY">뒤 해 ›</button></div></div>
+      <div class="card-body">
+        <div class="row g-3">
+          <div class="col-xl-6">
+            <div class="d-flex align-items-center mb-2"><span class="badge badge-new me-2" id="nNew"></span><span class="hint" id="nNewSub"></span></div>
+            <div class="tbl-wrap"><table class="table table-sm table-hover card-table mb-0"><thead><tr><th>매장</th><th>기사</th><th>지역</th><th>시작</th><th class="text-end">첫 3개월 월평균</th><th class="text-end">거래한 동안 매출</th></tr></thead><tbody id="tNew"></tbody></table></div>
+          </div>
+          <div class="col-xl-6">
+            <div class="d-flex align-items-center mb-2"><span class="badge badge-stop me-2" id="nStop"></span><span class="hint" id="nStopSub"></span></div>
+            <div class="tbl-wrap"><table class="table table-sm table-hover card-table mb-0"><thead><tr><th>매장</th><th>기사</th><th>마지막 판매</th><th class="text-end">거래 기간</th><th class="text-end">거래한 동안 매출</th><th>지금 구분</th></tr></thead><tbody id="tStop"></tbody></table></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card mb-3">
+      <div class="card-header"><h3 class="card-title">새 매장은 얼마나 파나요</h3><div class="card-actions hint">시작한 해별로, 거래를 시작한 뒤 몇 달째에 한 달 평균 얼마를 팔았는지</div></div>
+      <div class="card-body"><div id="cohort" class="chart" style="height:320px"></div></div>
+    </div>
+
+    <div class="hint" id="foot"></div>
+  </div>
+</div>
+</div>
+<div id="toast" role="status"></div>
+<script src="echarts.min.js"></script>
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const won=v=>{v=Math.round(v);const a=Math.abs(v);if(a>=1e8)return (v/1e8).toFixed(2).replace(/\.?0+$/,'')+'억 원';if(a>=1e4)return Math.round(v/1e4).toLocaleString('ko-KR')+'만 원';return v.toLocaleString('ko-KR')+' 원'};
+const wonS=v=>v>=1e8?(v/1e8).toFixed(1).replace(/\.0$/,'')+'억':v>=1e4?Math.round(v/1e4).toLocaleString('ko-KR')+'만':String(Math.round(v));
+const FONT='"Segoe UI","맑은 고딕","Malgun Gothic",sans-serif';
+const CAT=['#206bc4','#f59f00','#2fb344','#ae3ec9','#d63939','#17a2b8','#f76707','#74b816'];
+const NEWC='#206bc4',STOPC='#d63939',INK='#1f2430',GRID='#eef0f3';
+const TIP={backgroundColor:'#1f2430',borderWidth:0,textStyle:{color:'#fff',fontFamily:FONT,fontSize:13},extraCssText:'border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.18);padding:8px 12px;'};
+const AX={axisLabel:{fontFamily:FONT,color:'#5f6775'},axisLine:{lineStyle:{color:'#c8cfd8'}},splitLine:{lineStyle:{color:GRID}}};
+const mText=s=>{const[y,m]=s.split('-');return `${+y}년 ${+m}월`};
+const charts={};const chart=id=>charts[id]||(charts[id]=echarts.init($('#'+id),null,{renderer:'canvas'}));
+
+/* 자료 : S[s*M+m] = 판매. FIRST·LAST = 판매가 처음·마지막으로 있던 달 */
+let D,M=0,NS=0,S,FIRST,LAST,YOF=[],YEARS=[],LASTY=0,PART=0;
+const ST={ven:-1,drv:-1,gap:3,unit:'y',y:0};
+function load(d){
+  D=d;M=d.months.length;NS=d.stores.length;S=new Float64Array(NS*M);
+  for(const[s,m,v]of d.rows)S[s*M+m]+=v;
+  FIRST=new Int32Array(NS).fill(-1);LAST=new Int32Array(NS).fill(-1);
+  for(let s=0;s<NS;s++)for(let m=0;m<M;m++)if(S[s*M+m]>0){if(FIRST[s]<0)FIRST[s]=m;LAST[s]=m}
+  YOF=d.months.map(x=>+x.slice(0,4));YEARS=[...new Set(YOF)];LASTY=YEARS[YEARS.length-1];
+  PART=0;if(d.lastSlip&&d.lastSlip.slice(0,7)===d.months[M-1]){const[y,m,dd]=d.lastSlip.split('-').map(Number);if(dd<new Date(y,m,0).getDate())PART=dd}
+  $('#ven').innerHTML='<option value="-1">모두</option>'+d.vendors.map((v,i)=>`<option value="${i}">${esc(v)}</option>`).join('');
+  $('#drv').innerHTML='<option value="-1">모두</option>'+d.drivers.map((v,i)=>`<option value="${i}">${esc(v)}</option>`).join('');
+  ST.ven=-1;$('#ven').value='-1';   // 거래중지·이관 매장도 보아야 하므로 처음엔 모두
+  ST.y=LASTY;
+  $('#wait').hidden=true;$('#app').hidden=false;
+  $('#foot').textContent=`자료 : ${d.source} · ${mText(d.months[0])} ~ 마지막 전표 ${d.lastSlip??'없음'} · 판매박사 판매 전표에 판매가 처음 나온 달 = 시작, 마지막 판매 뒤 정한 개월 수 동안 판매가 없으면 = 거래 멈춤 · ${mText(d.months[0])}에 이미 거래하던 매장은 새로 시작에 세지 않음 · 기사·업체 구분·지역은 지금 거래처 정보 기준`;
+  drawAll();Object.values(charts).forEach(c=>c.resize());
+}
+const pass=s=>FIRST[s]>=0&&(ST.ven<0||D.stores[s].v===ST.ven)&&(ST.drv<0||D.stores[s].d===ST.drv);
+const stopped=s=>LAST[s]<=M-1-ST.gap;              // 마지막 판매 뒤 gap개월 판매 없음
+const isNew=s=>FIRST[s]>0;                          // 자료 첫 달부터 있던 매장은 새로 시작이 아님
+const activeAt=(s,m)=>FIRST[s]<=m&&(m<=LAST[s]||!stopped(s));
+const yEnd=y=>{let e=-1;for(let m=0;m<M;m++)if(YOF[m]===y)e=m;return e};
+const yText=y=>y===YEARS[0]&&!D.months[0].endsWith('-01')?`${y}년 (${+D.months[0].slice(5)}월부터)`:y===LASTY?`${y}년 (${mText(D.months[M-1]).replace(/^\d+년 /,'')}${PART?' '+PART+'일':''}까지)`:`${y}년`;
+const life=s=>{let t=0;for(let m=FIRST[s];m<=LAST[s];m++)t+=S[s*M+m];return t};
+const first3=s=>{let t=0,n=0;for(let m=FIRST[s];m<Math.min(M,FIRST[s]+3);m++){if(m===M-1&&PART)break;t+=S[s*M+m];n++}return n?t/n:null};
+function yearStats(){
+  return YEARS.map(y=>{const nw=[],st=[];let act=0;const e=yEnd(y);
+    for(let s=0;s<NS;s++){if(!pass(s))continue;
+      if(isNew(s)&&YOF[FIRST[s]]===y)nw.push(s);
+      if(stopped(s)&&YOF[LAST[s]]===y)st.push(s);
+      if(activeAt(s,e))act++}
+    return{y,nw,st,act}});
+}
+let YS=[];
+function drawAll(){YS=yearStats();drawHero();drawCount();drawFlow();drawYear();drawCohort()}
+
+function drawHero(){
+  const cur=YS[YS.length-1],prev=YS[YS.length-2];
+  let nowAct=0,lyAct=0;for(let s=0;s<NS;s++){if(!pass(s))continue;if(activeAt(s,M-1))nowAct++;if(M>12&&activeAt(s,M-13))lyAct++}
+  const net=cur.nw.length-cur.st.length;
+  const box=(label,val,sub,first)=>`<div class="col-6 col-lg-3 ${first?'':'divider'} ps-lg-4"><div class="stat-label">${label}</div><div class="stat-value num">${val}</div><div class="stat-sub">${sub}</div></div>`;
+  $('#hero').innerHTML=
+    box('지금 거래 중',`${nowAct}곳`,`작년 이맘때 ${lyAct}곳 (${nowAct-lyAct>=0?'+':''}${nowAct-lyAct})`,true)+
+    box(`${cur.y}년 새로 시작`,`${cur.nw.length}곳`,prev?`${prev.y}년 한 해 ${prev.nw.length}곳`:'')+
+    box(`${cur.y}년 거래 멈춤`,`${cur.st.length}곳`,prev?`${prev.y}년 한 해 ${prev.st.length}곳 · ${ST.gap}개월 판매 없으면 멈춤`:'')+
+    box(`${cur.y}년 늘어난 수`,`${net>=0?'+':''}${net}곳`,yText(cur.y));
+}
+
+function drawCount(){
+  const ch=chart('count');ch.off('click');
+  if(ST.unit==='y'){
+    ch.setOption({animationDuration:500,grid:{left:46,right:20,top:24,bottom:28},tooltip:{...TIP,trigger:'axis',formatter:p=>{const d=YS[p[0].dataIndex];return `<b>${yText(d.y)} 말</b><br>거래 중 ${d.act}곳<br>새로 시작 ${d.nw.length}곳 · 멈춤 ${d.st.length}곳`}},
+      xAxis:{type:'category',data:YS.map(d=>String(d.y)),...AX,axisTick:{show:false}},yAxis:{type:'value',...AX,minInterval:1},
+      series:[{type:'line',symbol:'circle',showSymbol:true,showAllSymbol:true,data:YS.map(d=>({value:d.act,symbolSize:d.y===ST.y?13:7,itemStyle:{color:d.y===ST.y?'#1c6b4a':'#fff',borderColor:'#1c6b4a',borderWidth:2}})),lineStyle:{color:'#1c6b4a',width:2.5},smooth:.2,
+        areaStyle:{color:new echarts.graphic.LinearGradient(0,0,0,1,[{offset:0,color:'rgba(28,107,74,.22)'},{offset:1,color:'rgba(28,107,74,0)'}])},
+        label:{show:true,position:'top',fontFamily:FONT,fontWeight:700,color:INK,formatter:p=>YS[p.dataIndex].y===ST.y||p.dataIndex===YS.length-1?p.value+'곳':''}}]},true);
+    ch.getZr().off('click');ch.getZr().on('click',e=>{const pt=[e.offsetX,e.offsetY];if(!ch.containPixel('grid',pt))return;const i=ch.convertFromPixel({seriesIndex:0},pt)[0];if(YS[i]){ST.y=YS[i].y;drawAll()}});
+  }else{
+    const vals=D.months.map((x,m)=>{let n=0;for(let s=0;s<NS;s++)if(pass(s)&&activeAt(s,m))n++;return n});
+    ch.setOption({animationDuration:500,grid:{left:46,right:20,top:24,bottom:60},tooltip:{...TIP,trigger:'axis',formatter:p=>`<b>${mText(D.months[p[0].dataIndex])}</b><br>거래 중 ${p[0].value}곳`},
+      xAxis:{type:'category',data:D.months.map(x=>x.replace('-','.')),...AX,axisTick:{show:false}},yAxis:{type:'value',...AX,minInterval:1},
+      dataZoom:[{type:'slider',start:Math.max(0,100-36/M*100),end:100,height:18,bottom:8,borderColor:'#e7eaee',fillerColor:'rgba(28,107,74,.12)',handleStyle:{color:'#1c6b4a'},textStyle:{fontFamily:FONT,color:'#5f6775'}}],
+      series:[{type:'line',data:vals,showSymbol:false,lineStyle:{color:'#1c6b4a',width:2.5},areaStyle:{color:'rgba(28,107,74,.12)'}}]},true);
+    ch.getZr().off('click');ch.getZr().on('click',e=>{const pt=[e.offsetX,e.offsetY];if(!ch.containPixel('grid',pt))return;const i=ch.convertFromPixel({seriesIndex:0},pt)[0];if(D.months[i]){ST.y=YOF[i];drawAll()}});
+  }
+}
+
+function drawFlow(){
+  const ch=chart('flow');
+  ch.setOption({animationDuration:500,grid:{left:46,right:20,top:24,bottom:28},
+    legend:{top:0,right:0,textStyle:{fontFamily:FONT,color:'#5f6775'},data:['새로 시작','거래 멈춤','늘어난 수']},
+    tooltip:{...TIP,trigger:'axis',axisPointer:{type:'shadow'},formatter:p=>{const d=YS[p[0].dataIndex];const n=d.nw.length-d.st.length;return `<b>${yText(d.y)}</b><br><span style="color:#7fb0ea">■</span> 새로 시작 ${d.nw.length}곳<br><span style="color:#f08c8c">■</span> 거래 멈춤 ${d.st.length}곳<br>늘어난 수 ${n>=0?'+':''}${n}곳<br><span style="opacity:.7">누르면 그해 매장 목록</span>`}},
+    xAxis:{type:'category',data:YS.map(d=>String(d.y)),...AX,axisTick:{show:false}},
+    yAxis:{type:'value',...AX,minInterval:1,axisLabel:{...AX.axisLabel,formatter:v=>Math.abs(v)}},
+    series:[
+      {name:'새로 시작',type:'bar',stack:'f',barMaxWidth:26,itemStyle:{color:NEWC},data:YS.map(d=>({value:d.nw.length,itemStyle:{color:NEWC,opacity:d.y===ST.y?1:.55,borderRadius:[5,5,0,0]}}))},
+      {name:'거래 멈춤',type:'bar',stack:'f',barMaxWidth:26,itemStyle:{color:STOPC},data:YS.map(d=>({value:-d.st.length,itemStyle:{color:STOPC,opacity:d.y===ST.y?1:.55,borderRadius:[0,0,5,5]}}))},
+      {name:'늘어난 수',type:'line',data:YS.map(d=>d.nw.length-d.st.length),symbolSize:6,lineStyle:{color:INK,width:2},itemStyle:{color:INK},z:5}]},true);
+  ch.off('click');ch.on('click',p=>{const d=YS[p.dataIndex];if(d){ST.y=d.y;drawAll()}});
+}
+
+function drawYear(){
+  const d=YS.find(x=>x.y===ST.y)||YS[YS.length-1];
+  $('#yTitle').textContent=`${yText(d.y)} 매장`;
+  $('#prevY').disabled=d.y<=YEARS[0];$('#nextY').disabled=d.y>=LASTY;
+  const reg=s=>D.stores[s].r||'지역 모름';
+  const nm=s=>`${esc(D.stores[s].n)}${D.stores[s].c?` <span class="hint">${esc(D.stores[s].c)}</span>`:''}`;
+  const nw=[...d.nw].sort((a,b)=>FIRST[a]-FIRST[b]||life(b)-life(a));
+  const st=[...d.st].sort((a,b)=>life(b)-life(a));
+  $('#nNew').textContent=`새로 시작 ${nw.length}곳`;
+  const avg3=nw.map(first3).filter(v=>v!=null);
+  $('#nNewSub').textContent=avg3.length?`첫 3개월 한 달 평균 ${won(avg3.reduce((a,b)=>a+b,0)/avg3.length)}`:'';
+  $('#tNew').innerHTML=nw.map(s=>`<tr><td>${nm(s)}</td><td>${esc(D.drivers[D.stores[s].d]??'')}</td><td>${esc(reg(s))}</td><td class="num">${mText(D.months[FIRST[s]]).replace(/^\d+년 /,'')}</td><td class="text-end num">${first3(s)==null?'—':wonS(first3(s))}</td><td class="text-end num">${won(life(s))}</td></tr>`).join('')||'<tr><td colspan="6" class="hint">없어요</td></tr>';
+  $('#nStop').textContent=`거래 멈춤 ${st.length}곳`;
+  $('#nStopSub').textContent=st.length?`이 매장들이 거래한 동안 매출 ${won(st.reduce((a,s)=>a+life(s),0))}`:'';
+  $('#tStop').innerHTML=st.map(s=>{const n=LAST[s]-FIRST[s]+1;return `<tr><td>${nm(s)}</td><td>${esc(D.drivers[D.stores[s].d]??'')}</td><td class="num">${mText(D.months[LAST[s]])}</td><td class="text-end num">${n>=12?Math.floor(n/12)+'년 '+(n%12?n%12+'개월':''):n+'개월'}</td><td class="text-end num">${won(life(s))}</td><td>${esc(D.vendors[D.stores[s].v]??'')}</td></tr>`}).join('')||'<tr><td colspan="6" class="hint">없어요</td></tr>';
+}
+
+/* 시작한 해별(최근 6해) : 시작 뒤 n달째 한 달 평균 판매 (그 달까지 온 매장만) */
+function drawCohort(){
+  const ys=YEARS.filter(y=>y>YEARS[0]).slice(-6);const N=24;
+  const series=ys.map((y,i)=>{const ss=[];for(let s=0;s<NS;s++)if(pass(s)&&isNew(s)&&YOF[FIRST[s]]===y)ss.push(s);
+    const data=[];for(let k=0;k<N;k++){let t=0,n=0;for(const s of ss){const m=FIRST[s]+k;if(m>=M||(m===M-1&&PART))continue;if(m>LAST[s]&&stopped(s))continue;t+=S[s*M+m];n++}data.push(n>=2?Math.round(t/n):null)}
+    return{name:`${y}년 시작 (${ss.length}곳)`,type:'line',data,connectNulls:false,showSymbol:false,smooth:.25,lineStyle:{width:y===ST.y?3.5:2,color:CAT[i%CAT.length]},itemStyle:{color:CAT[i%CAT.length]},emphasis:{focus:'series'}}});
+  chart('cohort').setOption({animationDuration:500,grid:{left:60,right:24,top:40,bottom:30},legend:{top:0,textStyle:{fontFamily:FONT,color:'#5f6775'}},
+    tooltip:{...TIP,trigger:'axis',formatter:p=>`<b>시작 뒤 ${p[0].dataIndex+1}달째</b>`+p.filter(x=>x.value!=null).map(x=>`<br>${x.marker}${esc(x.seriesName)} ${won(x.value)}`).join('')},
+    xAxis:{type:'category',data:Array.from({length:N},(_,k)=>`${k+1}달째`),...AX,axisTick:{show:false}},
+    yAxis:{type:'value',...AX,axisLabel:{...AX.axisLabel,formatter:wonS}},series},true);
+}
+
+const setSeg=(id,k)=>document.querySelectorAll(`#${id} button`).forEach(b=>b.classList.toggle('active',b.dataset.k===String(k)));
+const seg=(id,f)=>$('#'+id).onclick=e=>{const b=e.target.closest('button');if(!b)return;f(b.dataset.k);setSeg(id,b.dataset.k)};
+seg('gap',k=>{ST.gap=+k;drawAll()});
+seg('unit',k=>{ST.unit=k;drawCount()});
+$('#ven').onchange=e=>{ST.ven=+e.target.value;drawAll()};
+$('#drv').onchange=e=>{ST.drv=+e.target.value;drawAll()};
+$('#prevY').onclick=()=>{if(ST.y>YEARS[0]){ST.y--;drawAll()}};
+$('#nextY').onclick=()=>{if(ST.y<LASTY){ST.y++;drawAll()}};
+let raf=0;addEventListener('resize',()=>{cancelAnimationFrame(raf);raf=requestAnimationFrame(()=>Object.values(charts).forEach(c=>c.resize()))});
+
+/* 앱(WebView2)과 주고받기 */
+const fail=msg=>{$('#wait').hidden=false;$('#app').hidden=true;$('#waitText').textContent=msg};
+const wv=window.chrome&&window.chrome.webview;
+if(wv){
+  wv.addEventListener('message',e=>{try{const m=typeof e.data==='string'?JSON.parse(e.data):e.data;if(m.type==='data')load(m.data);else if(m.type==='wait')fail(m.text)}catch(err){console.error(err);fail('자료를 그리지 못했어요. [판매박사에서 다시 읽기]를 눌러 주세요.')}});
+  wv.postMessage('ready');
+}else{
+  fetch('rank-payload.json').then(r=>r.json()).then(load).catch(()=>fail('자료 파일이 없어요(개발용 rank-payload.json).'));
+}
+}
+</script>
+</body>
+</html>

@@ -60,6 +60,45 @@ public static partial class StoreAddressMatcher
 
     private static string Plain(string name) => SpaceRegex().Replace(name, "").ToLowerInvariant();
 
+    /// <summary>주소 한 줄이 판매박사 두 칸(각 100바이트)에 다 들어가는지.</summary>
+    public static bool Fits(string address)
+    {
+        var a = SpaceRegex().Replace(address, " ").Trim();
+        var (a1, a2) = Split(a);
+        return $"{a1} {a2}".Trim().Replace(" ", "") == a.Replace(" ", "");
+    }
+
+    /// <summary>
+    /// 매장 주소를 이 주소로 바꿀 때 넣을 내용 (매장 주소 화면, 2026-12-16). 두 칸으로 나누고, 지금 주소와 같거나 비었으면 null.
+    /// </summary>
+    public static PanAddressChange? ToChange(PanStore store, string address, string source)
+    {
+        var a = SpaceRegex().Replace(address, " ").Trim();
+        if (a.Length == 0) return null;
+        var (a1, a2) = Split(a);
+        if (Same(store.Addr1, a1) && Same(store.Addr2, a2)) return null;
+        return new PanAddressChange(store.Id, store.FullName, store.Addr1, store.Addr2, a1, a2, source);
+    }
+
+    /// <summary>
+    /// 홈페이지 지점 찾기 (매장 주소 화면의 직접 고치기 창) : 이름(NormName)이나 주소(띄어쓰기 뺌)에 찾는 말이 들어 있는 지점.
+    /// 이름이 찾는 말로 시작하는 곳 → 이름에 들어 있는 곳 → 주소에 들어 있는 곳 순, 많아도 max곳.
+    /// </summary>
+    public static IReadOnlyList<SevenBranch> Search(IReadOnlyList<SevenBranch> branches, string query, int max = 300)
+    {
+        var q = NormName(query);
+        var qa = query.Replace(" ", "");
+        if (q.Length == 0 && qa.Length == 0) return [];
+        return branches
+            .Select(b => (b, n: NormName(b.Name)))
+            .Select(x => (x.b, rank: q.Length > 0 && x.n.StartsWith(q, StringComparison.Ordinal) ? 0
+                                   : q.Length > 0 && x.n.Contains(q, StringComparison.Ordinal) ? 1
+                                   : qa.Length > 0 && x.b.Address.Replace(" ", "").Contains(qa, StringComparison.OrdinalIgnoreCase) ? 2 : 3))
+            .Where(x => x.rank < 3)
+            .OrderBy(x => x.rank).ThenBy(x => x.b.Name, StringComparer.CurrentCulture)
+            .Take(max).Select(x => x.b).ToList();
+    }
+
     /// <summary>후보를 하나 고른 뒤의 상태 (여러 곳 중 사용자가 고를 때).</summary>
     public static StoreAddressStatus StatusFor(PanStore store, SevenBranch pick) => Status(store, [pick]);
 

@@ -19,6 +19,12 @@ public sealed record StoreMonth(long StoreId, DateOnly Month, decimal Sales, dec
 /// 매장 순위 화면 자료 (2026-12-16 사용자 요청). FirstMonth ~ LastMonth 전체 기간의 매장 × 달 판매.
 /// PartDay·PrevPart = 마지막 달이 덜 찼을 때 작년 같은 달 1일 ~ PartDay일 매장별 판매(같은 날까지 비교용).
 /// </summary>
+/// <summary>기사·코스 화면 : 매장 한 곳의 하루 판매 (전표 기사별).</summary>
+public sealed record StoreDay(long StoreId, DateOnly Date, string Driver, decimal Sales, decimal Returns);
+
+/// <summary>기사·코스 화면 자료 : From ~ To(마지막 전표 날) 매장 × 날짜 판매.</summary>
+public sealed record StoreDaySource(IReadOnlyList<StatsStore> Stores, IReadOnlyList<StoreDay> Lines, DateOnly From, DateOnly To, DateOnly? LastSlip);
+
 public sealed record StoreTrendSource(IReadOnlyList<StatsStore> Stores, IReadOnlyList<StoreMonth> Lines,
                                       DateOnly FirstMonth, DateOnly LastMonth, DateOnly? LastSlip,
                                       int PartDay = 0, IReadOnlyList<StoreMonth>? PrevPart = null);
@@ -154,6 +160,74 @@ public sealed class SalesStatsReader
             _log?.Error($"매장 순위 자료 읽기 실패: {src.FullName}", ex);
             if (ex.Message.Contains("No free space", StringComparison.OrdinalIgnoreCase))
                 throw new PanmaeReadException("판매박사 자료를 읽는 데 필요한 디스크 공간이 모자라요.\nC: 드라이브 빈 공간을 늘린 뒤 다시 해 주세요.", ex);
+            throw new PanmaeReadException("판매박사 자료를 읽지 못했어요.\n" + _opt.OpenFailHint + $"({src.FullName})", ex);
+        }
+    }
+
+    /// <summary>
+    /// 기사·코스 화면 (2026-12-16 사용자 요청) : 마지막 전표 날까지 최근 weeks주 매장 × 날짜 × 전표 기사(DAMDANG_NAME) 판매 합계.
+    /// 판매 전표만(견적서·메모 제외). 상품은 합친다.
+    /// </summary>
+    public StoreDaySource ReadStoreDays(DateOnly today, int weeks = 12)
+    {
+        var src = _opt.Check();
+        try
+        {
+            using var conn = new FbConnection(PanmaeConnection.BuildConnectionString(_opt));
+            conn.Open();
+            using var tx = PanmaeConnection.BeginReadOnly(conn);
+            DateOnly? lastSlip = null;
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.Transaction = tx;
+                cmd.CommandText = "SELECT MAX(PANMAEDATE) FROM PANMAETOP WHERE PANMAEDATE < @to";
+                cmd.Parameters.Add("@to", FbDbType.TimeStamp).Value = today.AddDays(1).ToDateTime(TimeOnly.MinValue);
+                if (cmd.ExecuteScalar() is DateTime dt) lastSlip = DateOnly.FromDateTime(dt);
+            }
+            var end = lastSlip ?? today;
+            var from = end.AddDays(-(weeks * 7 - 1));
+            _log?.Info($"기사·코스 자료 읽기: {src.FullName}, {from:yyyy-MM-dd} ~ {end:yyyy-MM-dd}");
+            var stores = ReadStores(conn, tx);
+            var lines = new List<StoreDay>();
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.Transaction = tx;
+                cmd.CommandText = """
+                    SELECT T.GOGAEKCOUNT, P.PANMAEDATE,
+                           CAST(T.DAMDANG_NAME AS VARCHAR(50) CHARACTER SET OCTETS),
+                           CAST(T.JUNPU_GUBUN AS VARCHAR(20) CHARACTER SET OCTETS),
+                           SUM(CASE WHEN P.PANMAEPAY > 0 THEN P.PANMAEPAY ELSE 0 END),
+                           SUM(CASE WHEN P.PANMAEPAY < 0 THEN -P.PANMAEPAY ELSE 0 END)
+                      FROM PANMAE P
+                      JOIN PANMAETOP T ON T.JAEPUMPANMAETOPCOUNT = P.JAEPUMPANMAETOPCOUNT
+                     WHERE P.PANMAEDATE >= @from AND P.PANMAEDATE < @to
+                     GROUP BY 1, 2, 3, 4
+                    """;
+                cmd.Parameters.Add("@from", FbDbType.TimeStamp).Value = from.ToDateTime(TimeOnly.MinValue);
+                cmd.Parameters.Add("@to", FbDbType.TimeStamp).Value = end.AddDays(1).ToDateTime(TimeOnly.MinValue);
+                var map = new Dictionary<(long, DateOnly, string), StoreDay>();
+                using var r = cmd.ExecuteReader();
+                while (r.Read())
+                {
+                    if (r.IsDBNull(0) || r.IsDBNull(1)) continue;
+                    if (!KoreanText.Decode(r.GetValue(3)).Replace(" ", "").Contains("판매")) continue;   // 견적서·메모 전표 제외
+                    var sales = r.IsDBNull(4) ? 0m : Convert.ToDecimal(r.GetValue(4));
+                    var ret = r.IsDBNull(5) ? 0m : Convert.ToDecimal(r.GetValue(5));
+                    if (sales == 0 && ret == 0) continue;
+                    var key = (Convert.ToInt64(r.GetValue(0)), DateOnly.FromDateTime((DateTime)r.GetValue(1)), KoreanText.Decode(r.GetValue(2)).Trim());
+                    map[key] = map.TryGetValue(key, out var cur)
+                        ? cur with { Sales = cur.Sales + sales, Returns = cur.Returns + ret }
+                        : new StoreDay(key.Item1, key.Item2, key.Item3, sales, ret);
+                }
+                lines = map.Values.ToList();
+            }
+            tx.Commit();
+            _log?.Info($"기사·코스 자료: 거래처 {stores.Count}곳, 매장×날짜 {lines.Count}줄");
+            return new StoreDaySource(stores, lines, from, end, lastSlip);
+        }
+        catch (FbException ex)
+        {
+            _log?.Error($"기사·코스 자료 읽기 실패: {src.FullName}", ex);
             throw new PanmaeReadException("판매박사 자료를 읽지 못했어요.\n" + _opt.OpenFailHint + $"({src.FullName})", ex);
         }
     }

@@ -5,7 +5,7 @@ using SmileStore.Core.DailyClose;
 namespace SmileStore.App.Forms;
 
 // 판매박사 DB 가져오기는 별도 메뉴 없이 일정산 실행 때 자동으로 한다(DailyCloseView.EnsureLatestDb).
-public enum NavKey { Home, DailyClose, DailyCloseLookup, ProductBarcode, Settings, Log, StoreCourse, MonthClose, StatsDashboard, StatsStoreRank }
+public enum NavKey { Home, DailyClose, DailyCloseLookup, ProductBarcode, Settings, Log, StoreCourse, MonthClose, StatsDashboard, StatsStoreRank, StatsStoreFlow, StoreAddress, StatsDriverCourse }
 
 /// <summary>
 /// 셸 화면: 흰 사이드바(전체 메뉴) + 우측 콘텐츠 + 하단 모드 배너.
@@ -46,12 +46,15 @@ public sealed class MainForm : Form
     [
         new(NavKey.StatsDashboard, 0xE9D2, "종합 대시보드"),
         new(NavKey.StatsStoreRank, 0xE8CB, "매장 순위"),
+        new(NavKey.StatsStoreFlow, 0xE8AB, "매장 흐름"),
+        new(NavKey.StatsDriverCourse, 0xE806, "기사·코스"),
     ];
 
     // 관리 : 가끔 쓰는 것. 상품 바코드(포탈 입고 넣기용, requirement 5.8) · 설정 · 문제 기록(예전 "로그")
     private static readonly MenuDef[] Manage =
     [
         new(NavKey.ProductBarcode, 0xE8EC, "상품 바코드"),
+        new(NavKey.StoreAddress, 0xE707, "매장 주소"),   // 2026-12-16 : 세븐 홈페이지 주소로 맞추기 + 직접 고치기 (requirement 8.2)
         new(NavKey.Settings, 0xE713, "설정"),
         new(NavKey.Log, 0xE8A5, "문제 기록"),   // 문제가 생기면 사무원이 화면을 사진 찍어 개발자에게 전달하는 용도
     ];
@@ -275,6 +278,9 @@ public sealed class MainForm : Form
         NavKey.MonthClose => new MonthCloseView(_host),
         NavKey.StatsDashboard => StatsWebView.Dashboard(_host),
             NavKey.StatsStoreRank => StatsWebView.StoreRank(_host),
+            NavKey.StatsStoreFlow => StatsWebView.StoreFlow(_host),
+            NavKey.StatsDriverCourse => StatsWebView.DriverCourse(_host),
+        NavKey.StoreAddress => new StoreAddressView(_host),
         _ => throw new ArgumentOutOfRangeException(nameof(key), key, null),
     };
 

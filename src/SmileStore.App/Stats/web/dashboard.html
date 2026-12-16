@@ -10,7 +10,7 @@
 :root{
   --tblr-font-sans-serif:"Segoe UI","맑은 고딕","Malgun Gothic",system-ui,sans-serif;
   --tblr-primary:#1c6b4a;--tblr-primary-rgb:28,107,74;--tblr-primary-darken:#165a3e;--tblr-primary-lt:#e8f3ed;
-  --tblr-body-font-size:.9375rem;
+  --tblr-body-font-size:.9167rem;   /* 14.7px = 왼쪽 메뉴 11pt */
 }
 body{background:#f4f5f3}
 .page-body{margin:0;padding:12px 14px 24px}
@@ -275,7 +275,7 @@ function drawMap(){
     tooltip:{...TIP,trigger:'item',formatter:p=>{if(p.seriesType!=='map'&&p.componentType!=='geo')return '';const[s,...n]=p.name.split(' ');return `<b>${esc(s)} ${esc(n.join(' '))}</b><br>${valName()} ${p.value?won(p.value):'없음'}<br>매장 ${p.data?.count??0}곳`}},
     visualMap:{type:'continuous',min:0,max:mx,inRange:{color:MEAS==='s'?GREEN:['#fdecea','#f7b9b5','#ee8580','#d9534f','#a52d2a']},left:8,bottom:8,itemWidth:10,itemHeight:110,text:[wonS(mx),'0'],textStyle:{color:'#5f6775',fontFamily:FONT},formatter:v=>wonS(v),calculable:false,realtime:false},
     geo:{map:'capital',roam:true,zoom:MAPV.zoom,center:MAPV.center||undefined,scaleLimit:{min:1,max:ZMAX},aspectScale:0.79,
-      label:{show:MAPV.zoom>=ZLABEL,formatter:p=>p.name.split(' ').slice(1).join(' '),fontFamily:FONT,fontSize:11,color:'#1f2430',textBorderColor:'rgba(255,255,255,.9)',textBorderWidth:2},layoutCenter:['50%','50%'],layoutSize:'96%',selectedMode:false,itemStyle:{areaColor:'#eef1f4',borderColor:'#fff',borderWidth:1},
+      label:{show:MAPV.zoom>=ZLABEL,formatter:p=>p.name.split(' ').slice(1).join(' '),fontFamily:FONT,fontSize:11,color:'#1f2430',textBorderColor:'rgba(255,255,255,.9)',textBorderWidth:2},layoutCenter:['50%','50%'],layoutSize:'96%',selectedMode:false,itemStyle:{areaColor:'#eef1f4',borderColor:'rgba(31,36,48,.55)',borderWidth:1},
       emphasis:{label:{show:MAPV.zoom>=ZLABEL},itemStyle:{areaColor:'#f5c84c',borderColor:'#1f2430',borderWidth:1.5}},
       regions:F.r==null||F.r<0?[]:REG.map(r=>r.i===F.r?{name:r.key,itemStyle:{borderColor:'#1f2430',borderWidth:3,opacity:1}}:{name:r.key,itemStyle:{opacity:.35}})},
     series:[

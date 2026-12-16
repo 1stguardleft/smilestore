@@ -128,4 +128,38 @@ public class StatsTests
         Assert.Equal(16, part.GetProperty("day").GetInt32());
         Assert.Equal([1L, 120L, 0L], Assert.Single(part.GetProperty("rows").EnumerateArray()).EnumerateArray().Select(x => x.GetInt64()));
     }
+
+    [Fact]
+    public void 기사_코스_자료()
+    {
+        var stores = new[]
+        {
+            new StatsStore(1, "가매장점", "10001", "기사A", "세븐일레븐", "서울특별시 강남구 역삼동 1"),
+            new StatsStore(2, "나매장점", "10002", "기사B", "개인편의점", null),
+            new StatsStore(3, "다매장점", "10003", "기사A", "세븐일레븐", null),   // 코스에만 있고 판매 없음
+            new StatsStore(4, "라매장점", "10004", "", "세븐일레븐", null),        // 판매도 코스도 없음 → 빠짐
+        };
+        var from = new DateOnly(2026, 12, 1);
+        var lines = new[]
+        {
+            new StoreDay(1, new DateOnly(2026, 12, 7), "기사A", 1000m, 0m),
+            new StoreDay(2, new DateOnly(2026, 12, 8), "", 500m, 50m),
+            new StoreDay(1, new DateOnly(2026, 11, 30), "기사A", 9m, 0m),          // 기간 밖
+        };
+        var courses = new[] { new Core.Course.CourseEntry(7, "기사A", DayOfWeek.Monday, [3, 1, 99]) };
+        var json = DriverCoursePayload.Build(new StoreDaySource(stores, lines, from, new DateOnly(2026, 12, 14), new DateOnly(2026, 12, 14)), courses, "시험");
+        using var doc = JsonDocument.Parse(json);
+        var r = doc.RootElement;
+        Assert.Equal(14, r.GetProperty("days").GetInt32());
+        Assert.Equal(["기사A", "담당 없음"], r.GetProperty("drivers").EnumerateArray().Select(x => x.GetString()!));
+        Assert.Equal(["가매장점", "나매장점", "다매장점"], r.GetProperty("stores").EnumerateArray().Select(x => x.GetProperty("n").GetString()!));
+        Assert.Equal("서울 강남구", r.GetProperty("stores")[0].GetProperty("r").GetString());
+        var rows = r.GetProperty("rows").EnumerateArray().Select(x => x.EnumerateArray().Select(v => v.GetInt64()).ToArray()).ToList();
+        Assert.Equal(2, rows.Count);
+        Assert.Equal([0L, 6L, 0L, 1000L, 0L], rows[0]);
+        Assert.Equal([1L, 7L, 1L, 500L, 50L], rows[1]);
+        var c = Assert.Single(r.GetProperty("courses").EnumerateArray());
+        Assert.Equal(1, c.GetProperty("w").GetInt32());
+        Assert.Equal([2, 0], c.GetProperty("s").EnumerateArray().Select(x => x.GetInt32()));   // 순서 그대로, 없는 매장(99)은 뺌
+    }
 }

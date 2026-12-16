@@ -29,6 +29,22 @@ public sealed class StatsWebView : UserControl
         "store-rank.html", "처음부터 지금까지 매장별 판매를 읽어요. 잠시만 기다려 주세요.",
         (opt, log, today) => StoreTrendPayload.Build(new SalesStatsReader(opt, log).ReadStoreMonths(today), opt.Describe()));
 
+    /// <summary>통계 › 매장 흐름 (해마다 새로 시작·거래 멈춤 매장, 거래 중인 매장 수, 2026-12-16). 자료는 매장 순위와 같음.</summary>
+    public static StatsWebView StoreFlow(AppHost host) => new(host, "매장 흐름",
+        "해마다 새로 거래를 시작한 매장과 거래를 멈춘 매장, 거래 중인 매장 수를 봐요 (판매박사는 읽기만 해요)",
+        "store-flow.html", "처음부터 지금까지 매장별 판매를 읽어요. 잠시만 기다려 주세요.",
+        (opt, log, today) => StoreTrendPayload.Build(new SalesStatsReader(opt, log).ReadStoreMonths(today), opt.Describe()));
+
+    /// <summary>
+    /// 통계 › 기사·코스 (2026-12-16) : 최근 12주 기사·요일별 매출과 프로그램 코스(발주서 작성의 코스 순서)대로 본 매장 매출.
+    /// 판매박사 전표(전표 기사)는 읽기만, 코스는 이 프로그램 DB에서 읽는다.
+    /// </summary>
+    public static StatsWebView DriverCourse(AppHost host) => new(host, "기사·코스",
+        "기사마다 요일별 매출과, 코스 순서대로 매장 매출을 봐요 (최근 12주, 판매박사는 읽기만 해요)",
+        "driver-course.html", "최근 12주 판매 전표를 읽어요. 잠시만 기다려 주세요.",
+        (opt, log, today) => DriverCoursePayload.Build(new SalesStatsReader(opt, log).ReadStoreDays(today, 12),
+                                                       new SmileStore.Core.Storage.CourseRepository(host.Db).GetAllCourses(), opt.Describe()));
+
     private readonly string _title, _subtitle, _page, _busyText;
     private readonly Func<PanmaeDbOptions, SmileStore.Core.Logging.AppLog, DateOnly, string> _build;
     private const string Origin = "https://smilestore.stats/";
@@ -100,7 +116,22 @@ public sealed class StatsWebView : UserControl
         core.NewWindowRequested += (_, a) => a.Handled = true;
         core.WebMessageReceived += OnWebMessage;
         core.ProcessFailed += (_, a) => _host.Log.Warn($"{_title} 웹 화면 문제: {a.ProcessFailedKind} {a.Reason}");
+        // 글자 크기를 프로그램(왼쪽 메뉴)과 맞춤 (2026-12-16 사용자 요청) : 프로그램 글자는 화면 배율(125%·150%)에서도
+        // 커지지 않게 픽셀로 정해 두었으나(AppStyle.Font) 웹 화면은 배율만큼 커진다 → 웹 화면 배율을 그 반대로 둔다
+        FitZoom();
+        _web.ZoomFactorChanged += (_, _) => { if (!_fitting) FitZoom(); };   // Ctrl+휠 등으로 바뀌어도 되돌림
+        DpiChangedAfterParent += (_, _) => FitZoom();
         core.Navigate(Origin + _page);
+    }
+
+    private bool _fitting;
+    private void FitZoom()
+    {
+        double z = 96.0 / Math.Max(96, DeviceDpi);
+        if (Math.Abs(_web.ZoomFactor - z) < 0.001) return;
+        _fitting = true;
+        try { _web.ZoomFactor = z; }
+        finally { _fitting = false; }
     }
 
     /// <summary>exe 안에 넣어 둔 웹 파일(stats/이름)을 내준다. 없는 파일은 404.</summary>

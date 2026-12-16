@@ -116,4 +116,27 @@ public class StoreAddressTests
         Assert.True(KoreanText.ByteCount(a2) <= 100);
         Assert.Equal(longAddr, $"{a1} {a2}");
     }
+
+    [Fact]
+    public void 화면에서_직접_고치기()
+    {
+        // 바꿀 내용 : 같은 주소면 없음, 다르면 두 칸으로 나눠 원래 주소와 함께
+        var s = Store(7, "다라역점 58189", "서울특별시 마바구 다라1길 66 1층");
+        Assert.Null(StoreAddressMatcher.ToChange(s, "서울특별시  마바구 다라1길 66 1층 ", "직접 입력"));
+        Assert.Null(StoreAddressMatcher.ToChange(s, "  ", "직접 입력"));
+        var c = StoreAddressMatcher.ToChange(s, "서울특별시 마바구 다라2길 3", "다라역점");
+        Assert.NotNull(c);
+        Assert.Equal(("서울특별시 마바구 다라2길 3", "", "서울특별시 마바구 다라1길 66 1층", "다라역점"), (c!.NewAddr1, c.NewAddr2, c.OldAddr1, c.Source));
+        Assert.True(StoreAddressMatcher.Fits("서울특별시 마바구 다라2길 3"));
+        Assert.False(StoreAddressMatcher.Fits(string.Concat(Enumerable.Repeat("가나다라마바사아자차카", 12))));
+
+        // 지점 찾기 : 이름으로 시작 → 이름에 들어 있음 → 주소에 들어 있음
+        var branches = StoreAddressMatcher.Search(SevenBranchSite.Parse(Html), "");
+        Assert.Empty(branches);
+        var all = SevenBranchSite.Parse(Html);
+        var r = StoreAddressMatcher.Search(all, "다라");
+        Assert.Equal("다라역점", r[0].Name);
+        var byAddr = StoreAddressMatcher.Search(all, "중앙로 1");
+        Assert.Contains(byAddr, b => b.Name == "중앙점");
+    }
 }

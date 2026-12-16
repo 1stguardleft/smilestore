@@ -360,3 +360,6 @@
         * Core SalesStatsReader.ReadStoreMonths : 처음 전표 달 ~ 마지막 전표 달 매장 × 달 판매 합(상품 합침), 덜 찬 마지막 달의 작년 같은 달 같은 날까지
         * Core StoreTrendPayload : [매장, 달, 판매, 반품] 행 + part. 웹 화면 Stats\web\store-rank.html이 순위·추이·열지도·순위 경주를 계산해 그림
         * 확인 : 견본 자료로 화면·조건 바꾸기·8곳 제한·순위 경주 재생 확인(2026-12-16). 실제 DB 전체 기간 읽는 시간은 사무 PC에서 확인
+    > 매장 흐름(2026-12-16 사용자 요청, requirement 10.4)
+        * 자료·읽기는 매장 순위와 같음(StatsWebView.StoreFlow → ReadStoreMonths + StoreTrendPayload). 웹 화면 Stats\web\store-flow.html이 시작·멈춤·거래 중 매장 수를 계산
+        * 확인 : 견본 자료로 멈춤 기준·기사 거르기·해 고르기·달마다 보기 확인(2026-12-16)

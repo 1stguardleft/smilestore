@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>기사·코스</title>
+<!-- 디자인 : Tabler 1.0.0 (MIT), 그래프 : Apache ECharts 5.6.0 (Apache-2.0). 프로그램 안에 넣어 인터넷 없이 씀 -->
+<link rel="stylesheet" href="tabler.min.css">
+<style>
+:root{
+  --tblr-font-sans-serif:"Segoe UI","맑은 고딕","Malgun Gothic",system-ui,sans-serif;
+  --tblr-primary:#1c6b4a;--tblr-primary-rgb:28,107,74;--tblr-primary-darken:#165a3e;--tblr-primary-lt:#e8f3ed;
+  --tblr-body-font-size:.9167rem;   /* 14.7px = 왼쪽 메뉴 11pt */
+}
+body{background:#f4f5f3}
+html,body{overflow-x:hidden}
+.page-body{margin:0;padding:12px 14px 24px}
+.btn-primary,.btn-outline-primary.active,.btn-outline-primary:active{--tblr-btn-bg:#1c6b4a;--tblr-btn-border-color:#1c6b4a;--tblr-btn-hover-bg:#165a3e;--tblr-btn-hover-border-color:#165a3e;--tblr-btn-active-bg:#165a3e;--tblr-btn-active-border-color:#165a3e;--tblr-btn-color:#fff}
+.btn-outline-primary{--tblr-btn-color:#1c6b4a;--tblr-btn-border-color:#c9ddd2;--tblr-btn-hover-bg:#e8f3ed;--tblr-btn-hover-color:#1c6b4a;--tblr-btn-hover-border-color:#1c6b4a}
+.form-select:focus,.form-control:focus{border-color:#1c6b4a;box-shadow:0 0 0 .2rem rgba(28,107,74,.15)}
+.hero{background:linear-gradient(135deg,#14523a 0%,#1c6b4a 55%,#2a8a62 100%);color:#fff;border:0}
+.hero .stat-label{color:rgba(255,255,255,.72);font-size:.8125rem}
+.hero .stat-value{font-size:1.5rem;font-weight:800;letter-spacing:-.01em;line-height:1.2}
+.hero .stat-sub{color:rgba(255,255,255,.8);font-size:.8125rem}
+.hero .divider{border-left:1px solid rgba(255,255,255,.18)}
+.card{box-shadow:0 1px 2px rgba(16,24,40,.04),0 4px 16px rgba(16,24,40,.05);border-color:#e7eaee}
+.card-title{font-weight:700}
+.rank{width:1.75rem;height:1.75rem;border-radius:.5rem;display:inline-flex;align-items:center;justify-content:center;font-weight:700;font-size:.8125rem;background:#f1f3f5;color:#5f6775}
+.rank.top{background:#e8f3ed;color:#1c6b4a}
+.move{font-size:.8125rem;font-weight:700;white-space:nowrap}
+.up{color:#1f8a5f}.down{color:#d63939}.flat{color:#8a94a6}.new{color:#206bc4}
+.tbl-wrap{max-height:560px;overflow:auto}
+.tbl-wrap thead th{position:sticky;top:0;z-index:1;background:#f8fafc}
+#rank tbody tr{cursor:pointer}
+#rank tbody tr.sel td{background:#f3f9f5}
+.dot{display:inline-block;width:.7rem;height:.7rem;border-radius:50%;margin-right:.4rem;vertical-align:-.05rem;border:2px solid transparent}
+.dot.off{border-color:#c8cfd8;background:transparent}
+.spark{display:block}
+.num{font-variant-numeric:tabular-nums}
+.chips .chip{display:inline-flex;align-items:center;gap:.35rem}
+.yt td,.yt th{white-space:nowrap}
+.yt .cell{line-height:1.15}
+.yt .cell small{display:block;font-weight:700}
+.chart{width:100%}
+.hint{color:#8a94a6;font-size:.8125rem}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#1f2430;color:#fff;padding:.6rem 1rem;border-radius:.6rem;box-shadow:0 8px 24px rgba(0,0,0,.2);opacity:0;transition:opacity .2s;pointer-events:none;z-index:9}
+#toast.show{opacity:1}
+
+.kpi-mini{font-size:.8125rem;color:#5f6775}
+.dcard{cursor:pointer;transition:box-shadow .15s,border-color .15s}
+.dcard.on{border-color:var(--c);box-shadow:0 0 0 2px var(--c) inset,0 4px 16px rgba(16,24,40,.08)}
+.dcard .name{font-weight:800;font-size:1.05rem}
+.swatch{display:inline-block;width:.8rem;height:.8rem;border-radius:3px;margin-right:.45rem;vertical-align:-.05rem}
+.route{display:flex;flex-wrap:wrap;row-gap:18px;padding:6px 4px 2px}
+.stop{position:relative;flex:0 0 132px;text-align:center;cursor:pointer;padding-top:2px}
+.stop::before{content:"";position:absolute;top:17px;left:0;right:0;height:6px;background:var(--c);z-index:0}
+.stop.first::before{left:50%}.stop.last::before{right:50%}
+.stop .no{position:relative;z-index:1;display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:50%;background:#fff;border:4px solid var(--c);font-weight:800;font-size:.85rem;color:#1f2430;transition:transform .12s}
+.stop.none .no{border-color:#c8cfd8;color:#8a94a6}
+.stop.extra .no{border-style:dashed}
+.stop .nm{display:block;margin-top:4px;font-weight:700;font-size:.82rem;line-height:1.2;word-break:keep-all;padding:0 4px}
+.stop .amt{display:block;font-size:.78rem;color:#5f6775}
+.stop.hl .no,.stop:hover .no{transform:scale(1.18);background:var(--c);color:#fff}
+.stop.none.hl .no,.stop.none:hover .no{background:#c8cfd8}
+#ctbl tbody tr{cursor:default}
+#ctbl tbody tr.hl td{background:#f3f9f5}
+.muted-row td{color:#8a94a6}
+</style>
+</head>
+<body>
+<div class="page-body">
+<div class="container-fluid px-0">
+
+  <div id="wait">
+    <div class="card hero mb-3"><div class="card-body p-4"><div class="stat-label mb-2">기사·코스</div><div class="stat-value" id="waitText" style="font-size:1.4rem">판매박사 자료를 기다리는 중이에요...</div></div></div>
+    <div class="row row-cards placeholder-glow">
+      <div class="col-lg-6"><div class="card"><div class="card-body"><span class="placeholder col-12" style="height:360px"></span></div></div></div>
+      <div class="col-lg-6"><div class="card"><div class="card-body"><span class="placeholder col-12" style="height:360px"></span></div></div></div>
+    </div>
+  </div>
+
+  <div id="app" hidden>
+    <div class="d-flex flex-wrap gap-3 align-items-end mb-3">
+      <div>
+        <div class="hint mb-1">기간</div>
+        <div class="btn-group" role="group" aria-label="기간" id="wk">
+          <button type="button" class="btn btn-outline-primary" data-k="4">최근 4주</button>
+          <button type="button" class="btn btn-outline-primary active" data-k="8">8주</button>
+          <button type="button" class="btn btn-outline-primary" data-k="12">12주</button>
+        </div>
+      </div>
+      <div>
+        <div class="hint mb-1">보는 값</div>
+        <div class="btn-group" role="group" aria-label="보는 값" id="meas">
+          <button type="button" class="btn btn-outline-primary active" data-k="s">매출</button>
+          <button type="button" class="btn btn-outline-primary" data-k="r">반품</button>
+        </div>
+      </div>
+      <div class="ms-auto hint" id="period"></div>
+    </div>
+
+    <div class="card hero mb-3"><div class="card-body p-4"><div class="row g-3 align-items-center" id="hero"></div></div></div>
+
+    <div class="row row-cards mb-3" id="cards"></div>
+
+    <div class="row row-cards mb-3">
+      <div class="col-xl-7">
+        <div class="card h-100"><div class="card-header"><h3 class="card-title">주마다 기사별</h3><div class="card-actions hint">범례를 누르면 그 기사를 끄고 켜요</div></div>
+          <div class="card-body"><div id="weeks" class="chart" style="height:320px"></div></div></div>
+      </div>
+      <div class="col-xl-5">
+        <div class="card h-100"><div class="card-header"><h3 class="card-title">기사 × 요일 (배송한 날 하루 평균)</h3></div>
+          <div class="card-body"><div id="heat" class="chart" style="height:320px"></div><div class="hint">칸을 누르면 아래에 그 요일 코스가 나와요.</div></div></div>
+      </div>
+    </div>
+
+    <div class="card mb-3" id="courseCard">
+      <div class="card-header"><h3 class="card-title" id="cTitle"></h3>
+        <div class="card-actions d-flex gap-2 align-items-center"><span class="badge" id="cBadge"></span><button class="btn btn-sm btn-outline-primary" id="prevD">‹ 앞 요일</button><button class="btn btn-sm btn-outline-primary" id="nextD">뒤 요일 ›</button></div></div>
+      <div class="card-body">
+        <div class="row g-3 mb-3" id="cKpi"></div>
+        <div class="hint mb-1">노선도 : 코스 순서대로 이었어요. 회색 = 이 기간 이 요일에 배송이 없었던 매장, 점선 = 코스 밖으로 배송한 매장</div>
+        <div class="route mb-3" id="route"></div>
+        <div class="row g-3">
+          <div class="col-xl-6"><h4 class="mb-1">코스 순서대로 한 번 평균</h4><div id="cbar" class="chart" style="height:360px"></div></div>
+          <div class="col-xl-6"><h4 class="mb-1">지나는 지역</h4><div id="cmap" class="chart" style="height:360px"></div><div class="hint" id="mapNote">구·시 가운데를 코스 순서대로 이은 대략적인 길이에요(매장 정확한 위치는 아님).</div></div>
+        </div>
+        <div class="tbl-wrap mt-3"><table class="table table-sm card-table mb-0" id="ctbl"><thead><tr><th>순서</th><th>매장</th><th>지역</th><th class="text-end">배송한 날</th><th class="text-end">한 번 평균</th><th class="text-end">기간 합계</th><th class="text-end">반품률</th></tr></thead><tbody></tbody></table></div>
+      </div>
+    </div>
+
+    <div class="hint" id="foot"></div>
+  </div>
+</div>
+</div>
+<div id="toast" role="status"></div>
+<script src="echarts.min.js"></script>
+<script src="topojson-client.min.js"></script>
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const won=v=>{v=Math.round(v);const a=Math.abs(v);if(a>=1e8)return (v/1e8).toFixed(2).replace(/\.?0+$/,'')+'억 원';if(a>=1e4)return Math.round(v/1e4).toLocaleString('ko-KR')+'만 원';return v.toLocaleString('ko-KR')+' 원'};
+const wonS=v=>v>=1e8?(v/1e8).toFixed(1).replace(/\.0$/,'')+'억':v>=1e4?Math.round(v/1e4).toLocaleString('ko-KR')+'만':String(Math.round(v));
+const pct=v=>(v*100).toFixed(1).replace(/\.0$/,'')+'%';
+const FONT='"Segoe UI","맑은 고딕","Malgun Gothic",sans-serif';
+const CAT=['#206bc4','#f59f00','#2fb344','#ae3ec9','#d63939','#17a2b8','#f76707','#74b816'];
+const NOC='#8a94a6',INK='#1f2430',GRID='#eef0f3';
+const WDN='일월화수목금토';
+const TIP={backgroundColor:'#1f2430',borderWidth:0,textStyle:{color:'#fff',fontFamily:FONT,fontSize:13},extraCssText:'border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.18);padding:8px 12px;'};
+const AX={axisLabel:{fontFamily:FONT,color:'#5f6775'},axisLine:{lineStyle:{color:'#c8cfd8'}},splitLine:{lineStyle:{color:GRID}}};
+const charts={};const chart=id=>charts[id]||(charts[id]=echarts.init($('#'+id),null,{renderer:'canvas'}));
+const dcol=k=>D.drivers[k]==='담당 없음'?NOC:CAT[k%CAT.length];
+
+/* 지도 : 대시보드와 같은 서울·경기·인천 구·시. CEN = 구·시 가운데(가장 큰 조각 점들의 평균) */
+const CEN=new Map();
+function prepGeo(t){
+  const groups=new Map();
+  for(const g of t.objects.m.geometries){const k=g.properties.s+' '+g.properties.g;if(!groups.has(k))groups.set(k,[]);groups.get(k).push(g)}
+  const features=[];
+  for(const[k,arr]of groups){
+    const geom=arr.length>1?topojson.merge(t,arr):topojson.feature(t,arr[0]).geometry;
+    features.push({type:'Feature',properties:{name:k},geometry:geom});
+    const polys=geom.type==='MultiPolygon'?geom.coordinates:[geom.coordinates];
+    let best=null;for(const p of polys)if(!best||p[0].length>best[0].length)best=p;
+    if(best){let x=0,y=0;for(const[a,b]of best[0]){x+=a;y+=b}CEN.set(k,[x/best[0].length,y/best[0].length])}
+  }
+  echarts.registerMap('capital',{type:'FeatureCollection',features});
+}
+
+/* 자료 */
+let D,WD,FROM;
+const ST={wk:8,meas:'s',d:0,w:1};
+function load(d){
+  D=d;FROM=new Date(d.from+'T00:00:00');
+  WD=new Int8Array(d.days);for(let i=0;i<d.days;i++){const x=new Date(FROM);x.setDate(x.getDate()+i);WD[i]=x.getDay()}
+  $('#wait').hidden=true;$('#app').hidden=false;
+  // 처음 고를 코스 : 기간 안 매출이 가장 많은 (기사, 요일)
+  const tot=new Map();for(const[s,di,k,v]of d.rows){const key=k*7+WD[di];tot.set(key,(tot.get(key)||0)+v)}
+  let bk=-1,bv=-1;for(const[k,v]of tot)if(v>bv){bv=v;bk=k}
+  if(bk>=0){ST.d=Math.floor(bk/7);ST.w=bk%7}else if(d.courses.length){ST.d=d.courses[0].d;ST.w=d.courses[0].w}
+  $('#foot').textContent=`자료 : ${d.source} · 판매박사 판매 전표(전표에 적힌 기사) ${d.from} ~ ${d.to} · 코스는 발주서 작성의 코스 순서 · 한 번 평균 = 배송한 날 하루 평균`;
+  drawAll();Object.values(charts).forEach(c=>c.resize());
+}
+const startDi=()=>Math.max(0,D.days-ST.wk*7);
+const val=r=>ST.meas==='s'?r[3]:r[4];
+const dText=di=>{const x=new Date(FROM);x.setDate(x.getDate()+di);return `${x.getMonth()+1}/${x.getDate()}`};
+
+/* 기간 안 집계 : 기사×요일 합계·배송한 날, 매장×(기사,요일) */
+let AG;
+function aggregate(){
+  const s0=startDi(),NS=D.stores.length,ND=D.drivers.length;
+  const sum=new Float64Array(ND*7),days=Array.from({length:ND*7},()=>new Set()),stores=Array.from({length:ND*7},()=>new Set());
+  const allDays=new Set(),drvTot=new Float64Array(ND),drvDays=Array.from({length:ND},()=>new Set()),drvStores=Array.from({length:ND},()=>new Set());
+  const nWeeks=Math.ceil((D.days-s0)/7),week=new Float64Array(ND*nWeeks);
+  let total=0,sales=0,ret=0,visits=0;
+  for(const r of D.rows){const[s,di,k]=r;if(di<s0)continue;const v=val(r),w=WD[di];
+    sum[k*7+w]+=v;if(r[3]>0){days[k*7+w].add(di);stores[k*7+w].add(s);drvDays[k].add(di);drvStores[k].add(s);allDays.add(di);visits++}
+    drvTot[k]+=v;total+=v;sales+=r[3];ret+=r[4];week[k*nWeeks+Math.floor((di-s0)/7)]+=v}
+  AG={s0,sum,days,stores,allDays,drvTot,drvDays,drvStores,nWeeks,week,total,sales,ret,visits};
+}
+
+function drawAll(){aggregate();drawHero();drawCards();drawWeeks();drawHeat();drawCourse()}
+
+function drawHero(){
+  const n=AG.allDays.size;
+  $('#period').textContent=`${dText(AG.s0)} ~ ${dText(D.days-1)} (${ST.wk}주)`;
+  const cell=(l,v,sub,cls='')=>`<div class="col-6 col-lg-3 ${cls}"><div class="stat-label">${l}</div><div class="stat-value">${v}</div><div class="stat-sub">${sub}</div></div>`;
+  $('#hero').innerHTML=
+    cell(ST.meas==='s'?'기간 매출':'기간 반품',won(AG.total),ST.meas==='s'?`반품 ${won(AG.ret)} (${AG.sales?pct(AG.ret/AG.sales):'-'})`:`매출 ${won(AG.sales)}의 ${AG.sales?pct(AG.ret/AG.sales):'-'}`)+
+    cell('배송한 날 하루 평균',n?won(AG.total/n):'-',`배송한 날 ${n}일`,'divider')+
+    cell('하루 평균 배송 매장',n?(AG.visits/n).toFixed(1).replace(/\.0$/,'')+'곳':'-',`배송 ${AG.visits.toLocaleString('ko-KR')}번`,'divider')+
+    cell('한 번 배송 평균',AG.visits?won(AG.total/AG.visits):'-','매장 한 곳에 한 번 갈 때','divider');
+}
+
+/* 기사 카드 : 요일 막대를 누르면 그 코스 */
+const WORK=[1,2,3,4,5,6,0];
+const usedW=()=>WORK.filter(w=>w!==0||D.drivers.some((_,k)=>AG.days[k*7+w].size>0)||D.courses.some(c=>c.w===0));
+function drawCards(){
+  const ks=D.drivers.map((_,k)=>k).filter(k=>AG.drvDays[k].size>0||D.courses.some(c=>c.d===k));
+  Object.keys(charts).filter(id=>id.startsWith('dc')).forEach(id=>{charts[id].dispose();delete charts[id]});
+  const colCls=ks.length<=4?`col-sm-6 col-xl-${12/Math.max(ks.length,1)|0}`:'col-sm-6 col-xl-3';
+  $('#cards').innerHTML=ks.map(k=>{const n=AG.drvDays[k].size;
+    return `<div class="${colCls}"><div class="card dcard${k===ST.d?' on':''}" style="--c:${dcol(k)}" data-k="${k}"><div class="card-body pb-1">
+      <div class="d-flex align-items-baseline"><span class="swatch" style="background:${dcol(k)}"></span><span class="name">${esc(D.drivers[k])}</span><span class="ms-auto hint">매장 ${AG.drvStores[k].size}곳</span></div>
+      <div class="d-flex gap-3 mt-1"><div><div class="hint">기간</div><b class="num">${won(AG.drvTot[k])}</b></div><div><div class="hint">배송한 날 하루 평균</div><b class="num">${n?won(AG.drvTot[k]/n):'-'}</b></div></div>
+      <div id="dc${k}" style="height:120px"></div></div></div></div>`}).join('');
+  const W=usedW();
+  for(const k of ks){
+    const data=W.map(w=>{const n=AG.days[k*7+w].size;return{value:n?AG.sum[k*7+w]/n:0,n,w,itemStyle:{color:k===ST.d&&w===ST.w?dcol(k):dcol(k)+'66',borderRadius:[4,4,0,0]}}});
+    const c=chart('dc'+k);
+    c.setOption({animationDuration:300,grid:{left:4,right:4,top:8,bottom:22},tooltip:{...TIP,trigger:'item',formatter:p=>`<b>${esc(D.drivers[k])} · ${WDN[p.data.w]}요일</b><br>배송한 날 ${p.data.n}일<br>하루 평균 ${won(p.data.value)}<br><span style="opacity:.7">누르면 아래에 코스</span>`},
+      xAxis:{type:'category',data:W.map(w=>WDN[w]),...AX,axisTick:{show:false},axisLabel:{...AX.axisLabel,fontWeight:700}},yAxis:{type:'value',show:false},
+      series:[{type:'bar',data,barMaxWidth:26}]});
+    c.on('click',p=>pick(k,p.data.w));
+  }
+  document.querySelectorAll('.dcard').forEach(el=>el.onclick=e=>{if(e.target.closest('canvas'))return;const k=+el.dataset.k;
+    let bw=ST.w,bv=-1;for(const w of W){const v=AG.sum[k*7+w];if(v>bv){bv=v;bw=w}}pick(k,bw)});
+}
+function pick(k,w){ST.d=k;ST.w=w;drawCards();drawHeat();drawCourse();$('#courseCard').scrollIntoView({behavior:'smooth',block:'start'})}
+
+function drawWeeks(){
+  const ks=D.drivers.map((_,k)=>k).filter(k=>AG.drvTot[k]>0);
+  const labels=Array.from({length:AG.nWeeks},(_,i)=>{const a=AG.s0+i*7,b=Math.min(D.days-1,a+6);return `${dText(a)}~${dText(b)}`});
+  const part=(D.days-AG.s0)%7;
+  chart('weeks').setOption({animationDuration:300,legend:{top:0,textStyle:{fontFamily:FONT}},grid:{left:56,right:12,top:36,bottom:28},
+    tooltip:{...TIP,trigger:'axis',axisPointer:{type:'shadow'},valueFormatter:v=>won(v)},
+    xAxis:{type:'category',data:labels,...AX,axisTick:{show:false}},yAxis:{type:'value',...AX,axisLabel:{...AX.axisLabel,formatter:wonS}},
+    series:ks.map(k=>({name:D.drivers[k],type:'bar',stack:'a',itemStyle:{color:dcol(k),borderColor:'#fff',borderWidth:1},barMaxWidth:46,
+      data:Array.from({length:AG.nWeeks},(_,i)=>AG.week[k*AG.nWeeks+i])}))},true);
+}
+
+function drawHeat(){
+  const ks=D.drivers.map((_,k)=>k).filter(k=>AG.drvDays[k].size>0);const W=usedW();
+  const data=[];let mx=1;
+  ks.forEach((k,y)=>W.forEach((w,x)=>{const n=AG.days[k*7+w].size,v=n?AG.sum[k*7+w]/n:0;mx=Math.max(mx,v);data.push({value:[x,y,v],n,k,w,itemStyle:k===ST.d&&w===ST.w?{borderColor:INK,borderWidth:3}:{borderColor:'#fff',borderWidth:2}})}));
+  chart('heat').setOption({animationDuration:300,grid:{left:80,right:12,top:8,bottom:60},
+    tooltip:{...TIP,formatter:p=>`<b>${esc(D.drivers[p.data.k])} · ${WDN[p.data.w]}요일</b><br>배송한 날 ${p.data.n}일<br>하루 평균 ${won(p.value[2])}`},
+    xAxis:{type:'category',data:W.map(w=>WDN[w]+'요일'),...AX,splitArea:{show:false},axisTick:{show:false}},
+    yAxis:{type:'category',data:ks.map(k=>D.drivers[k]),...AX,inverse:true,axisTick:{show:false}},
+    visualMap:{min:0,max:mx,show:true,orient:'horizontal',left:'center',bottom:0,itemWidth:12,itemHeight:120,text:[wonS(mx),'0'],textStyle:{fontFamily:FONT,color:'#5f6775'},
+      inRange:{color:ST.meas==='s'?['#f4f8f6','#c3e5d3','#5db48b','#1c6b4a','#0f4730']:['#fdf3f2','#f7b9b5','#d9534f','#a52d2a']},calculable:false},
+    series:[{type:'heatmap',data,label:{show:true,fontFamily:FONT,fontSize:11,formatter:p=>p.value[2]?wonS(p.value[2]):'',color:INK}}]},true);
+  chart('heat').off('click');chart('heat').on('click',p=>pick(p.data.k,p.data.w));
+}
+
+/* 고른 코스 */
+function drawCourse(){
+  const k=ST.d,w=ST.w,col=dcol(k),s0=AG.s0;
+  const course=D.courses.find(c=>c.d===k&&c.w===w);
+  const daysK=AG.days[k*7+w];const N=daysK.size;
+  // 매장마다 : 이 요일(기간 안) 배송한 날·합계·반품 (어느 기사 전표든)
+  const per=new Map();const get=s=>per.get(s)||(per.set(s,{s,days:new Set(),v:0,sales:0,ret:0,byK:false}),per.get(s));
+  for(const r of D.rows){const[s,di,kk]=r;if(di<s0||WD[di]!==w)continue;
+    const inCourse=course&&course.s.includes(s);if(!inCourse&&kk!==k)continue;
+    const o=get(s);if(r[3]>0)o.days.add(di);o.v+=val(r);o.sales+=r[3];o.ret+=r[4];if(kk===k)o.byK=true}
+  const seq=course?course.s:[...per.values()].filter(o=>o.byK).sort((a,b)=>b.v-a.v).map(o=>o.s);
+  const inSet=new Set(seq);
+  const extra=course?[...per.values()].filter(o=>o.byK&&!inSet.has(o.s)&&o.days.size>0).sort((a,b)=>b.days.size-a.days.size||b.v-a.v).map(o=>o.s):[];
+  const st=s=>per.get(s)||{s,days:new Set(),v:0,sales:0,ret:0};
+  const one=o=>o.days.size?o.v/o.days.size:0;
+
+  $('#cTitle').innerHTML=`<span class="swatch" style="background:${col}"></span>${esc(D.drivers[k])} · ${WDN[w]}요일 코스`;
+  const b=$('#cBadge');b.textContent=course?`프로그램 코스 ${course.s.length}곳`:'프로그램에 코스 없음 · 전표로 본 매장';b.className='badge '+(course?'bg-green-lt':'bg-yellow-lt');
+  const delivered=seq.filter(s=>st(s).days.size>0).length;
+  const sumV=seq.reduce((a,s)=>a+st(s).v,0)+extra.reduce((a,s)=>a+st(s).v,0);
+  const kpi=(l,v,sub)=>`<div class="col-6 col-lg-3"><div class="hint">${l}</div><div class="h2 mb-0 num">${v}</div><div class="kpi-mini hint">${sub}</div></div>`;
+  $('#cKpi').innerHTML=kpi(`${WDN[w]}요일 배송한 날`,`${N}일`,`최근 ${ST.wk}주 중`)+kpi('하루 평균',N?won(sumV/N):'-',ST.meas==='s'?'이 코스 매장 매출 합계 ÷ 배송한 날':'반품 합계 ÷ 배송한 날')+
+    kpi('코스 매장 중 배송한 곳',course?`${delivered} / ${seq.length}곳`:`${seq.length}곳`,course?'이 기간 이 요일에 한 번이라도':'전표로 본 매장')+
+    kpi('코스 밖 배송',`${extra.length}곳`,course?'코스에 없는데 이 기사가 이 요일에 배송':'-');
+
+  // 노선도
+  const all=[...seq.map(s=>({s,extra:false})),...extra.map(s=>({s,extra:true}))];
+  $('#route').style.setProperty('--c',col);
+  $('#route').innerHTML=all.length?all.map((x,i)=>{const o=st(x.s);const none=o.days.size===0;
+    return `<div class="stop${i===0?' first':''}${i===all.length-1?' last':''}${none?' none':''}${x.extra?' extra':''}" data-s="${x.s}" style="--c:${none?'#c8cfd8':col}" title="${esc(D.stores[x.s].n)}">
+      <span class="no">${x.extra?'+':i+1}</span><span class="nm">${esc(D.stores[x.s].n)}</span><span class="amt">${none?'배송 없음':wonS(one(o))+' · '+o.days.size+'번'}</span></div>`}).join('')
+    :'<div class="hint p-3">이 기간 이 요일에는 이 기사의 배송이 없어요.</div>';
+
+  // 막대 (코스 순서)
+  const names=all.map((x,i)=>`${x.extra?'+':i+1}. ${D.stores[x.s].n}`);
+  chart('cbar').setOption({animationDuration:300,grid:{left:8,right:64,top:6,bottom:6,containLabel:true},
+    tooltip:{...TIP,trigger:'item',formatter:p=>{const x=all[p.dataIndex],o=st(x.s);return `<b>${esc(names[p.dataIndex])}</b>${x.extra?' (코스 밖)':''}<br>배송한 날 ${o.days.size}${N?' / '+N:''}일<br>한 번 평균 ${won(one(o))}<br>기간 합계 ${won(o.v)}`}},
+    xAxis:{type:'value',...AX,axisLabel:{...AX.axisLabel,formatter:wonS}},
+    yAxis:{type:'category',data:names,inverse:true,...AX,axisTick:{show:false},axisLabel:{...AX.axisLabel,width:150,overflow:'truncate'}},
+    series:[{type:'bar',barMaxWidth:16,data:all.map(x=>{const o=st(x.s);return{value:one(o),itemStyle:{color:o.days.size?(x.extra?col+'88':col):'#c8cfd8',borderRadius:[0,4,4,0]}}}),
+      label:{show:true,position:'right',fontFamily:FONT,fontSize:11,color:'#5f6775',formatter:p=>p.value?wonS(p.value):''}}]},true);
+  $('#cbar').style.height=Math.max(220,all.length*24+20)+'px';charts.cbar.resize();
+
+  // 지도 : 지나는 구·시
+  const regs=[];const cnt=new Map();let unknown=0;
+  for(const x of all){const r=D.stores[x.s].r;if(!r||!CEN.has(r)){unknown++;continue}cnt.set(r,(cnt.get(r)||0)+1);if(!x.extra&&regs[regs.length-1]!==r)regs.push(r)}
+  const pts=regs.map(r=>CEN.get(r));
+  const keys=[...cnt.keys()];
+  let bc=null;if(keys.length){const xs=keys.map(r=>CEN.get(r)[0]),ys=keys.map(r=>CEN.get(r)[1]);const pad=.12;bc=[[Math.min(...xs)-pad,Math.max(...ys)+pad*.8],[Math.max(...xs)+pad,Math.min(...ys)-pad*.8]]}
+  $('#mapNote').textContent=(keys.length?'구·시 가운데를 코스 순서대로 이은 대략적인 길이에요(매장 정확한 위치는 아님).':'지역을 아는 매장이 없어 지도에 표시할 수 없어요.')+(unknown?` 지역 모름 ${unknown}곳은 빠졌어요(관리 › 매장 주소에서 넣을 수 있어요).`:'');
+  chart('cmap').setOption({animationDuration:300,
+    tooltip:{...TIP,trigger:'item',formatter:p=>p.seriesType==='scatter'?`<b>${esc(p.data.name)}</b><br>이 코스 매장 ${p.data.c}곳`:p.name?esc(p.name):''},
+    geo:{map:'capital',roam:true,scaleLimit:{min:.8,max:12},...(bc?{boundingCoords:bc}:{layoutCenter:['50%','50%'],layoutSize:'95%'}),
+      itemStyle:{areaColor:'#f1f3f5',borderColor:'rgba(31,36,48,.45)',borderWidth:.8},emphasis:{disabled:true},selectedMode:false,
+      label:{show:false},regions:keys.map(r=>({name:r,itemStyle:{areaColor:col+'33',borderColor:col,borderWidth:1.5},label:{show:true,formatter:r.split(' ').slice(1).join(' '),fontFamily:FONT,fontSize:11,color:INK}}))},
+    series:[
+      {type:'lines',coordinateSystem:'geo',polyline:true,data:pts.length>1?[{coords:pts}]:[],lineStyle:{color:col,width:4,opacity:.85},effect:{show:true,period:6,symbol:'arrow',symbolSize:9,color:col,trailLength:0},z:3},
+      {type:'scatter',coordinateSystem:'geo',z:4,data:keys.map(r=>({name:r,c:cnt.get(r),value:[...CEN.get(r),cnt.get(r)]})),symbolSize:v=>10+Math.sqrt(v[2])*7,
+        itemStyle:{color:'#fff',borderColor:col,borderWidth:3},label:{show:true,formatter:p=>p.data.c,fontFamily:FONT,fontWeight:800,fontSize:11,color:INK}}]},true);
+
+  // 표
+  $('#ctbl tbody').innerHTML=all.map((x,i)=>{const o=st(x.s);const none=o.days.size===0;
+    return `<tr data-s="${x.s}" class="${none?'muted-row':''}"><td><span class="rank${x.extra?'':' top'}">${x.extra?'+':i+1}</span></td><td>${esc(D.stores[x.s].n)}${x.extra?' <span class="badge bg-yellow-lt ms-1">코스 밖</span>':''}</td>
+      <td>${esc(D.stores[x.s].r?D.stores[x.s].r:'지역 모름')}</td><td class="text-end num">${o.days.size}${N?' / '+N:''}일</td><td class="text-end num">${none?'-':won(one(o))}</td>
+      <td class="text-end num">${won(o.v)}</td><td class="text-end num">${o.sales?pct(o.ret/o.sales):'-'}</td></tr>`}).join('');
+
+  // 노선도 ↔ 표 ↔ 막대 함께 표시
+  const hl=s=>{document.querySelectorAll('#route .stop').forEach(e=>e.classList.toggle('hl',+e.dataset.s===s));document.querySelectorAll('#ctbl tbody tr').forEach(e=>e.classList.toggle('hl',+e.dataset.s===s));
+    const i=all.findIndex(x=>x.s===s);charts.cbar.dispatchAction({type:'downplay',seriesIndex:0});if(i>=0)charts.cbar.dispatchAction({type:'highlight',seriesIndex:0,dataIndex:i})};
+  document.querySelectorAll('#route .stop,#ctbl tbody tr').forEach(e=>{e.onmouseenter=()=>hl(+e.dataset.s);e.onmouseleave=()=>hl(-1)});
+}
+
+const setSeg=(id,k)=>document.querySelectorAll(`#${id} button`).forEach(b=>b.classList.toggle('active',b.dataset.k===String(k)));
+const seg=(id,f)=>$('#'+id).onclick=e=>{const b=e.target.closest('button');if(!b)return;f(b.dataset.k);setSeg(id,b.dataset.k)};
+seg('wk',k=>{ST.wk=+k;drawAll()});
+seg('meas',k=>{ST.meas=k;drawAll()});
+const stepW=dir=>{const W=usedW();let i=W.indexOf(ST.w);i=(i+dir+W.length)%W.length;ST.w=W[i];drawCards();drawHeat();drawCourse()};
+$('#prevD').onclick=()=>stepW(-1);$('#nextD').onclick=()=>stepW(1);
+let raf=0;addEventListener('resize',()=>{cancelAnimationFrame(raf);raf=requestAnimationFrame(()=>Object.values(charts).forEach(c=>c.resize()))});
+
+/* 앱(WebView2)과 주고받기 */
+const fail=msg=>{$('#wait').hidden=false;$('#app').hidden=true;$('#waitText').textContent=msg};
+fetch('capital.json').then(r=>r.json()).then(t=>{
+  prepGeo(t);
+  const wv=window.chrome&&window.chrome.webview;
+  if(wv){
+    wv.addEventListener('message',e=>{try{const m=typeof e.data==='string'?JSON.parse(e.data):e.data;if(m.type==='data')load(m.data);else if(m.type==='wait')fail(m.text)}catch(err){console.error(err);fail('자료를 그리지 못했어요. [판매박사에서 다시 읽기]를 눌러 주세요.')}});
+    wv.postMessage('ready');
+  }else{
+    fetch('course-payload.json').then(r=>r.json()).then(load).catch(()=>fail('자료 파일이 없어요(개발용 course-payload.json).'));
+  }
+}).catch(err=>{console.error(err);fail('지도를 읽지 못했어요.')});
+}
+</script>
+</body>
+</html>
