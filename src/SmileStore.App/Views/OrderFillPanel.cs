@@ -183,7 +183,7 @@ internal sealed class OrderFillPanel : UserControl
         var extra = AppStyle.SecondaryButton("＋ 긴급 매장 더하기");
         extra.Height = AppStyle.BtnNormal; AppStyle.FitWidth(extra, 48); extra.Anchor = AnchorStyles.Right; extra.Margin = new Padding(0, 0, 10, 0);
         extra.Click += (_, _) => Ui.RunSafe(this, _host.Log, "긴급 매장 더하기", AddExtraStores);
-        new ToolTip().SetToolTip(extra, "코스에 없는 매장을 이 날짜 발주서에만 더해요 (코스는 그대로). 맨 뒤에 들어가요.");
+        SetTip(_barTip, extra, "코스에 없는 매장을 이 날짜 발주서에만 더해요 (코스는 그대로). 맨 뒤에 들어가요.");
         t.Controls.Add(extra, 3, 0);
         // 판매박사 전표 넣기 (requirement 8.7) : 먼저 미리 보기 창이 뜨고, 그 창에서 확인한 뒤에만 넣는다.
         // 시험 중인 기능이라 설정 '전표 넣기'가 켜졌을 때만 보인다(UI 점검 2026-12-15).
@@ -250,18 +250,18 @@ internal sealed class OrderFillPanel : UserControl
         _autoFill.Height = AppStyle.BtnNormal; AppStyle.FitWidth(_autoFill, 48); _autoFill.Anchor = AnchorStyles.Left; _autoFill.Margin = new Padding(0);
         _autoFill.Click += async (_, _) => await AutoFillAsync();
         t.Controls.Add(_autoFill, 2, 0);
-        var tip = new ToolTip();
-        tip.SetToolTip(_stockFill, "파트너포탈 기말재고를 가져와요 (조회만 해요). 가져온 뒤에도 고칠 수 있어요.");
-        tip.SetToolTip(_autoFill, "목표재고(지난주 재고 + 출고를 다 팔림·남음에 따라 조정)에서 오늘 재고를 뺀 만큼 출고를 채워요. ① 재고를 먼저 적어 주세요.");
+        var tip = _barTip;
+        SetTip(tip, _stockFill, "파트너포탈 기말재고를 가져와요 (조회만 해요). 가져온 뒤에도 고칠 수 있어요.");
+        SetTip(tip, _autoFill, "목표재고(지난주 재고 + 출고를 다 팔림·남음에 따라 조정)에서 오늘 재고를 뺀 만큼 출고를 채워요. ① 재고를 먼저 적어 주세요.");
         // 출고 지우기 : 출고만 비움 (2026-12-16 사용자 요청, 재고·반품·메모는 남김)
         _clearOut.Height = AppStyle.BtnNormal; AppStyle.FitWidth(_clearOut, 40); _clearOut.Anchor = AnchorStyles.Right; _clearOut.Margin = new Padding(24, 0, 0, 0);
         _clearOut.Click += (_, _) => Ui.RunSafe(this, _host.Log, "발주서 출고 지우기", ClearOuts);
-        tip.SetToolTip(_clearOut, "이 날짜 발주서의 출고만 비워요 (재고·반품·메모는 남아요). 누르면 먼저 물어봐요.");
+        SetTip(tip, _clearOut, "이 날짜 발주서의 출고만 비워요 (재고·반품·메모는 남아요). 누르면 먼저 물어봐요.");
         t.Controls.Add(_clearOut, 4, 0);
         // 모두 지우기 : 재고·반품·출고를 비움 (이 코스 / 이 날짜 모든 코스, 메모는 남김)
         _clear.Height = AppStyle.BtnNormal; AppStyle.FitWidth(_clear, 40); _clear.Anchor = AnchorStyles.Right; _clear.Margin = new Padding(10, 0, 0, 0);
         _clear.Click += (_, _) => Ui.RunSafe(this, _host.Log, "발주서 모두 지우기", ClearAll);
-        tip.SetToolTip(_clear, "이 날짜 발주서에 적은 재고·반품·출고를 비워요 (메모는 남아요). 누르면 먼저 물어봐요.");
+        SetTip(tip, _clear, "이 날짜 발주서에 적은 재고·반품·출고를 비워요 (메모는 남아요). 누르면 먼저 물어봐요.");
         t.Controls.Add(_clear, 5, 0);
 
         var line = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0) };
@@ -375,9 +375,11 @@ internal sealed class OrderFillPanel : UserControl
         {
             long id = c.StoreIds[i];
             bool isExtra = IsExtra(id);
-            var block = new StoreBlock(this, id, i + 1, _catalog.DisplayName(id), _catalog.Store(id)?.Contact ?? "", ItemNames,
+            StoreBlock? block = null;
+            block = new StoreBlock(this, id, i + 1, _catalog.DisplayName(id), _catalog.Contact(id), ItemNames,
                                        isExtra ? () => Ui.RunSafe(this, _host.Log, "긴급 매장 빼기", () => RemoveExtraStore(id)) : null,
-                                       isExtra ? step => Ui.RunSafe(this, _host.Log, "긴급 매장 옮기기", () => MoveExtraStore(id, step)) : null);
+                                       isExtra ? step => Ui.RunSafe(this, _host.Log, "긴급 매장 옮기기", () => MoveExtraStore(id, step)) : null,
+                                       () => EditContact(id, block!), _catalog.HasCustomContact(id));
             _storeBlocks.Add(block);
             _blocks.Controls.Add(block);
         }
@@ -600,8 +602,15 @@ internal sealed class OrderFillPanel : UserControl
             Ui.Warn(this, "판매박사 품목과 연결된 발주서 품목이 없어 채울 수 없어요.\n[발주서 품목] 탭에서 [판매박사 상품으로 만들기]로 만들면 연결돼요.");
             return;
         }
-        var recent = OrderFill.RecentSameWeekdaySlips(_catalog.Source.Slips, c.StoreIds, _date, 1);   // 지난 같은 요일 배송일 (목표재고 방식, 2026-12-16)
-        _host.Log.Info($"===== 발주서 출고 채우기: {_date:yyyy-MM-dd} {CourseLabel} 매장 {c.StoreIds.Count}곳, 연결 품목 {linked.Count}개, 같은 요일 전표 있는 매장 {recent.Count}곳 =====");
+        // 코스 매장 : 지난 같은 요일 배송일 (목표재고 방식, 2026-12-16)
+        var extras = c.StoreIds.Where(IsExtra).ToList();
+        var recent = OrderFill.RecentSameWeekdaySlips(_catalog.Source.Slips, c.StoreIds.Where(id => !IsExtra(id)), _date, 1);
+        // 긴급 매장 : 이 날 요일이 아니라 원래 코스 요일의 지난주·지지난주 배송 (2026-12-16 사용자 요청). 계산은 같음
+        var homeDays = OrderFill.HomeDays(new CourseRepository(_host.Db).GetAllCourses());
+        foreach (var (id, days) in OrderFill.RecentHomeWeekdaySlips(_catalog.Source.Slips, extras, _date, homeDays)) recent[id] = days;
+        string HomeText(long id) => homeDays.TryGetValue(id, out var d) && d.Count > 0
+            ? string.Join("·", DayText.Week.Where(d.Contains).Select(DayText.Short)) + "요일" : "코스 없음";
+        _host.Log.Info($"===== 발주서 출고 채우기: {_date:yyyy-MM-dd} {CourseLabel} 매장 {c.StoreIds.Count}곳(긴급 {extras.Count}곳), 연결 품목 {linked.Count}개, 기준 전표 있는 매장 {recent.Count}곳 =====");
         // 판매박사 서버 접속 (접속하지 못하면 비상 방법을 묻는다, requirement 5.3)
         _autoFill.Enabled = false;
         var options = await PanmaeGate.AcquireAsync(_host, this, "발주서 출고 채우기");
@@ -654,7 +663,7 @@ internal sealed class OrderFillPanel : UserControl
                         Entry.Set(id, it.Name, next);
                         changes.Add((id, it.Name, next));
                     }
-                    _host.Log.Info($"  출고 {_catalog.DisplayName(id)}({id}) 기준 {last.Date:M/d}: " +
+                    _host.Log.Info($"  출고 {_catalog.DisplayName(id)}({id}) 기준 {last.Date:M/d}" + (IsExtra(id) ? $"(긴급, 원래 {HomeText(id)})" : "") + ": " +
                                    (storeLog.Count == 0 ? "채운 칸 없음" : string.Join(", ", storeLog)));
                 }
                 step.Report(new StockFillStep("출고 칸에 넣는 중...", c.StoreIds.Count, c.StoreIds.Count));
@@ -672,8 +681,12 @@ internal sealed class OrderFillPanel : UserControl
 
                 var issues = new List<FillIssue>();
                 foreach (var id in noSlip)
-                    issues.Add(new("지난 배송 없음", _catalog.DisplayName(id), "(전체)",
-                        $"최근 {CourseSourceReader.DefaultWeeks}주 안에 같은 요일 배송 전표가 없어요", "출고를 직접 적어 주세요", FillTone.Attn, 1));
+                    issues.Add(IsExtra(id)
+                        ? new("지난 배송 없음", _catalog.DisplayName(id) + " [긴급]", "(전체)",
+                              homeDays.ContainsKey(id) ? $"원래 코스({HomeText(id)})의 지난주·지지난주 배송 전표가 없어요" : "코스에 없는 매장이고 최근 2주 배송 전표가 없어요",
+                              "출고를 직접 적어 주세요", FillTone.Attn, 1)
+                        : new("지난 배송 없음", _catalog.DisplayName(id), "(전체)",
+                              $"최근 {CourseSourceReader.DefaultWeeks}주 안에 같은 요일 배송 전표가 없어요", "출고를 직접 적어 주세요", FillTone.Attn, 1));
                 foreach (var it in unlinked)
                     issues.Add(new("못 채운 품목", "(모든 매장)", it.Name, "판매박사 상품과 연결되지 않았어요",
                         "[발주서 품목] 탭에서 판매박사 상품을 연결해 주세요", FillTone.Muted, 2));
@@ -1140,7 +1153,32 @@ internal sealed class OrderFillPanel : UserControl
 
     private void HideTips()
     {
+        ResetTip(_barTip);
         foreach (var b in _storeBlocks) b.HideTip();
+    }
+
+    // ---- 풍선 글 (2026-12-16 사용자 요청 : 발주서 작성에서 풍선 글이 안 없어지고 계속 남음) ----
+    // 마우스가 떠나거나 누르면 바로 닫고, 그래도 5초 뒤에는 저절로 닫는다. 화면을 굴리면(휠·스크롤) 모두 닫는다.
+    private readonly ToolTip _barTip = NewTip();
+
+    internal static ToolTip NewTip() => new() { AutoPopDelay = 5000, InitialDelay = 500, ReshowDelay = 200 };
+
+    internal static void SetTip(ToolTip tip, Control c, string text)
+    {
+        bool first = string.IsNullOrEmpty(tip.GetToolTip(c));
+        tip.SetToolTip(c, text);
+        if (!first) return;
+        c.MouseLeave += (_, _) => tip.Hide(c);
+        c.MouseDown += (_, _) => tip.Hide(c);
+        c.MouseWheel += (_, _) => ResetTip(tip);
+    }
+
+    /// <summary>떠 있는 풍선 글을 모두 닫는다(Active를 껐다 켜면 닫히고 다음 마우스 올림에 다시 뜸).</summary>
+    internal static void ResetTip(ToolTip tip)
+    {
+        if (!tip.Active) return;
+        tip.Active = false;
+        tip.Active = true;
     }
 
     /// <summary>
@@ -1173,6 +1211,24 @@ internal sealed class OrderFillPanel : UserControl
 
     // ------------------------------------------------------------------ 매장 칸 1개
 
+    /// <summary>
+    /// 매장 연락처 고치기 (2026-12-16 사용자 요청) : 처음은 판매박사 휴대폰, 고친 값은 프로그램 DB에 저장해 모든 날짜 발주서에 씀.
+    /// 판매박사 거래처는 바꾸지 않는다.
+    /// </summary>
+    private void EditContact(long storeId, StoreBlock block)
+    {
+        using var f = new StoreContactForm(_catalog.DisplayName(storeId), _catalog.Contact(storeId), _catalog.PanContact(storeId), _catalog.HasCustomContact(storeId));
+        if (f.ShowDialog(FindForm()) != DialogResult.OK) return;
+        Ui.RunSafe(this, _host.Log, "연락처 고치기", () =>
+        {
+            var before = _catalog.Contact(storeId);
+            var saved = _catalog.SetContact(storeId, f.Contact);
+            new CourseRepository(_host.Db).SetContact(storeId, saved);
+            block.SetContact(_catalog.Contact(storeId), _catalog.HasCustomContact(storeId));
+            _host.Log.Info($"연락처 고치기: {_catalog.DisplayName(storeId)} '{before}' → '{_catalog.Contact(storeId)}'" + (saved is null ? " (판매박사 값)" : ""));
+        });
+    }
+
     /// <summary>발주서의 매장 칸 1개 : 이름·연락처(연한 파랑) → 품목/재고/반품/출고 표 → 메모.</summary>
     private sealed class StoreBlock : Panel
     {
@@ -1183,14 +1239,15 @@ internal sealed class OrderFillPanel : UserControl
         private readonly EntryGrid _grid = new();
         private readonly MemoInput _memo = new() { Font = AppStyle.Font(10.5f), BackColor = AppStyle.MemoYellow, PlaceholderText = "메모", PlaceholderColor = AppStyle.Faint, Radius = 6 };
         private readonly Label _chip = new() { AutoSize = true, Font = AppStyle.Font(9.5f, true), Padding = new Padding(5, 1, 5, 1) };
-        private readonly ToolTip _tip = new();
+        private readonly ToolTip _tip = NewTip();
         /// <summary>잘못된 수량 안내 : 행 머리글을 숨겨 ErrorText가 안 보이므로 그 칸 바로 아래에 풍선으로 보여 준다(UI 점검 2026-12-15).</summary>
         private readonly ToolTip _errTip = new() { IsBalloon = true, ToolTipIcon = ToolTipIcon.Warning, ToolTipTitle = "숫자를 확인해 주세요" };
         private OrderEntrySheet? _entry;
-        /// <summary>표에서 마지막으로 있던 수량 칸(메모에서 Enter로 다음 매장에 갈 때 같은 칸으로).</summary>
-        private int _lastCol = ColStock;
 
-        public StoreBlock(OrderFillPanel owner, long storeId, int no, string name, string contact, IReadOnlyList<string> items, Action? onRemove = null, Action<int>? onMove = null)
+        private readonly Label _contact = new() { Dock = DockStyle.Fill, Font = AppStyle.Font(9.5f), AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft, Margin = new Padding(0), Cursor = Cursors.Hand };
+
+        public StoreBlock(OrderFillPanel owner, long storeId, int no, string name, string contact, IReadOnlyList<string> items, Action? onRemove = null, Action<int>? onMove = null,
+                          Action? onEditContact = null, bool customContact = false)
         {
             _owner = owner;
             _storeId = storeId;
@@ -1206,17 +1263,16 @@ internal sealed class OrderFillPanel : UserControl
             var head = new Panel { Dock = DockStyle.Top, Height = 56, BackColor = fill, Padding = new Padding(8, 4, 6, 2) };
             var title = onRemove is null ? $"{no}. {name}" : $"{no}. [긴급] {name}";
             var nameLabel = new Label { Text = title, Dock = DockStyle.Top, Height = 26, Font = AppStyle.Font(12f, true), ForeColor = AppStyle.TextPrimary, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
-            _tip.SetToolTip(nameLabel, onRemove is null ? title : title + "\n긴급 발주로 이 날짜 발주서에만 더한 매장이에요 (코스에는 없어요)");
+            SetTip(_tip, nameLabel, onRemove is null ? title : title + "\n긴급 발주로 이 날짜 발주서에만 더한 매장이에요 (코스에는 없어요)");
             var bottom = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, BackColor = fill, Margin = new Padding(0) };
             bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             bottom.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            var contactText = contact.Length > 0 ? contact : "연락처 없음";
-            var contactLabel = new Label { Text = contactText, Dock = DockStyle.Fill, Font = AppStyle.Font(9.5f), ForeColor = AppStyle.SidebarText, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft, Margin = new Padding(0) };
-            _tip.SetToolTip(contactLabel, contactText);
-            bottom.Controls.Add(contactLabel, 0, 0);
+            SetContact(contact, customContact);
+            if (onEditContact is not null) _contact.Click += (_, _) => onEditContact();
+            bottom.Controls.Add(_contact, 0, 0);
             _chip.Anchor = AnchorStyles.Right; _chip.Margin = new Padding(4, 0, 0, 0);
             bottom.Controls.Add(_chip, 1, 0);
             if (onRemove is not null)
@@ -1227,7 +1283,7 @@ internal sealed class OrderFillPanel : UserControl
                     LinkColor = AppStyle.Problem, ActiveLinkColor = AppStyle.Problem, LinkBehavior = LinkBehavior.HoverUnderline,
                 };
                 remove.LinkClicked += (_, _) => onRemove();
-                _tip.SetToolTip(remove, "이 날짜 발주서에서 이 매장을 빼요");
+                SetTip(_tip, remove, "이 날짜 발주서에서 이 매장을 빼요");
                 bottom.Controls.Add(remove, 3, 0);
             }
             if (onMove is not null)
@@ -1242,7 +1298,7 @@ internal sealed class OrderFillPanel : UserControl
                         LinkColor = AppStyle.Pine, ActiveLinkColor = AppStyle.Pine, LinkBehavior = LinkBehavior.NeverUnderline,
                     };
                     b.LinkClicked += (_, _) => onMove(step);
-                    _tip.SetToolTip(b, hint);
+                    SetTip(_tip, b, hint);
                     move.Controls.Add(b);
                 }
                 bottom.Controls.Add(move, 2, 0);
@@ -1294,11 +1350,7 @@ internal sealed class OrderFillPanel : UserControl
             _grid.KeyDown += OnGridKeyDown;
             _grid.CellFormatting += OnFormatting;
             _grid.DataError += (_, e) => e.ThrowException = false;
-            _grid.CurrentCellChanged += (_, _) =>
-            {
-                if (_grid.CurrentCell is { ColumnIndex: >= ColStock and <= ColOut } c) _lastCol = c.ColumnIndex;
-                _grid.Invalidate();
-            };
+            _grid.CurrentCellChanged += (_, _) => _grid.Invalidate();
             _grid.KeyIntercept = OnGridNavKey;
             _grid.GotFocus += (_, _) => _grid.Invalidate();
 
@@ -1318,6 +1370,15 @@ internal sealed class OrderFillPanel : UserControl
         {
             if (disposing) { HideTip(); _tip.RemoveAll(); _tip.Dispose(); _errTip.Dispose(); }
             base.Dispose(disposing);
+        }
+
+        /// <summary>연락처 줄 : "☎ 연락처 ✎". 프로그램에서 고친 연락처는 진한 초록 + "(고침)".</summary>
+        public void SetContact(string contact, bool custom)
+        {
+            var text = contact.Length > 0 ? contact : "연락처 없음";
+            _contact.Text = $"☎ {text}  ✎" + (custom ? "  (고침)" : "");
+            _contact.ForeColor = custom ? AppStyle.Pine : AppStyle.SidebarText;
+            SetTip(_tip, _contact, $"{text}\n눌러서 연락처 고치기" + (custom ? " (판매박사 값 대신 프로그램에서 고친 연락처)" : " (판매박사 휴대폰)"));
         }
 
         public void Fill(OrderEntrySheet entry)
@@ -1342,7 +1403,7 @@ internal sealed class OrderFillPanel : UserControl
             // 포탈에서 가져온 재고가 하나라도 있으면 "포탈 재고", 직접만 적었으면 "재고 채움"
             bool fromPortal = done && entry.Cells.Any(kv => kv.Key.StoreId == _storeId && kv.Value.Stock is not null && kv.Value.StockAuto);
             _chip.Text = !done ? "재고 아직" : fromPortal ? "포탈 재고 ✓" : "재고 채움 ✓";
-            _tip.SetToolTip(_chip, !done ? "이 매장 재고 칸이 아직 비어 있어요" : fromPortal ? "파트너포탈 재고를 채웠어요" : "재고를 직접 적었어요");
+            SetTip(_tip, _chip, !done ? "이 매장 재고 칸이 아직 비어 있어요" : fromPortal ? "파트너포탈 재고를 채웠어요" : "재고를 직접 적었어요");
             _chip.ForeColor = done ? AppStyle.OkGreenText : AppStyle.Attn;
             _chip.BackColor = done ? Color.White : AppStyle.AttnBadgeBg;
         }
@@ -1393,6 +1454,7 @@ internal sealed class OrderFillPanel : UserControl
         public void HideTip()
         {
             if (!_grid.IsDisposed) _errTip.Hide(_grid);
+            ResetTip(_tip);
         }
 
         /// <summary>다른 매장에서 넘어올 때 : 이 표의 그 칸을 고른다.</summary>
@@ -1405,7 +1467,9 @@ internal sealed class OrderFillPanel : UserControl
         }
 
         /// <summary>
-        /// Tab → 다음 매장(Shift+Tab → 앞 매장), 마지막 품목의 출고 칸에서 Enter → 메모 (2026-12-16 사용자 요청).
+        /// 칸 옮기기 (2026-12-16 사용자 요청) :
+        /// Enter → 아래 줄의 재고 칸(어느 칸에 있든), 마지막 품목 줄에서 Enter → 그 매장 메모.
+        /// Tab → 다음 매장의 첫째 품목 재고 칸(Shift+Tab → 앞 매장 첫째 재고 칸).
         /// 적던 숫자가 잘못됐으면 넘어가지 않고 그 칸에 남는다.
         /// </summary>
         private bool OnGridNavKey(Keys key)
@@ -1413,18 +1477,18 @@ internal sealed class OrderFillPanel : UserControl
             bool tab = key is Keys.Tab or (Keys.Tab | Keys.Shift);
             if (!tab && key != Keys.Enter) return false;
             if (_grid.CurrentCell is not { } cell) return false;
-            if (!tab && !(cell.RowIndex == _grid.RowCount - 1 && cell.ColumnIndex == ColOut)) return false;
             if (_grid.IsCurrentCellInEditMode && !_grid.EndEdit()) return true;
-            if (tab) _owner.FocusStore(this, key == Keys.Tab ? 1 : -1, cell.ColumnIndex);
-            else _memo.Focus();
+            if (tab) _owner.FocusStore(this, key == Keys.Tab ? 1 : -1, ColStock);
+            else if (cell.RowIndex >= _grid.RowCount - 1) _memo.Focus();
+            else _grid.CurrentCell = _grid.Rows[cell.RowIndex + 1].Cells[ColStock];
             return true;
         }
 
-        /// <summary>메모에서 Enter·Tab → 다음 매장, Shift+Tab → 앞 매장. 메모는 칸을 떠날 때 저장된다.</summary>
+        /// <summary>메모에서 Enter·Tab → 다음 매장 첫째 재고 칸, Shift+Tab → 앞 매장. 메모는 칸을 떠날 때 저장된다.</summary>
         private bool OnMemoNavKey(Keys key)
         {
             if (key is not (Keys.Enter or Keys.Tab or (Keys.Tab | Keys.Shift))) return false;
-            _owner.FocusStore(this, key == (Keys.Tab | Keys.Shift) ? -1 : 1, _lastCol);
+            _owner.FocusStore(this, key == (Keys.Tab | Keys.Shift) ? -1 : 1, ColStock);
             return true;
         }
 

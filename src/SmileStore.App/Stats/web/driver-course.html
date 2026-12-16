@@ -268,17 +268,21 @@ function drawHeat(){
 const km=(a,b)=>{const R=6371,r=Math.PI/180,dLa=(b[1]-a[1])*r,dLo=(b[0]-a[0])*r;const h=Math.sin(dLa/2)**2+Math.cos(a[1]*r)*Math.cos(b[1]*r)*Math.sin(dLo/2)**2;return 2*R*Math.asin(Math.min(1,Math.sqrt(h)))};
 const pathLen=ps=>{let t=0;for(let i=1;i<ps.length;i++)t+=km(ps[i-1],ps[i]);return t};
 const fmtKm=v=>(v<10?v.toFixed(1):Math.round(v))+'km';
-function twoOpt(ord,ps){const n=ord.length;let imp=true,guard=0;const d=(i,j)=>km(ps[ord[i]],ps[ord[j]]);
-  while(imp&&guard++<200){imp=false;for(let i=0;i<n-1;i++)for(let k=i+1;k<n;k++){
+function twoOpt(ord,ps,fix){const n=ord.length;let imp=true,guard=0;const d=(i,j)=>km(ps[ord[i]],ps[ord[j]]);
+  const lo=fix?1:0,hi=fix?n-1:n;
+  while(imp&&guard++<200){imp=false;for(let i=lo;i<hi-1;i++)for(let k=i+1;k<hi;k++){
     const before=(i>0?d(i-1,i):0)+(k<n-1?d(k,k+1):0);const after=(i>0?d(i-1,k):0)+(k<n-1?d(i,k+1):0);
     if(after+1e-9<before){ord.splice(i,k-i+1,...ord.slice(i,k+1).reverse());imp=true}}}
   return ord}
-function bestOrder(ps){const n=ps.length;let best={order:[...Array(n).keys()],len:pathLen(ps)};
-  const tryOrd=o=>{o=twoOpt(o,ps);const l=pathLen(o.map(i=>ps[i]));if(l<best.len-1e-9)best={order:o,len:l}};
-  tryOrd([...Array(n).keys()]);
-  for(let st0=0;st0<n;st0++){const left=new Set([...Array(n).keys()]);left.delete(st0);const o=[st0];
+// base가 있으면 ps[0]에서 출발해 ps[0]으로 돌아오는 한 바퀴(양 끝 고정), order는 매장 위치(1..)만 돌려줌
+function bestOrder(ps,base){
+  const n=ps.length;const close=o=>base?[...o,0]:o;const L=o=>pathLen(close(o).map(i=>ps[i]));
+  const ord0=[...Array(n).keys()];let best={order:ord0,len:L(ord0)};
+  const tryOrd=o=>{o=close(o);o=twoOpt(o,ps,!!base);if(base)o.pop();const l=L(o);if(l<best.len-1e-9)best={order:o,len:l}};
+  tryOrd([...ord0]);
+  for(const st0 of base?[0]:ord0){const left=new Set(ord0);left.delete(st0);const o=[st0];
     while(left.size){const c=o[o.length-1];let bi=-1,bd=1e9;for(const j of left){const dd=km(ps[c],ps[j]);if(dd<bd){bd=dd;bi=j}}o.push(bi);left.delete(bi)}tryOrd(o)}
-  return best}
+  return {order:base?best.order.slice(1).map(i=>i-1):best.order,len:best.len}}
 let mapHl=()=>{};
 
 /* 고른 코스 */
@@ -329,38 +333,49 @@ function drawCourse(){
   const withP=all.filter(x=>P(x.s));
   const pathS=seq.filter(s=>P(s));
   const noP=all.filter(x=>!P(x.s));
-  const legKm=new Map();for(let i=1;i<pathS.length;i++)legKm.set(pathS[i],km(P(pathS[i-1]),P(pathS[i])));
-  const cur=pathLen(pathS.map(P));
-  const best=pathS.length>=3?bestOrder(pathS.map(P)):null;
+  const B=D.base&&D.base.p?[D.base.p[1],D.base.p[0]]:null;   // 스마일상회 [경도, 위도]
+  const BN=D.base?D.base.n:'';
+  const loop=ss=>B?[B,...ss.map(P),B]:ss.map(P);               // 스마일상회 → 매장 … → 스마일상회
+  const legKm=new Map();for(let i=0;i<pathS.length;i++){const prev=i?P(pathS[i-1]):B;if(prev)legKm.set(pathS[i],km(prev,P(pathS[i])))}
+  const backKm=B&&pathS.length?km(P(pathS[pathS.length-1]),B):null;
+  const cur=pathLen(loop(pathS));
+  const best=pathS.length>=(B?2:3)?bestOrder(B?[B,...pathS.map(P)]:pathS.map(P),!!B):null;
   const sugg=best&&cur-best.len>=0.5&&(cur-best.len)/cur>=0.05?{order:best.order.map(i=>pathS[i]),len:best.len}:null;
+  const canLen=B?pathS.length>=1:pathS.length>=2;
   const numOf=new Map(all.map((x,i)=>[x.s,x.extra?'+':String(i+1)]));
-  $('#cKpi').insertAdjacentHTML('beforeend',kpi('코스 거리 (직선)',pathS.length>=2?fmtKm(cur):'-',
-    pathS.length<2?'좌표 있는 매장이 2곳 넘어야 해요':sugg?`추천 순서면 ${fmtKm(sugg.len)} (${fmtKm(cur-sugg.len)} 짧음)`:'지금 순서가 거의 가장 짧아요'));
+  $('#cKpi').insertAdjacentHTML('beforeend',kpi(B?`코스 거리 (${esc(BN)} 왕복, 직선)`:'코스 거리 (직선)',canLen?fmtKm(cur):'-',
+    !canLen?'좌표 있는 매장이 없어요':sugg?`추천 순서면 ${fmtKm(sugg.len)} (${fmtKm(cur-sugg.len)} 짧음)`:'지금 순서가 거의 가장 짧아요'));
   const sb=$('#suggBtn');sb.hidden=!sugg;sb.classList.toggle('active',!!ST.sugg);sb.textContent=ST.sugg?'추천 순서 끄기':'추천 순서 겹쳐 보기';
-  $('#suggText').innerHTML=sugg&&ST.sugg?`<b>추천 순서</b> (지금 번호) : ${sugg.order.map(s=>numOf.get(s)).join(' → ')} · ${fmtKm(sugg.len)}`:'';
+  $('#suggText').innerHTML=sugg&&ST.sugg?`<b>추천 순서</b> (지금 번호) : ${B?esc(BN)+' → ':''}${sugg.order.map(s=>numOf.get(s)).join(' → ')}${B?' → '+esc(BN):''} · ${fmtKm(sugg.len)}`:'';
   if(withP.length){
-    const pts=withP.map(x=>P(x.s));
+    const pts=withP.map(x=>P(x.s));if(B)pts.push(B);
     const xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]);
     const pad=Math.max(.012,(Math.max(...xs)-Math.min(...xs))*.15,(Math.max(...ys)-Math.min(...ys))*.15);
     const bc=[[Math.min(...xs)-pad,Math.max(...ys)+pad],[Math.max(...xs)+pad,Math.min(...ys)-pad]];
     const regsOn=[...new Set(withP.map(x=>D.stores[x.s].r).filter(r=>r&&CEN.has(r)))];
-    $('#mapNote').textContent=`매장 사이 직선거리예요(실제 도로 거리는 더 길어요). 첫 매장 → 마지막 매장만 세고 창고 오가는 길은 빠져요.`+
+    $('#mapNote').textContent=(B?`${BN}에서 출발해 매장을 순서대로 돌고 ${BN}로 돌아오는 직선거리예요(마지막 매장 → ${BN} ${fmtKm(backKm||0)} 포함). 실제 도로 거리는 더 길어요.`
+      :'매장 사이 직선거리예요(실제 도로 거리는 더 길어요). 출발 위치가 없어 첫 매장 → 마지막 매장만 세요(설정 › 배송 출발·도착 위치).')+
       (noP.length?` 좌표 없는 ${noP.length}곳(${noP.slice(0,3).map(x=>D.stores[x.s].n).join(', ')}${noP.length>3?' …':''})은 지도에서 빠졌어요(관리 › 매장 주소 › 좌표 받기).`:'');
     chart('cmap').setOption({animationDuration:300,
-      tooltip:{...TIP,trigger:'item',formatter:p=>{if(p.seriesType!=='scatter')return p.seriesName==='추천'?'추천 순서':'';const s=p.data.s,o=st(s);const lk=legKm.get(s);
-        return `<b>${numOf.get(s)}. ${esc(D.stores[s].n)}</b>${p.data.extra?' (코스 밖)':''}<br>${o.days.size?`한 번 평균 ${won(one(o))} · ${o.days.size}번`:'이 기간 배송 없음'}${lk!=null?`<br>앞 매장에서 ${fmtKm(lk)}`:''}`}},
+      tooltip:{...TIP,trigger:'item',formatter:p=>{if(p.seriesType!=='scatter')return p.seriesName==='추천'?'추천 순서':'';
+        if(p.data.base)return `<b>${esc(BN)}</b><br>출발·도착${backKm!=null?`<br>마지막 매장에서 돌아오는 길 ${fmtKm(backKm)}`:''}`;
+        const s=p.data.s,o=st(s);const lk=legKm.get(s);const first=pathS[0]===s&&B;
+        return `<b>${numOf.get(s)}. ${esc(D.stores[s].n)}</b>${p.data.extra?' (코스 밖)':''}<br>${o.days.size?`한 번 평균 ${won(one(o))} · ${o.days.size}번`:'이 기간 배송 없음'}${lk!=null?`<br>${first?esc(BN):'앞 매장'}에서 ${fmtKm(lk)}`:''}`}},
       geo:{map:'capital',roam:true,scaleLimit:{min:.5,max:60},boundingCoords:bc,
         itemStyle:{areaColor:'#f5f6f8',borderColor:'rgba(31,36,48,.35)',borderWidth:.8},emphasis:{disabled:true},selectedMode:false,label:{show:false},
         regions:regsOn.map(r=>({name:r,itemStyle:{areaColor:col+'14'},label:{show:true,formatter:r.split(' ').slice(1).join(' '),fontFamily:FONT,fontSize:12,color:'#8a94a6'}}))},
       series:[
-        {name:'추천',type:'lines',coordinateSystem:'geo',polyline:true,data:sugg&&ST.sugg?[{coords:sugg.order.map(P)}]:[],lineStyle:{color:INK,width:2.5,type:'dashed',opacity:.75},z:2},
-        {name:'코스',type:'lines',coordinateSystem:'geo',polyline:true,data:pathS.length>1?[{coords:pathS.map(P)}]:[],lineStyle:{color:col,width:4,opacity:.9},
+        {name:'추천',type:'lines',coordinateSystem:'geo',polyline:true,data:sugg&&ST.sugg?[{coords:loop(sugg.order)}]:[],lineStyle:{color:INK,width:2.5,type:'dashed',opacity:.75},z:2},
+        {name:'코스',type:'lines',coordinateSystem:'geo',polyline:true,data:loop(pathS).length>1?[{coords:loop(pathS)}]:[],lineStyle:{color:col,width:4,opacity:.9},
           effect:{show:true,period:8,symbol:'arrow',symbolSize:10,color:col,trailLength:0,constantSpeed:0},z:3},
         {type:'scatter',coordinateSystem:'geo',z:4,symbolSize:22,
           data:withP.map(x=>{const none=st(x.s).days.size===0;return{s:x.s,extra:x.extra,value:P(x.s),
             itemStyle:{color:'#fff',borderColor:none?'#c8cfd8':col,borderWidth:3,borderType:x.extra?'dashed':'solid'},
             label:{show:true,formatter:numOf.get(x.s),fontFamily:FONT,fontWeight:800,fontSize:11,color:none?'#8a94a6':INK}}}),
-          emphasis:{scale:1.4,itemStyle:{color:col},label:{color:'#fff'}}}]},true);
+          emphasis:{scale:1.4,itemStyle:{color:col},label:{color:'#fff'}}},
+        {type:'scatter',coordinateSystem:'geo',z:5,symbol:'roundRect',symbolSize:[30,26],data:B?[{base:true,value:B}]:[],
+          itemStyle:{color:INK,borderColor:'#fff',borderWidth:2},label:{show:true,formatter:'출발',fontFamily:FONT,fontWeight:800,fontSize:11,color:'#fff'},
+          tooltip:{show:true}}]},true);
     mapHl=s=>{const i=withP.findIndex(x=>x.s===s);charts.cmap.dispatchAction({type:'downplay',seriesIndex:2});if(i>=0)charts.cmap.dispatchAction({type:'highlight',seriesIndex:2,dataIndex:i})};
   }else{
     mapHl=()=>{};
@@ -384,8 +399,9 @@ function drawCourse(){
   // 표
   $('#ctbl tbody').innerHTML=all.map((x,i)=>{const o=st(x.s);const none=o.days.size===0;
     return `<tr data-s="${x.s}" class="${none?'muted-row':''}"><td><span class="rank${x.extra?'':' top'}">${x.extra?'+':i+1}</span></td><td>${esc(D.stores[x.s].n)}${x.extra?' <span class="badge bg-yellow-lt ms-1">코스 밖</span>':''}</td>
-      <td>${esc(D.stores[x.s].r?D.stores[x.s].r:'지역 모름')}</td><td class="text-end num">${legKm.has(x.s)?fmtKm(legKm.get(x.s)):(x.extra||!P(x.s)?'-':'')}</td><td class="text-end num">${o.days.size}${N?' / '+N:''}일</td><td class="text-end num">${none?'-':won(one(o))}</td>
-      <td class="text-end num">${won(o.v)}</td><td class="text-end num">${o.sales?pct(o.ret/o.sales):'-'}</td></tr>`}).join('');
+      <td>${esc(D.stores[x.s].r?D.stores[x.s].r:'지역 모름')}</td><td class="text-end num">${legKm.has(x.s)?fmtKm(legKm.get(x.s))+(B&&pathS[0]===x.s?' <span class="hint">(출발)</span>':''):(x.extra||!P(x.s)?'-':'')}</td><td class="text-end num">${o.days.size}${N?' / '+N:''}일</td><td class="text-end num">${none?'-':won(one(o))}</td>
+      <td class="text-end num">${won(o.v)}</td><td class="text-end num">${o.sales?pct(o.ret/o.sales):'-'}</td></tr>`}).join('')+
+    (B&&backKm!=null?`<tr class="muted-row"><td><span class="rank">↩</span></td><td>${esc(BN)}로 돌아옴</td><td></td><td class="text-end num">${fmtKm(backKm)}</td><td colspan="4"></td></tr>`:'');
 
   // 노선도 ↔ 표 ↔ 막대 함께 표시
   const hl=s=>{document.querySelectorAll('#route .stop').forEach(e=>e.classList.toggle('hl',+e.dataset.s===s));document.querySelectorAll('#ctbl tbody tr').forEach(e=>e.classList.toggle('hl',+e.dataset.s===s));mapHl(s);

@@ -9,7 +9,8 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $proj = Join-Path $root "src\SmileStore.App\SmileStore.App.csproj"
 $dist = Join-Path $root "dist"
-$stage = Join-Path $env:TEMP "smilestore-dist"
+# 조립 폴더는 저장소 안(build\.dist-stage, git 제외) : 개발 PC C: 공간이 모자라 임시 폴더에서 실패함 (2026-12-16)
+$stage = Join-Path $root "build\.dist-stage"
 $app = Join-Path $stage "스마일상회"
 $zip = Join-Path $dist ("스마일상회_" + (Get-Date -Format "yyyyMMdd") + ".zip")
 

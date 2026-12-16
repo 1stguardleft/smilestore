@@ -284,6 +284,33 @@ public sealed class CourseRepository
         cmd.ExecuteNonQuery();
     }
 
+    /// <summary>프로그램에서 고친 발주서 연락처 (2026-12-16). 없는 매장은 판매박사 휴대폰을 쓴다.</summary>
+    public Dictionary<long, string> GetContacts()
+    {
+        var map = new Dictionary<long, string>();
+        using var conn = _db.OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT store_id, contact FROM store_extra WHERE contact IS NOT NULL";
+        using var r = cmd.ExecuteReader();
+        while (r.Read()) map[r.GetInt64(0)] = r.GetString(1);
+        return map;
+    }
+
+    /// <summary>발주서 연락처 저장. null이면 판매박사 값으로 돌아간다. 빈 문자열("")은 '연락처 없음'으로 저장.</summary>
+    public void SetContact(long storeId, string? contact)
+    {
+        using var conn = _db.OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO store_extra (store_id, contact, updated_at) VALUES ($s, $c, $t)
+            ON CONFLICT(store_id) DO UPDATE SET contact = excluded.contact, updated_at = excluded.updated_at
+            """;
+        cmd.Parameters.AddWithValue("$s", storeId);
+        cmd.Parameters.AddWithValue("$c", contact is null ? DBNull.Value : contact.Trim());
+        cmd.Parameters.AddWithValue("$t", Now);
+        cmd.ExecuteNonQuery();
+    }
+
     // ---- 발주서 품목 ----
 
     /// <summary>발주서 품목 (발주서 순서대로, 쓰지 않는 품목 포함).</summary>

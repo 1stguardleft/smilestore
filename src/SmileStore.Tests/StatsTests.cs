@@ -148,7 +148,7 @@ public class StatsTests
         };
         var courses = new[] { new Core.Course.CourseEntry(7, "기사A", DayOfWeek.Monday, [3, 1, 99]) };
         var json = DriverCoursePayload.Build(new StoreDaySource(stores, lines, from, new DateOnly(2026, 12, 14), new DateOnly(2026, 12, 14)), courses, "시험",
-            coords: new Dictionary<long, (double, double)> { [1] = (37.5, 127.0123456789) });
+            coords: new Dictionary<long, (double, double)> { [1] = (37.5, 127.0123456789) }, baseAt: (37.566535, 126.977969));
         using var doc = JsonDocument.Parse(json);
         var r = doc.RootElement;
         Assert.Equal(14, r.GetProperty("days").GetInt32());
@@ -157,6 +157,14 @@ public class StatsTests
         Assert.Equal("서울 강남구", r.GetProperty("stores")[0].GetProperty("r").GetString());
         Assert.Equal(127.012346, r.GetProperty("stores")[0].GetProperty("p")[1].GetDouble());
         Assert.Equal(JsonValueKind.Null, r.GetProperty("stores")[1].GetProperty("p").ValueKind);
+        Assert.Equal("스마일상회", r.GetProperty("base").GetProperty("n").GetString());
+        Assert.Equal(126.977969, r.GetProperty("base").GetProperty("p")[1].GetDouble());
+
+        Assert.True(DriverCoursePayload.TryParseLatLng("37.566535,126.977969", out var la, out var ln));
+        Assert.Equal((37.566535, 126.977969), (la, ln));
+        Assert.True(DriverCoursePayload.TryParseLatLng(" 37.566535, 126.977969 ", out _, out _));
+        Assert.False(DriverCoursePayload.TryParseLatLng("126.977969, 37.566535", out _, out _));   // 순서 바뀜
+        Assert.False(DriverCoursePayload.TryParseLatLng("의왕시", out _, out _));
         var rows = r.GetProperty("rows").EnumerateArray().Select(x => x.EnumerateArray().Select(v => v.GetInt64()).ToArray()).ToList();
         Assert.Equal(2, rows.Count);
         Assert.Equal([0L, 6L, 0L, 1000L, 0L], rows[0]);

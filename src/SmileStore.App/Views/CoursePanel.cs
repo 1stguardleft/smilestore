@@ -292,7 +292,7 @@ internal sealed class CoursePanel : UserControl
         {
             var id = _current[i];
             var s = _catalog.Store(id);
-            int r = _grid.Rows.Add(i + 1, _catalog.DisplayName(id), s?.FullName ?? "", s?.Contact ?? "");
+            int r = _grid.Rows.Add(i + 1, _catalog.DisplayName(id), s?.FullName ?? "", _catalog.Contact(id));
             var row = _grid.Rows[r];
             row.Tag = id;
             var problem = Problem(id, s);

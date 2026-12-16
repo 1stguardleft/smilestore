@@ -166,7 +166,7 @@ public sealed class StoreCourseView : UserControl
             var today = DateOnly.FromDateTime(DateTime.Today);
             var source = await Task.Run(() => new CourseSourceReader(options, _host.Log).Read(today));
             SyncDrivers(source);
-            _catalog = new CourseCatalog(source, _repo.GetDisplayNames());
+            _catalog = new CourseCatalog(source, _repo.GetDisplayNames(), _repo.GetContacts());
             _coursePanel?.Dispose(); _coursePanel = null;
             _itemPanel?.Dispose(); _itemPanel = null;
             _printPanel?.Dispose(); _printPanel = null;

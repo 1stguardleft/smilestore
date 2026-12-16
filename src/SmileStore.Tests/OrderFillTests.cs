@@ -167,6 +167,36 @@ public sealed class OrderFillTests : IDisposable
     }
 
     [Fact]
+    public void 긴급매장은_원래_요일_지난주_지지난주_전표()
+    {
+        var date = new DateOnly(2026, 12, 17);   // 목요일 긴급
+        var courses = new List<CourseEntry>
+        {
+            new(1, "가", DayOfWeek.Monday, [10, 20]),
+            new(2, "나", DayOfWeek.Friday, [20]),
+        };
+        var home = OrderFill.HomeDays(courses);
+        Assert.Equal([DayOfWeek.Monday, DayOfWeek.Friday], home[20].OrderBy(d => d));
+        var slips = new[]
+        {
+            new DeliverySlip(1, 10, new DateOnly(2026, 12, 14), "가"),   // 월 (이번 주, 긴급 날 앞)
+            new DeliverySlip(2, 10, new DateOnly(2026, 12, 10), "가"),   // 목 : 원래 요일 아님
+            new DeliverySlip(3, 10, new DateOnly(2026, 12, 7), "가"),    // 월
+            new DeliverySlip(4, 10, new DateOnly(2026, 11, 30), "가"),   // 월 : 14일 넘음
+            new DeliverySlip(5, 20, new DateOnly(2026, 12, 11), "나"),   // 금
+            new DeliverySlip(6, 20, new DateOnly(2026, 12, 17), "나"),   // 그날 : 빠짐
+            new DeliverySlip(7, 30, new DateOnly(2026, 12, 9), "다"),    // 코스 없는 매장 : 요일 상관없이
+            new DeliverySlip(8, 40, new DateOnly(2026, 11, 1), "다"),    // 너무 옛날
+        };
+        var r = OrderFill.RecentHomeWeekdaySlips(slips, [10, 20, 30, 40], date, home);
+        Assert.Equal([new DateOnly(2026, 12, 14), new DateOnly(2026, 12, 7)], r[10].Select(d => d.Date));
+        Assert.Equal([1L], r[10][0].Slips);
+        Assert.Equal(new DateOnly(2026, 12, 11), r[20][0].Date);
+        Assert.Equal([7L], r[30][0].Slips);
+        Assert.False(r.ContainsKey(40));
+    }
+
+    [Fact]
     public void 메모칸_반품을_앞에_매장메모를_뒤에()
     {
         Assert.Equal("반품 : 바나나 2, 방울 1 / 문 앞에 두기",

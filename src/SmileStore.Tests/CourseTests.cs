@@ -220,6 +220,14 @@ public sealed class CourseTests : IDisposable
         repo.SetDisplayName(6, "임시");
         repo.SetDisplayName(6, "  ");
         Assert.Equal(new Dictionary<long, string> { [5] = "N/W소공점" }, repo.GetDisplayNames());
+
+        // 발주서 연락처 (2026-12-16) : 표시 이름과 같은 줄에 따로 저장, null = 판매박사 값, "" = 연락처 없음
+        repo.SetContact(5, "010-9999-0000");
+        repo.SetContact(7, "");
+        repo.SetContact(8, "02-1");
+        repo.SetContact(8, null);
+        Assert.Equal(new Dictionary<long, string> { [5] = "010-9999-0000", [7] = "" }, repo.GetContacts());
+        Assert.Equal("N/W소공점", repo.GetDisplayNames()[5]);                 // 이름은 그대로
     }
 
     [Fact]
@@ -298,6 +306,18 @@ public sealed class CourseTests : IDisposable
 
         cat.SetDisplayName(1, "  ");                                  // 비우면 기본 이름
         Assert.Equal("New Wave 소공점", cat.DisplayName(1));
+
+        // 연락처 : 처음은 판매박사 휴대폰, 고치면 그 값, 판매박사 값과 같거나 null이면 되돌림
+        Assert.Equal("010-1", cat.Contact(1));
+        Assert.Equal("010-2", cat.SetContact(1, " 010-2 "));
+        Assert.Equal("010-2", cat.Contact(1));
+        Assert.True(cat.HasCustomContact(1));
+        Assert.Null(cat.SetContact(1, "010-1"));
+        Assert.False(cat.HasCustomContact(1));
+        Assert.Equal("", cat.SetContact(1, ""));                      // 일부러 비움
+        Assert.Equal("", cat.Contact(1));
+        cat.SetContact(1, null);
+        Assert.Equal("010-1", cat.Contact(1));
         cat.SetDisplayName(2, "계산시장점");                          // 기본 이름과 같으면 고친 이름 아님
         Assert.False(cat.HasCustomName(2));
 

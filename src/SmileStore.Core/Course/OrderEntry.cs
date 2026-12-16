@@ -119,6 +119,38 @@ public static class OrderFill
     }
 
     /// <summary>
+    /// 긴급 매장의 출고 기준 전표 (2026-12-16 사용자 요청) : 긴급 날짜의 요일이 아니라 매장의 원래 코스 요일(homeDays)에서
+    /// 배송 날짜(date) 앞 14일 안(= 지난주·지지난주)의 배송 날짜를 최근 것부터 2개까지, 그날의 판매 전표들과 함께.
+    /// 어느 코스에도 없는 매장(homeDays에 없음)은 요일과 상관없이 14일 안의 배송으로 본다. 배송이 없는 매장은 빠진다.
+    /// </summary>
+    public static Dictionary<long, List<(DateOnly Date, List<long> Slips)>> RecentHomeWeekdaySlips(
+        IEnumerable<DeliverySlip> slips, IEnumerable<long> storeIds, DateOnly date, IReadOnlyDictionary<long, HashSet<DayOfWeek>> homeDays)
+    {
+        var want = storeIds.ToHashSet();
+        var from = date.AddDays(-14);
+        var result = new Dictionary<long, List<(DateOnly, List<long>)>>();
+        foreach (var g in slips.Where(s => want.Contains(s.StoreId) && s.Date < date && s.Date >= from).GroupBy(s => s.StoreId))
+        {
+            var days = homeDays.GetValueOrDefault(g.Key);
+            var list = g.Where(s => days is null || days.Count == 0 || days.Contains(s.Date.DayOfWeek))
+                        .GroupBy(s => s.Date).OrderByDescending(d => d.Key).Take(2)
+                        .Select(d => (d.Key, d.Select(s => s.SlipNo).ToList())).ToList();
+            if (list.Count > 0) result[g.Key] = list;
+        }
+        return result;
+    }
+
+    /// <summary>매장마다 원래 코스 요일들 (저장된 코스 전체에서).</summary>
+    public static Dictionary<long, HashSet<DayOfWeek>> HomeDays(IEnumerable<CourseEntry> courses)
+    {
+        var map = new Dictionary<long, HashSet<DayOfWeek>>();
+        foreach (var c in courses)
+            foreach (var id in c.StoreIds)
+                (map.TryGetValue(id, out var set) ? set : map[id] = new HashSet<DayOfWeek>()).Add(c.Day);
+        return map;
+    }
+
+    /// <summary>
     /// 출고량 산정 : 목표재고 보충 방식 (2026-12-16, 사람이 적은 발주서를 분석해 바꿈. 그 전에는 최근 3주 판매량 평균).
     /// 매장 × 품목마다 매대에 채워 둘 목표재고(Max)를 두고, 오늘 재고와의 차이만큼 출고한다.
     /// <list type="bullet">

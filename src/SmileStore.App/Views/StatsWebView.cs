@@ -5,6 +5,7 @@ using SmileStore.App.Controls;
 using SmileStore.App.Forms;
 using SmileStore.Core.Firebird;
 using SmileStore.Core.Stats;
+using SmileStore.Core.Storage;
 
 namespace SmileStore.App.Views;
 
@@ -45,7 +46,8 @@ public sealed class StatsWebView : UserControl
         (opt, log, today) => DriverCoursePayload.Build(new SalesStatsReader(opt, log).ReadStoreDays(today, 12),
                                                        new SmileStore.Core.Storage.CourseRepository(host.Db).GetAllCourses(), opt.Describe(),
                                                        coords: new SmileStore.Core.Storage.StoreCoordRepository(host.Db).GetAll()
-                                                               .ToDictionary(kv => kv.Key, kv => (kv.Value.Lat, kv.Value.Lng))));
+                                                               .ToDictionary(kv => kv.Key, kv => (kv.Value.Lat, kv.Value.Lng)),
+                                                       baseAt: DriverCoursePayload.TryParseLatLng(host.Settings.Get(SettingsRepository.KeyRouteBase), out var bLat, out var bLng) ? (bLat, bLng) : null));
 
     private readonly string _title, _subtitle, _page, _busyText;
     private readonly Func<PanmaeDbOptions, SmileStore.Core.Logging.AppLog, DateOnly, string> _build;

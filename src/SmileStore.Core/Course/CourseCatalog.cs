@@ -7,12 +7,33 @@ public sealed class CourseCatalog
 {
     private readonly Dictionary<long, PanStore> _stores;
     private readonly Dictionary<long, string> _displayNames;
+    private readonly Dictionary<long, string> _contacts;
 
-    public CourseCatalog(CourseSource source, IReadOnlyDictionary<long, string> displayNames)
+    public CourseCatalog(CourseSource source, IReadOnlyDictionary<long, string> displayNames, IReadOnlyDictionary<long, string>? contacts = null)
     {
         Source = source;
         _stores = source.Stores.GroupBy(s => s.Id).ToDictionary(g => g.Key, g => g.First());
         _displayNames = new Dictionary<long, string>(displayNames);
+        _contacts = contacts is null ? new() : new Dictionary<long, string>(contacts);
+    }
+
+    /// <summary>발주서 연락처 : 프로그램에서 고친 값 → 판매박사 휴대폰 (2026-12-16 사용자 요청).</summary>
+    public string Contact(long id) =>
+        _contacts.TryGetValue(id, out var c) ? c : Store(id)?.Contact ?? "";
+
+    /// <summary>프로그램에서 고친 연락처가 있는지.</summary>
+    public bool HasCustomContact(long id) => _contacts.ContainsKey(id);
+
+    /// <summary>판매박사 휴대폰 (처음 값).</summary>
+    public string PanContact(long id) => Store(id)?.Contact ?? "";
+
+    /// <summary>연락처를 바꾼 뒤 화면 정보도 맞춘다(저장은 CourseRepository.SetContact). null 또는 판매박사 값과 같으면 판매박사 값으로.</summary>
+    public string? SetContact(long id, string? contact)
+    {
+        var c = contact?.Trim();
+        if (c is null || c == PanContact(id)) { _contacts.Remove(id); return null; }
+        _contacts[id] = c;
+        return c;
     }
 
     public CourseSource Source { get; }
@@ -60,7 +81,7 @@ public sealed class CourseCatalog
     /// <summary>코스 1개의 발주서 (date = 배송 날짜, items = 쓰는 품목만 순서대로).</summary>
     public OrderSheet BuildSheet(CourseEntry course, DateOnly date, IReadOnlyList<OrderItem> items) =>
         new(course.Driver, course.Day, date,
-            course.StoreIds.Select(id => new OrderSheetStore(DisplayName(id), Store(id)?.Contact ?? "")).ToList(),
+            course.StoreIds.Select(id => new OrderSheetStore(DisplayName(id), Contact(id))).ToList(),
             items.Where(i => i.InUse).Select(i => i.Name).ToList());
 
     /// <summary>발주서 작성 화면에서 채운 값(entry)까지 넣은 발주서 (2026-12-11).</summary>

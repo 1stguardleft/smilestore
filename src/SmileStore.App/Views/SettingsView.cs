@@ -1,3 +1,4 @@
+using SmileStore.Core.Stats;
 using SmileStore.Core.Course;
 using SmileStore.App.Controls;
 using SmileStore.Core.Firebird;
@@ -23,6 +24,7 @@ public sealed class SettingsView : UserControl
     private readonly AntdUI.Input _leftPct = Tb("30");
     private readonly AntdUI.Input _safetyStock = Tb("0");   // 최소 목표재고 (키는 예전 안전재고 그대로)
     private readonly AntdUI.Input _dataRoot = Tb();
+    private readonly AntdUI.Input _routeBase = Tb("예: 37.566535, 126.977969");   // 배송 출발·도착(스마일상회) 위도, 경도
     private readonly Dictionary<AntdUI.Input, AntdUI.Button> _browse = new();   // 경로 칸 → [찾아보기]
     // 판매박사 서버 접속 (2026-12-13, 2026-12-15부터 운영은 항상 서버). _useServer는 개발 모드의 시험 서버 접속만
     private readonly AntdUI.Switch _useServer = new() { Size = new Size(52, 28), Margin = new Padding(0, 2, 12, 0) };
@@ -129,6 +131,8 @@ public sealed class SettingsView : UserControl
             ("많이 남았다고 보는 기준 (%)", _leftPct, "0~100 · 지난주 목표보다 이만큼 넘게 남으면 넘은 만큼 줄여요"),
             ("최소 목표재고 (품목마다)", _safetyStock, "0~999 · 목표가 이보다 작아지지 않아요"));
         root.Controls.Add(order);
+        root.Controls.Add(Section("배송 출발·도착 위치", "통계 › 기사·코스 지도에서 코스가 스마일상회에서 출발해 스마일상회로 돌아오는 길로 그려지고, 거리도 그렇게 세요. 지도 앱에서 스마일상회 위치를 오른쪽 클릭하면 나오는 '위도, 경도'를 그대로 붙여 넣으세요.", admin: false,
+            ("스마일상회 위도, 경도", _routeBase, "비우면 첫 매장 → 마지막 매장만 세요")));
 
         var buttons = new FlowLayoutPanel { Height = 64, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Margin = new Padding(0, 4, 0, 0) };
         _save.Margin = new Padding(0, 6, 0, 0);
@@ -415,7 +419,7 @@ public sealed class SettingsView : UserControl
     private void HookDirty()
     {
         foreach (var box in new[] { _panmaeDb, _mainShare, _process, _backupDir, _keepBackups, _safetyStock, _raisePct, _leftPct, _dataRoot,
-                     _svHost, _svPort, _svDb, _svUser, _svPw, _portalId, _portalPw })
+                     _svHost, _svPort, _svDb, _svUser, _svPw, _portalId, _portalPw, _routeBase })
             box.TextChanged += (_, _) => MarkDirty();
         _svHost.TextChanged += (_, _) => { if (!_loading) { UpdateSlipNotice(); UpdateAdminState(); } };
         _svDb.TextChanged += (_, _) => { if (!_loading) { UpdateSlipNotice(); UpdateAdminState(); } };
@@ -476,6 +480,7 @@ public sealed class SettingsView : UserControl
             _raisePct.Text = rule.RaisePercent.ToString();
             _leftPct.Text = rule.LeftPercent.ToString();
             _dataRoot.Text = s.Get(SettingsRepository.KeyDataRootDir) ?? _host.DataRootDir;
+            _routeBase.Text = s.Get(SettingsRepository.KeyRouteBase) ?? "";
             _useServer.Checked = s.Get(SettingsRepository.KeyPanmaeDevServer) == "server";
             _slipWrite.Checked = s.Get(SettingsRepository.KeyPanmaeSlipWrite) == "1";
             _svHost.Text = s.Get(SettingsRepository.KeyPanmaeServerHost) ?? "";
@@ -547,6 +552,14 @@ public sealed class SettingsView : UserControl
         if (raisePct is null) wrong.Add("· 발주서 › 다 팔렸을 때 목표 올리기 (0~100 숫자)");
         if (leftPct is null) wrong.Add("· 발주서 › 많이 남았다고 보는 기준 (0~100 숫자)");
         if (safety is null) wrong.Add("· 발주서 › 최소 목표재고 (0~999 숫자)");
+        string routeBase = "";
+        if (_routeBase.Text.Trim().Length > 0)
+        {
+            if (DriverCoursePayload.TryParseLatLng(_routeBase.Text, out var bLat, out var bLng))
+                routeBase = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{bLat},{bLng}");
+            else
+                wrong.Add("· 배송 출발·도착 위치 (위도, 경도 숫자 두 개, 예: 37.566535, 126.977969)");
+        }
         if (wrong.Count > 0)
         {
             if (port is null && !_adminOpen) { _adminOpen = true; UpdateAdminState(); }
@@ -569,6 +582,7 @@ public sealed class SettingsView : UserControl
                 new(SettingsRepository.KeyOrderRaisePct, raisePct),
                 new(SettingsRepository.KeyOrderLeftPct, leftPct),
                 new(SettingsRepository.KeyDataRootDir, _dataRoot.Text.Trim()),
+                new(SettingsRepository.KeyRouteBase, routeBase),
                 new(SettingsRepository.KeyPortalId, _portalId.Text.Trim()),
                 new(SettingsRepository.KeyPanmaeSlipWrite, _slipWrite.Checked ? "1" : "0"),
                 new(SettingsRepository.KeyPanmaeServerHost, _svHost.Text.Trim()),
