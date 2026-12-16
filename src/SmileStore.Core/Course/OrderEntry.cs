@@ -43,6 +43,40 @@ public sealed class OrderEntrySheet
 /// <summary>긴급 발주로 그 날짜에만 더한 매장 1곳. AfterId = 바로 앞 매장(0 = 맨 앞, null = 맨 뒤). 2026-12-16.</summary>
 public sealed record ExtraStore(long StoreId, long? AfterId);
 
+/// <summary>발주서 작성 상태 (발주서 출력 코스 목록, 2026-12-16 사용자 요청).</summary>
+public enum OrderFillState
+{
+    /// <summary>재고·반품·출고 칸에 아무것도 적지 않음.</summary>
+    Empty,
+    /// <summary>적었지만 출고가 모두 0(또는 빈칸).</summary>
+    AllZero,
+    /// <summary>출고가 1개 이상 있음.</summary>
+    Written,
+}
+
+/// <summary>코스 하나의 작성 상태. OutStores = 출고가 있는 매장 수, Stores = 매장 수, Cells = 숫자를 적은 칸 수.</summary>
+public sealed record OrderFillProgress(OrderFillState State, int OutStores, int Stores, int Cells)
+{
+    /// <summary>코스 하나 : 쓰는 품목(items)만, 코스 매장(storeIds)만 본다. entry가 없으면 작성 안 함.</summary>
+    public static OrderFillProgress Of(OrderEntrySheet? entry, IReadOnlyList<long> storeIds, IReadOnlyList<string> items)
+    {
+        int cells = 0, outStores = 0;
+        foreach (var id in storeIds)
+        {
+            bool hasOut = false;
+            foreach (var it in items)
+            {
+                var c = entry?.Get(id, it) ?? OrderEntryCell.Empty;
+                if (c.Stock is not null || c.Out is not null || c.Return is not null) cells++;
+                if (c.Out is > 0) hasOut = true;
+            }
+            if (hasOut) outStores++;
+        }
+        var state = outStores > 0 ? OrderFillState.Written : cells > 0 ? OrderFillState.AllZero : OrderFillState.Empty;
+        return new(state, outStores, storeIds.Count, cells);
+    }
+}
+
 /// <summary>긴급 발주로 그 날짜에만 더한 매장 (requirement 8.6, 2026-12-16).</summary>
 public static class OrderExtra
 {

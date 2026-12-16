@@ -117,6 +117,10 @@ internal sealed class OrderPrintPanel : UserControl
         _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "쪽 수", Width = 140, ReadOnly = true, SortMode = DataGridViewColumnSortMode.NotSortable,
             DefaultCellStyle = { Alignment = DataGridViewContentAlignment.MiddleRight, Padding = new Padding(8, 0, 24, 0) },
             HeaderCell = { Style = { Alignment = DataGridViewContentAlignment.MiddleRight, Padding = new Padding(8, 0, 24, 0) } } });
+        // 작성 여부 (2026-12-16 사용자 요청) : 작성함(출고 있는 매장 수) / 모두 0 / 작성 안 함
+        _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "작성", Width = 260, ReadOnly = true, SortMode = DataGridViewColumnSortMode.NotSortable,
+            DefaultCellStyle = { Font = AppStyle.Font(10.5f, true), Padding = new Padding(16, 0, 8, 0) },
+            HeaderCell = { Style = { Alignment = DataGridViewContentAlignment.MiddleLeft, Padding = new Padding(16, 0, 8, 0) } } });
         // '확인할 점' 칸은 뺌 (2026-12-15 사용자 결정) : 같은 내용을 위쪽 노란 띠에 코스 이름과 함께 보여 줌
         _grid.CurrentCellDirtyStateChanged += (_, _) =>
         {
@@ -246,12 +250,23 @@ internal sealed class OrderPrintPanel : UserControl
             .GroupBy(x => x).ToDictionary(g => g.Key, g => g.Count());
 
         _grid.Rows.Clear();
+        var entries = new OrderEntryRepository(_host.Db);
+        var usedNames = _items.Where(i => i.InUse).Select(i => i.Name).ToList();
         for (int i = 0; i < _dayCourses.Count; i++)
         {
             var c = _dayCourses[i];
             int pages = (c.StoreIds.Count + OrderSheetLayout.StoresPerPage - 1) / OrderSheetLayout.StoresPerPage;
             int added = c.StoreIds.Count - plain[i].StoreIds.Count;
-            _grid.Rows.Add(true, $"{c.Driver} {DayText.Short(c.Day)}요일 코스", added > 0 ? $"{c.StoreIds.Count}곳 (긴급 +{added})" : $"{c.StoreIds.Count}곳", $"{pages}쪽");
+            var pr = OrderFillProgress.Of(entries.Get(d, c.DriverId), c.StoreIds, usedNames);
+            var (text, color) = pr.State switch
+            {
+                OrderFillState.Written => ($"✓ 작성함 · 출고 {pr.OutStores}/{pr.Stores}곳", AppStyle.OkGreenText),
+                OrderFillState.AllZero => ("⚠ 모두 0 (출고 없음)", AppStyle.Attn),
+                _ => ("✕ 작성 안 함", AppStyle.CheckRedText),
+            };
+            int r = _grid.Rows.Add(true, $"{c.Driver} {DayText.Short(c.Day)}요일 코스", added > 0 ? $"{c.StoreIds.Count}곳 (긴급 +{added})" : $"{c.StoreIds.Count}곳", $"{pages}쪽", text);
+            _grid.Rows[r].Cells[4].Style.ForeColor = color;
+            _grid.Rows[r].Cells[4].Style.SelectionForeColor = color;
         }
         _listTitle.Text = _dayCourses.Count == 0
             ? $"{DayText.Short(d.DayOfWeek)}요일 코스가 없어요 (코스 탭에서 만들 수 있어요)"

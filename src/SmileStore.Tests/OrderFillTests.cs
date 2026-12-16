@@ -197,6 +197,28 @@ public sealed class OrderFillTests : IDisposable
     }
 
     [Fact]
+    public void 발주서_작성_상태()
+    {
+        string[] items = ["바나나", "사과"];
+        long[] stores = [1, 2, 3];
+        Assert.Equal(OrderFillState.Empty, OrderFillProgress.Of(null, stores, items).State);
+
+        var e = new OrderEntrySheet();
+        e.Set(9, "바나나", new OrderEntryCell(3, 5, false, null));       // 코스 밖 매장은 안 셈
+        e.Set(1, "감귤", new OrderEntryCell(3, 5, false, null));         // 쓰지 않는 품목도 안 셈
+        Assert.Equal(OrderFillState.Empty, OrderFillProgress.Of(e, stores, items).State);
+
+        e.Set(1, "바나나", new OrderEntryCell(0, 0, false, null));
+        e.Set(2, "사과", new OrderEntryCell(4, null, false, 0));
+        var p = OrderFillProgress.Of(e, stores, items);
+        Assert.Equal((OrderFillState.AllZero, 0, 3, 2), (p.State, p.OutStores, p.Stores, p.Cells));
+
+        e.Set(2, "바나나", new OrderEntryCell(null, 2, true, null));
+        p = OrderFillProgress.Of(e, stores, items);
+        Assert.Equal((OrderFillState.Written, 1), (p.State, p.OutStores));
+    }
+
+    [Fact]
     public void 메모칸_반품을_앞에_매장메모를_뒤에()
     {
         Assert.Equal("반품 : 바나나 2, 방울 1 / 문 앞에 두기",
