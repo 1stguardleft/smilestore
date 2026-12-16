@@ -43,35 +43,70 @@ public sealed class OrderEntryRepository
         return sheet;
     }
 
-    /// <summary>긴급 발주로 그 날짜에만 더한 매장 (2026-12-16) : 코스 기사 직원번호 → 매장들(더한 순서).</summary>
-    public Dictionary<long, List<long>> GetExtraStores(DateOnly date)
+    /// <summary>
+    /// 긴급 발주로 그 날짜에만 더한 매장 (2026-12-16) : 코스 기사 직원번호 → 매장과 자리(바로 앞 매장).
+    /// 목록 순서대로 넣으면 앞서 넣은 긴급 매장 뒤에 오는 자리도 맞게 들어간다.
+    /// </summary>
+    public Dictionary<long, List<ExtraStore>> GetExtraStores(DateOnly date)
     {
-        var map = new Dictionary<long, List<long>>();
+        var map = new Dictionary<long, List<ExtraStore>>();
         using var conn = _db.OpenConnection();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT driver_id, store_id FROM order_extra_store WHERE ship_date = $d ORDER BY driver_id, seq";
+        cmd.CommandText = "SELECT driver_id, store_id, after_id FROM order_extra_store WHERE ship_date = $d ORDER BY driver_id, seq";
         cmd.Parameters.AddWithValue("$d", Key(date));
         using var r = cmd.ExecuteReader();
         while (r.Read())
         {
             if (!map.TryGetValue(r.GetInt64(0), out var list)) map[r.GetInt64(0)] = list = [];
-            list.Add(r.GetInt64(1));
+            list.Add(new ExtraStore(r.GetInt64(1), r.IsDBNull(2) ? null : r.GetInt64(2)));
         }
         return map;
     }
 
-    /// <summary>그 날짜 그 코스 발주서에만 매장을 더한다(맨 뒤). 이미 있으면 그대로.</summary>
-    public void AddExtraStore(DateOnly date, long driverId, long storeId)
+    /// <summary>그 날짜 그 코스 발주서에만 매장을 더한다. afterId = 바로 앞 매장(0 = 맨 앞, null = 맨 뒤). 이미 있으면 그대로.</summary>
+    public void AddExtraStore(DateOnly date, long driverId, long storeId, long? afterId = null)
     {
         using var conn = _db.OpenConnection();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "INSERT OR IGNORE INTO order_extra_store (ship_date, driver_id, store_id, seq, updated_at) " +
-                          "VALUES ($d, $v, $s, (SELECT COALESCE(MAX(seq), 0) + 1 FROM order_extra_store WHERE ship_date = $d AND driver_id = $v), $t)";
+        cmd.CommandText = "INSERT OR IGNORE INTO order_extra_store (ship_date, driver_id, store_id, seq, after_id, updated_at) " +
+                          "VALUES ($d, $v, $s, (SELECT COALESCE(MAX(seq), 0) + 1 FROM order_extra_store WHERE ship_date = $d AND driver_id = $v), $a, $t)";
         cmd.Parameters.AddWithValue("$d", Key(date));
         cmd.Parameters.AddWithValue("$v", driverId);
         cmd.Parameters.AddWithValue("$s", storeId);
+        cmd.Parameters.AddWithValue("$a", (object?)afterId ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$t", Now);
         cmd.ExecuteNonQuery();
+    }
+
+    /// <summary>긴급 매장의 자리를 다시 저장한다 (순서 바꾸기). extras 순서가 넣는 순서(seq).</summary>
+    public void SetExtraOrder(DateOnly date, long driverId, IReadOnlyList<ExtraStore> extras)
+    {
+        using var conn = _db.OpenConnection();
+        using var tx = conn.BeginTransaction();
+        // 목록에 없는 긴급 매장 줄(코스에 이미 있는 매장 등)은 지운다 : 화면 순서가 기준
+        using (var del = conn.CreateCommand())
+        {
+            del.Transaction = tx;
+            del.CommandText = "DELETE FROM order_extra_store WHERE ship_date = $d AND driver_id = $v" +
+                              (extras.Count == 0 ? "" : $" AND store_id NOT IN ({string.Join(",", extras.Select(e => e.StoreId))})");
+            del.Parameters.AddWithValue("$d", Key(date));
+            del.Parameters.AddWithValue("$v", driverId);
+            del.ExecuteNonQuery();
+        }
+        for (int i = 0; i < extras.Count; i++)
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = "UPDATE order_extra_store SET seq = $q, after_id = $a, updated_at = $t WHERE ship_date = $d AND driver_id = $v AND store_id = $s";
+            cmd.Parameters.AddWithValue("$d", Key(date));
+            cmd.Parameters.AddWithValue("$v", driverId);
+            cmd.Parameters.AddWithValue("$s", extras[i].StoreId);
+            cmd.Parameters.AddWithValue("$q", i + 1);
+            cmd.Parameters.AddWithValue("$a", (object?)extras[i].AfterId ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$t", Now);
+            cmd.ExecuteNonQuery();
+        }
+        tx.Commit();
     }
 
     /// <summary>더한 매장을 뺀다. 그 매장에 그 날짜 그 코스로 적은 재고·반품·출고·메모도 함께 지운다.</summary>

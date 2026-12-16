@@ -63,6 +63,8 @@ public sealed class SmileDatabase
         AddColumnIfMissing(conn, "close_sev_line", "slip_no", "TEXT NOT NULL DEFAULT ''");   // 포탈 입고 전표번호(같은 상품 되풀이 행 세기)
         // 포탈 입고 입력 뒤 [조회] 탭 합계로 다시 받은 포탈 입고 금액(2026-12-13). 못 받았으면 NULL
         AddColumnIfMissing(conn, "portal_warh_input", "portal_amount", "INTEGER");
+        // 긴급 매장 자리(2026-12-16) : 이 매장 바로 앞 매장(0 = 맨 앞, NULL = 맨 뒤)
+        AddColumnIfMissing(conn, "order_extra_store", "after_id", "INTEGER");
         MigrateItemMemoKeys(conn);
     }
 
@@ -302,6 +304,7 @@ public sealed class SmileDatabase
             store_id   INTEGER NOT NULL,      -- 판매박사 GOGAEKCOUNT
             seq        INTEGER NOT NULL,
             updated_at TEXT    NOT NULL,
+            after_id   INTEGER,               -- 바로 앞 매장 GOGAEKCOUNT (0 = 맨 앞, NULL = 맨 뒤). 순서 바꾸기(2026-12-16)
             PRIMARY KEY (ship_date, driver_id, store_id)
         );
         CREATE TABLE IF NOT EXISTS order_memo (

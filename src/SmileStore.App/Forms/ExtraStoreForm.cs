@@ -13,9 +13,14 @@ internal sealed class ExtraStoreForm : Form
     private readonly Dictionary<long, string> _otherCourses;
     private readonly AntdUI.Input _search = new() { Font = AppStyle.Font(11f), PlaceholderText = "매장 이름이나 점포코드로 찾기", Radius = 6 };
     private readonly DataGridView _grid = new();
+    private readonly ComboBox _place = new() { DropDownStyle = ComboBoxStyle.DropDownList, Font = AppStyle.Font(11f), Width = 360, Margin = new Padding(0, 6, 0, 0) };
+    private readonly List<long?> _placeIds = [];
 
     /// <summary>고른 매장 (닫기면 빈 목록).</summary>
     public List<long> Selected { get; } = [];
+
+    /// <summary>넣을 자리 : 바로 앞 매장 (0 = 맨 앞, null = 맨 뒤). 여러 곳을 고르면 그 자리부터 차례로.</summary>
+    public long? AfterId => _placeIds[Math.Max(0, _place.SelectedIndex)];
 
     /// <param name="course">매장을 더할 코스(지금 들어 있는 매장은 목록에서 뺌)</param>
     /// <param name="dayCourses">이 날짜의 코스들 (다른 코스에 들어 있는 매장을 알려 주는 데 씀)</param>
@@ -40,7 +45,7 @@ internal sealed class ExtraStoreForm : Form
         var hint = new Label
         {
             Text = $"{date:M월 d일} {DayText.CourseName(course.Driver, course.Day)}요일 발주서에만 매장을 더해요. 코스는 바뀌지 않아요.\n" +
-                   "더한 매장은 발주서 맨 뒤에 들어가요. 줄을 두 번 누르거나, 여러 곳은 Ctrl을 누른 채 고르세요.",
+                   "아래에서 넣을 자리를 고르세요(나중에 ◀ ▶로 옮길 수도 있어요). 여러 곳은 Ctrl을 누른 채 고르세요.",
             Dock = DockStyle.Top, Height = 56, ForeColor = AppStyle.TextSecondary,
         };
         var searchHost = new Panel { Dock = DockStyle.Top, Height = 50, Padding = new Padding(0, 4, 0, 6) };
@@ -60,6 +65,19 @@ internal sealed class ExtraStoreForm : Form
         _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "이 날 다른 코스", Width = 200 });
         _grid.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0) Done(); };
 
+        // 넣을 자리 (2026-12-16 사용자 요청 : 긴급 매장도 순서를 바꿀 수 있게). 기본 맨 뒤
+        _place.Items.Add("맨 뒤"); _placeIds.Add(null);
+        _place.Items.Add("맨 앞"); _placeIds.Add(0);
+        for (int i = 0; i < course.StoreIds.Count; i++)
+        {
+            _place.Items.Add($"{i + 1}. {catalog.DisplayName(course.StoreIds[i])} 다음");
+            _placeIds.Add(course.StoreIds[i]);
+        }
+        _place.SelectedIndex = 0;
+        var placeRow = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 50, WrapContents = false, Padding = new Padding(0, 8, 0, 0) };
+        placeRow.Controls.Add(new Label { Text = "넣을 자리", AutoSize = true, Font = AppStyle.Font(11f, true), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0, 10, 12, 0) });
+        placeRow.Controls.Add(_place);
+
         var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 56, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(0, 10, 0, 0) };
         var close = AppStyle.SecondaryButton("취소"); close.Width = 100; close.Height = 40; close.DialogResult = DialogResult.Cancel;
         var ok = AppStyle.PineButton("발주서에 더하기"); ok.Height = 40; AppStyle.FitWidth(ok, 40);
@@ -71,6 +89,7 @@ internal sealed class ExtraStoreForm : Form
         Controls.Add(AppStyle.InCard(_grid, new Padding(1, 1, 1, 8)));
         Controls.Add(searchHost);
         Controls.Add(hint);
+        Controls.Add(placeRow);
         Controls.Add(bar);
         Fill();
         Shown += (_, _) => _search.Focus();

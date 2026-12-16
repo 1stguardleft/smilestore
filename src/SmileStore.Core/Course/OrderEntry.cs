@@ -40,21 +40,54 @@ public sealed class OrderEntrySheet
     public bool HasReturn(long storeId) => Cells.Any(kv => kv.Key.StoreId == storeId && kv.Value.Return is > 0);
 }
 
+/// <summary>긴급 발주로 그 날짜에만 더한 매장 1곳. AfterId = 바로 앞 매장(0 = 맨 앞, null = 맨 뒤). 2026-12-16.</summary>
+public sealed record ExtraStore(long StoreId, long? AfterId);
+
 /// <summary>긴급 발주로 그 날짜에만 더한 매장 (requirement 8.6, 2026-12-16).</summary>
 public static class OrderExtra
 {
-    /// <summary>코스 매장 뒤에 더한 매장을 붙인 코스. 이미 코스에 있는 매장은 다시 넣지 않는다.</summary>
-    public static CourseEntry Apply(CourseEntry course, IReadOnlyList<long>? extras)
+    /// <summary>
+    /// 코스 매장 사이에 더한 매장을 넣은 코스. 목록 순서대로 바로 앞 매장 뒤에 넣는다
+    /// (앞 매장이 코스에서 빠졌으면 맨 뒤). 이미 코스에 있는 매장은 다시 넣지 않는다.
+    /// </summary>
+    public static CourseEntry Apply(CourseEntry course, IReadOnlyList<ExtraStore>? extras)
     {
         if (extras is null || extras.Count == 0) return course;
-        var have = course.StoreIds.ToHashSet();
-        var add = extras.Where(have.Add).ToList();
-        return add.Count == 0 ? course : course with { StoreIds = course.StoreIds.Concat(add).ToList() };
+        var list = course.StoreIds.ToList();
+        foreach (var e in extras)
+        {
+            if (list.Contains(e.StoreId)) continue;
+            int at = e.AfterId switch
+            {
+                null => list.Count,
+                0 => 0,
+                long a => list.IndexOf(a) is var i and >= 0 ? i + 1 : list.Count,
+            };
+            list.Insert(at, e.StoreId);
+        }
+        return course with { StoreIds = list };
     }
 
-    /// <summary>그 날짜 코스들에 더한 매장을 붙인다 (extras = 기사 직원번호 → 매장들).</summary>
-    public static List<CourseEntry> Apply(IEnumerable<CourseEntry> courses, IReadOnlyDictionary<long, List<long>> extras) =>
+    /// <summary>그 날짜 코스들에 더한 매장을 넣는다 (extras = 기사 직원번호 → 매장들).</summary>
+    public static List<CourseEntry> Apply(IEnumerable<CourseEntry> courses, IReadOnlyDictionary<long, List<ExtraStore>> extras) =>
         courses.Select(c => Apply(c, extras.GetValueOrDefault(c.DriverId))).ToList();
+
+    /// <summary>발주서의 지금 순서(full)에서 긴급 매장마다 바로 앞 매장을 다시 정한다(순서대로).</summary>
+    public static List<ExtraStore> Positions(IReadOnlyList<long> full, ICollection<long> extraIds) =>
+        full.Select((id, i) => (id, i))
+            .Where(x => extraIds.Contains(x.id))
+            .Select(x => new ExtraStore(x.id, x.i == 0 ? 0 : full[x.i - 1]))
+            .ToList();
+
+    /// <summary>매장 하나를 step(−1 = 앞으로, +1 = 뒤로)만큼 옮긴 순서. 끝을 넘으면 그대로.</summary>
+    public static List<long> Move(IReadOnlyList<long> full, long storeId, int step)
+    {
+        var list = full.ToList();
+        int i = list.IndexOf(storeId), j = i + step;
+        if (i < 0 || j < 0 || j >= list.Count) return list;
+        (list[i], list[j]) = (list[j], list[i]);
+        return list;
+    }
 }
 
 /// <summary>발주서 작성 규칙 (requirement 8.6).</summary>

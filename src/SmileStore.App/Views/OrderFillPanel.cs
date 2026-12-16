@@ -30,7 +30,7 @@ internal sealed class OrderFillPanel : UserControl
     private readonly List<OrderItem> _items;       // 쓰는 품목(발주서 순서)
     private readonly List<CourseEntry> _courses;
     /// <summary>긴급 발주로 이 날짜에만 더한 매장 : 코스 기사 직원번호 → 매장 (2026-12-16).</summary>
-    private readonly Dictionary<long, List<long>> _extras;
+    private readonly Dictionary<long, List<ExtraStore>> _extras;
     private readonly Dictionary<long, OrderEntrySheet> _entries = new();   // 코스 기사 직원번호 → 작성 내용
     private int _current;
     private bool _filling;
@@ -376,7 +376,8 @@ internal sealed class OrderFillPanel : UserControl
             long id = c.StoreIds[i];
             bool isExtra = IsExtra(id);
             var block = new StoreBlock(this, id, i + 1, _catalog.DisplayName(id), _catalog.Store(id)?.Contact ?? "", ItemNames,
-                                       isExtra ? () => Ui.RunSafe(this, _host.Log, "긴급 매장 빼기", () => RemoveExtraStore(id)) : null);
+                                       isExtra ? () => Ui.RunSafe(this, _host.Log, "긴급 매장 빼기", () => RemoveExtraStore(id)) : null,
+                                       isExtra ? step => Ui.RunSafe(this, _host.Log, "긴급 매장 옮기기", () => MoveExtraStore(id, step)) : null);
             _storeBlocks.Add(block);
             _blocks.Controls.Add(block);
         }
@@ -388,7 +389,33 @@ internal sealed class OrderFillPanel : UserControl
     }
 
     private bool IsExtra(long storeId) =>
-        _extras.TryGetValue(Course.DriverId, out var list) && list.Contains(storeId);
+        _extras.TryGetValue(Course.DriverId, out var list) && list.Any(e => e.StoreId == storeId);
+
+    /// <summary>발주서 순서(full)가 바뀐 뒤 긴급 매장 자리를 다시 저장하고 화면을 다시 그린다.</summary>
+    private void SaveExtraOrder(List<long> full, ICollection<long> extraIds)
+    {
+        var c = Course;
+        var positions = OrderExtra.Positions(full, extraIds);
+        _repo.SetExtraOrder(_date, c.DriverId, positions);
+        _extras[c.DriverId] = positions;
+        _courses[_current] = c with { StoreIds = full };
+    }
+
+    private HashSet<long> ExtraIds => _extras.TryGetValue(Course.DriverId, out var l) ? l.Select(e => e.StoreId).ToHashSet() : [];
+
+    /// <summary>긴급 매장을 한 칸 앞(−1)·뒤(+1)로 옮긴다 (2026-12-16 사용자 요청). 코스 매장 사이 어디든 갈 수 있다.</summary>
+    private void MoveExtraStore(long storeId, int step)
+    {
+        CommitEdits();
+        var full = OrderExtra.Move(Course.StoreIds, storeId, step);
+        if (full.SequenceEqual(Course.StoreIds)) return;
+        SaveExtraOrder(full, ExtraIds);
+        _host.Log.Info($"긴급 매장 옮기기: {_date:yyyy-MM-dd} {CourseLabel} {_catalog.DisplayName(storeId)} → {full.IndexOf(storeId) + 1}번째");
+        int y = _scroll.AutoScrollPosition.Y;
+        ShowCourse(_current);
+        _scroll.AutoScrollPosition = new Point(0, -y);   // 옮긴 매장을 계속 보도록 화면 위치를 그대로
+        MarkSaved();
+    }
 
     /// <summary>
     /// 긴급 매장 더하기 (2026-12-16 사용자 요청) : 코스에 없는 매장을 이 날짜 이 코스 발주서에만 맨 뒤로 더한다.
@@ -400,15 +427,19 @@ internal sealed class OrderFillPanel : UserControl
         using var f = new ExtraStoreForm(_catalog, Course, _date, _courses);
         if (f.ShowDialog(this) != DialogResult.OK || f.Selected.Count == 0) return;
         var c = Course;
-        foreach (var id in f.Selected) _repo.AddExtraStore(_date, c.DriverId, id);
-        if (!_extras.TryGetValue(c.DriverId, out var list)) _extras[c.DriverId] = list = [];
-        list.AddRange(f.Selected.Where(id => !list.Contains(id)));
-        _courses[_current] = OrderExtra.Apply(c, f.Selected);
-        _host.Log.Info($"긴급 매장 더하기: {_date:yyyy-MM-dd} {CourseLabel} ← {string.Join(", ", f.Selected.Select(_catalog.DisplayName))}");
+        var full = c.StoreIds.ToList();
+        int at = f.AfterId switch { null => full.Count, 0 => 0, long a => full.IndexOf(a) + 1 };
+        if (at <= 0 && f.AfterId is not 0) at = full.Count;
+        var added = f.Selected.Where(id => !full.Contains(id)).ToList();
+        full.InsertRange(at, added);
+        var ids = ExtraIds; ids.UnionWith(added);
+        foreach (var id in added) _repo.AddExtraStore(_date, c.DriverId, id);
+        SaveExtraOrder(full, ids);
+        _host.Log.Info($"긴급 매장 더하기: {_date:yyyy-MM-dd} {CourseLabel} ← {string.Join(", ", added.Select(_catalog.DisplayName))} ({at + 1}번째부터)");
         ShowCourse(_current);
         MarkSaved();
-        // 더한 매장(맨 뒤)이 보이게 아래로
-        if (_storeBlocks.Count > 0) _scroll.ScrollControlIntoView(_storeBlocks[^1]);
+        // 더한 매장이 보이게
+        if (added.Count > 0 && at < _storeBlocks.Count) _scroll.ScrollControlIntoView(_storeBlocks[at]);
     }
 
     /// <summary>더한 매장을 이 날짜 발주서에서 뺀다. 그 매장에 적은 숫자·메모도 지운다(먼저 물어봄).</summary>
@@ -423,8 +454,8 @@ internal sealed class OrderFillPanel : UserControl
         if (!Ui.ConfirmDanger(this, "긴급 매장 빼기", msg, "빼기")) return;
         var c = Course;
         _repo.RemoveExtraStore(_date, c.DriverId, storeId);
-        if (_extras.TryGetValue(c.DriverId, out var list)) list.Remove(storeId);
-        _courses[_current] = c with { StoreIds = c.StoreIds.Where(id => id != storeId).ToList() };
+        var ids = ExtraIds; ids.Remove(storeId);
+        SaveExtraOrder(c.StoreIds.Where(id => id != storeId).ToList(), ids);   // 이 매장 뒤에 붙어 있던 긴급 매장 자리도 맞춤
         _entries[c.DriverId] = _repo.Get(_date, c.DriverId);
         _host.Log.Info($"긴급 매장 빼기: {_date:yyyy-MM-dd} {CourseLabel} → {name}");
         ShowCourse(_current);
@@ -1159,7 +1190,7 @@ internal sealed class OrderFillPanel : UserControl
         /// <summary>표에서 마지막으로 있던 수량 칸(메모에서 Enter로 다음 매장에 갈 때 같은 칸으로).</summary>
         private int _lastCol = ColStock;
 
-        public StoreBlock(OrderFillPanel owner, long storeId, int no, string name, string contact, IReadOnlyList<string> items, Action? onRemove = null)
+        public StoreBlock(OrderFillPanel owner, long storeId, int no, string name, string contact, IReadOnlyList<string> items, Action? onRemove = null, Action<int>? onMove = null)
         {
             _owner = owner;
             _storeId = storeId;
@@ -1176,8 +1207,9 @@ internal sealed class OrderFillPanel : UserControl
             var title = onRemove is null ? $"{no}. {name}" : $"{no}. [긴급] {name}";
             var nameLabel = new Label { Text = title, Dock = DockStyle.Top, Height = 26, Font = AppStyle.Font(12f, true), ForeColor = AppStyle.TextPrimary, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
             _tip.SetToolTip(nameLabel, onRemove is null ? title : title + "\n긴급 발주로 이 날짜 발주서에만 더한 매장이에요 (코스에는 없어요)");
-            var bottom = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, BackColor = fill, Margin = new Padding(0) };
+            var bottom = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, BackColor = fill, Margin = new Padding(0) };
             bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             bottom.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -1196,7 +1228,24 @@ internal sealed class OrderFillPanel : UserControl
                 };
                 remove.LinkClicked += (_, _) => onRemove();
                 _tip.SetToolTip(remove, "이 날짜 발주서에서 이 매장을 빼요");
-                bottom.Controls.Add(remove, 2, 0);
+                bottom.Controls.Add(remove, 3, 0);
+            }
+            if (onMove is not null)
+            {
+                // ◀ ▶ : 긴급 매장 순서 바꾸기 (2026-12-16 사용자 요청). 한 번에 한 칸
+                var move = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Anchor = AnchorStyles.Right, Margin = new Padding(4, 0, 0, 0), BackColor = fill };
+                foreach (var (text, step, hint) in new[] { ("◀", -1, "앞 순서로 옮기기"), ("▶", 1, "뒤 순서로 옮기기") })
+                {
+                    var b = new LinkLabel
+                    {
+                        Text = text, AutoSize = true, Font = AppStyle.Font(10.5f, true), Margin = new Padding(2, 0, 2, 0),
+                        LinkColor = AppStyle.Pine, ActiveLinkColor = AppStyle.Pine, LinkBehavior = LinkBehavior.NeverUnderline,
+                    };
+                    b.LinkClicked += (_, _) => onMove(step);
+                    _tip.SetToolTip(b, hint);
+                    move.Controls.Add(b);
+                }
+                bottom.Controls.Add(move, 2, 0);
             }
             head.Controls.Add(bottom);   // Fill은 먼저 넣어야 이름 줄 아래 나머지를 차지함
             head.Controls.Add(nameLabel);

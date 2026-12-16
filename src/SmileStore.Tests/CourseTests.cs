@@ -357,23 +357,35 @@ public sealed class CourseTests : IDisposable
         db.EnsureCreated();
         var repo = new OrderEntryRepository(db);
         var day = new DateOnly(2026, 12, 16);
-        repo.AddExtraStore(day, 7, 30);
-        repo.AddExtraStore(day, 7, 10);   // 이미 코스에 있는 매장
-        repo.AddExtraStore(day, 7, 31);
-        repo.AddExtraStore(day, 7, 30);   // 두 번 더해도 한 번
+        repo.AddExtraStore(day, 7, 30);           // 맨 뒤
+        repo.AddExtraStore(day, 7, 10);           // 이미 코스에 있는 매장
+        repo.AddExtraStore(day, 7, 31, 0);        // 맨 앞
+        repo.AddExtraStore(day, 7, 30);           // 두 번 더해도 한 번
         repo.SaveCell(day, 7, 30, "바나나", new OrderEntryCell(2, 5, false, null));
         repo.SaveCell(day, 7, 10, "바나나", new OrderEntryCell(1, 1, false, null));
 
         var extras = repo.GetExtraStores(day);
-        Assert.Equal([30L, 10L, 31L], extras[7]);
+        Assert.Equal([new ExtraStore(30, null), new ExtraStore(10, null), new ExtraStore(31, 0)], extras[7]);
         Assert.Empty(repo.GetExtraStores(day.AddDays(7)));   // 그 날짜에만
 
         var courses = OrderExtra.Apply([new CourseEntry(7, "A", DayOfWeek.Wednesday, [10, 11]), new CourseEntry(8, "B", DayOfWeek.Wednesday, [12])], extras);
-        Assert.Equal([10L, 11L, 30L, 31L], courses[0].StoreIds);   // 코스 매장 뒤에, 겹치는 매장은 한 번만
+        Assert.Equal([31L, 10L, 11L, 30L], courses[0].StoreIds);   // 자리대로, 겹치는 매장은 한 번만
         Assert.Equal([12L], courses[1].StoreIds);
 
+        // 순서 바꾸기 : 30을 앞으로 한 칸 → 10, 30, 11 사이
+        var full = OrderExtra.Move(courses[0].StoreIds, 30, -1);
+        Assert.Equal([31L, 10L, 30L, 11L], full);
+        Assert.Equal([31L, 10L, 30L, 11L], OrderExtra.Move(full, 31, -1));   // 맨 앞에서 더 앞으로는 그대로
+        var pos = OrderExtra.Positions(full, [30, 31]);
+        Assert.Equal([new ExtraStore(31, 0), new ExtraStore(30, 10)], pos);
+        repo.SetExtraOrder(day, 7, pos);
+        var again = OrderExtra.Apply(new CourseEntry(7, "A", DayOfWeek.Wednesday, [10, 11]), repo.GetExtraStores(day)[7]);
+        Assert.Equal(full, again.StoreIds);   // 다시 열어도 같은 순서
+        // 앞 매장이 코스에서 빠지면 맨 뒤로
+        Assert.Equal([31L, 11L, 30L], OrderExtra.Apply(new CourseEntry(7, "A", DayOfWeek.Wednesday, [11]), pos).StoreIds);
+
         repo.RemoveExtraStore(day, 7, 30);
-        Assert.Equal([10L, 31L], repo.GetExtraStores(day)[7]);
+        Assert.Equal([31L], repo.GetExtraStores(day)[7].Select(e => e.StoreId));
         var e = repo.Get(day, 7);
         Assert.Equal(OrderEntryCell.Empty, e.Get(30, "바나나"));   // 뺀 매장의 숫자도 지움
         Assert.Equal(new OrderEntryCell(1, 1, false, null), e.Get(10, "바나나"));
