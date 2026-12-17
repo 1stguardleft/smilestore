@@ -18,15 +18,15 @@ public sealed class StoreAddressView : UserControl
 {
     private readonly AppHost _host;
 
-    private readonly DataGridView _grid = new();
+    private readonly AntTable _grid = new();   // AntdUI 표 (2026-12-17)
     private readonly Label _summary = new() { Dock = DockStyle.Fill, Font = AppStyle.Section(), ForeColor = AppStyle.TextPrimary, TextAlign = ContentAlignment.MiddleLeft };
     private readonly Label _dbInfo = new() { AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Anchor = AnchorStyles.Right, Margin = new Padding(8, 0, 0, 0) };
-    private readonly Label _notice = AppStyle.NoticeBand("", "warn");
+    private readonly NoticeBar _notice = AppStyle.NoticeBand("", "warn");
     private readonly AntdUI.Button _reload = AppStyle.SecondaryButton("홈페이지와 다시 맞춰 보기");
     private readonly AntdUI.Button _apply = AppStyle.PineButton("판매박사에 넣기");
     private readonly AntdUI.Button _coordBtn = AppStyle.SecondaryButton("세븐 홈페이지에서 좌표 받기");
     private readonly AntdUI.Input _search = AntdKit.Input("매장 이름이나 주소로 찾기");
-    private readonly ComboBox _filter = new() { DropDownStyle = ComboBoxStyle.DropDownList, Font = AppStyle.Font(11f), Width = 260, Margin = new Padding(16, 10, 0, 0) };
+    private readonly AntdUI.Select _filter = new() { Font = AppStyle.Font(11f), Radius = 8, Size = new Size(260, 40), ListAutoWidth = true, Dock = DockStyle.Fill, Margin = new Padding(16, 0, 0, 8) };   // AntdUI 고르기 칸 (2026-12-17)
 
     private readonly List<Item> _items = [];
     private IReadOnlyList<SevenBranch> _branches = [];
@@ -116,29 +116,24 @@ public sealed class StoreAddressView : UserControl
         _notice.Visible = false;
         root.Controls.Add(_notice, 0, 1);
 
-        AppStyle.StyleGrid(_grid);
-        _grid.AllowUserToAddRows = false;
-        _grid.AllowUserToDeleteRows = false;
-        _grid.AllowUserToResizeRows = false;
-        _grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
-        _grid.MultiSelect = false;
-        _grid.Columns.Add(new DataGridViewCheckBoxColumn { HeaderText = "넣기", Width = 64, SortMode = DataGridViewColumnSortMode.NotSortable });
-        _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "매장", Width = 230, ReadOnly = true, SortMode = DataGridViewColumnSortMode.NotSortable });
-        _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "기사", Width = 90, ReadOnly = true, SortMode = DataGridViewColumnSortMode.NotSortable });
-        _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "상태", Width = 200, ReadOnly = true, SortMode = DataGridViewColumnSortMode.NotSortable });
-        _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "판매박사 지금 주소", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, FillWeight = 45, ReadOnly = true, SortMode = DataGridViewColumnSortMode.NotSortable });
-        _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "넣을 주소", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, FillWeight = 55, ReadOnly = true, SortMode = DataGridViewColumnSortMode.NotSortable });
-        _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "좌표", Width = 110, ReadOnly = true, SortMode = DataGridViewColumnSortMode.NotSortable });
-        _grid.Columns.Add(new DataGridViewButtonColumn { HeaderText = "", Text = "직접 고치기", UseColumnTextForButtonValue = true, Width = 120, FlatStyle = FlatStyle.Flat });
-        _grid.CurrentCellDirtyStateChanged += (_, _) => { if (_grid.IsCurrentCellDirty) _grid.CommitEdit(DataGridViewDataErrorContexts.Commit); };
-        _grid.CellValueChanged += (_, e) =>
+        _grid.AddCheckColumn("넣기", 64);
+        _grid.AddColumn("매장", 230);
+        _grid.AddColumn("기사", 90);
+        _grid.AddColumn("상태", 200);
+        _grid.AddColumn("판매박사 지금 주소", 330);
+        _grid.AddColumn("넣을 주소", 400);
+        _grid.AddColumn("좌표", 110);
+        _grid.AddColumn("", 130, AntdUI.ColumnAlign.Center);
+        _grid.EmptyText = "보여 줄 매장이 없어요";
+        _grid.CanCheck = (row, _) => row.Tag is Item it && it.Change is not null;   // 넣을 주소가 없으면 켤 수 없음
+        _grid.RowChecked += (row, col, value) =>
         {
-            if (e.RowIndex < 0 || e.ColumnIndex != ColPut || _grid.Rows[e.RowIndex].Tag is not Item it) return;
-            it.Skip = !(bool)(_grid.Rows[e.RowIndex].Cells[ColPut].Value ?? false);
+            if (col != ColPut || row.Tag is not Item it) return;
+            it.Skip = !value;
             UpdateSummary();
         };
-        _grid.CellContentClick += (_, e) => { if (e.RowIndex >= 0 && e.ColumnIndex == ColEdit) Ui.RunSafe(this, _host.Log, "매장 주소 직접 고치기", () => Edit(e.RowIndex)); };
-        _grid.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0 && e.ColumnIndex != ColPut && e.ColumnIndex != ColEdit) Ui.RunSafe(this, _host.Log, "매장 주소 직접 고치기", () => Edit(e.RowIndex)); };
+        _grid.ButtonClick += (row, col) => { if (col == ColEdit) Ui.RunSafe(this, _host.Log, "매장 주소 직접 고치기", () => Edit(row)); };
+        _grid.RowDoubleClick += (row, col) => { if (col != ColPut && col != ColEdit) Ui.RunSafe(this, _host.Log, "매장 주소 직접 고치기", () => Edit(row)); };
 
         var titleRow = new TableLayoutPanel { Dock = DockStyle.Top, Height = 34, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
         titleRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -363,42 +358,41 @@ public sealed class StoreAddressView : UserControl
 
     private void Fill(long? keep = null)
     {
-        keep ??= _grid.CurrentRow?.Tag is Item cur ? cur.Store.Id : null;
-        _grid.Rows.Clear();
+        keep ??= _grid.SelectedRow?.Tag is Item cur ? cur.Store.Id : null;
+        _grid.ClearRows();
+        GridRow? pick = null;
         foreach (var it in _items.Where(Matches).OrderBy(Order).ThenBy(i => i.Store.Driver, StringComparer.CurrentCulture)
                                  .ThenBy(i => i.Store.Name, StringComparer.CurrentCulture))
         {
             var change = it.Change;
-            int r = _grid.Rows.Add(it.Put, it.Store.FullName, it.Store.Driver.Length > 0 ? it.Store.Driver : "(없음)", it.StateText,
+            var row = _grid.AddRow(it.Put, it.Store.FullName, it.Store.Driver.Length > 0 ? it.Store.Driver : "(없음)", it.StateText,
                                    it.Store.Address.Length > 0 ? it.Store.Address : "(비어 있음)",
-                                   change is null ? (it.NewAddress is null ? "" : "(지금과 같음)") : $"{change.NewAddr1} {change.NewAddr2}".Trim());
-            var row = _grid.Rows[r];
+                                   change is null ? (it.NewAddress is null ? "" : "(지금과 같음)") : $"{change.NewAddr1} {change.NewAddr2}".Trim(),
+                                   "", new AntdUI.CellButton("edit", "직접 고치기") { Ghost = true, BorderWidth = 1 });
             row.Tag = it;
-            var put = row.Cells[ColPut];
-            put.ReadOnly = change is null;   // 넣을 주소가 없으면 켤 수 없음
-            if (change is null) put.Style.BackColor = AppStyle.Subtle;
-            var state = row.Cells[ColState];
-            if (it.NeedsHand) { state.Style.ForeColor = AppStyle.Problem; state.Style.Font = AppStyle.Font(10.5f, true); }
-            else if (it.Status == StoreAddressStatus.Check && it.Manual is null) { state.Style.ForeColor = AppStyle.Attn; state.Style.Font = AppStyle.Font(10.5f, true); state.ToolTipText = "지금 주소와 동·도로 이름이 하나도 안 겹쳐요(대개 지번 ↔ 도로명). 다른 매장이 아닌지 한 번 봐 주세요."; }
-            else if (it.Manual is not null) state.Style.ForeColor = AppStyle.Info;
-            else if (change is null) state.Style.ForeColor = AppStyle.GrayText;
-            if (it.Store.Address.Length == 0) row.Cells[ColNow].Style.ForeColor = AppStyle.GrayText;
-            if (it.Manual is not null) row.Cells[ColNew].Style.ForeColor = AppStyle.Info;
-            var coord = row.Cells[ColCoord];
+            if (change is null) row.Cell(ColPut).Back = AppStyle.Subtle;
+            var state = row.Cell(ColState);
+            if (it.NeedsHand) { state.Fore = AppStyle.Problem; state.Bold = true; }
+            else if (it.Status == StoreAddressStatus.Check && it.Manual is null) { state.Fore = AppStyle.Attn; state.Bold = true; row.Tip = "지금 주소와 동·도로 이름이 하나도 안 겹쳐요(대개 지번 ↔ 도로명). 다른 매장이 아닌지 한 번 봐 주세요."; }
+            else if (it.Manual is not null) state.Fore = AppStyle.Info;
+            else if (change is null) state.Fore = AppStyle.GrayText;
+            if (it.Store.Address.Length == 0) row.Cell(ColNow).Fore = AppStyle.GrayText;
+            if (it.Manual is not null) row.Cell(ColNew).Fore = AppStyle.Info;
             if (_coords.TryGetValue(it.Store.Id, out var co))
             {
-                coord.Value = $"있음 ({co.FetchedAt:M/d})";
-                coord.Style.ForeColor = AppStyle.OkGreenText;
-                coord.ToolTipText = $"홈페이지 지점 : {co.BranchName}\n{co.BranchAddress}\n위도 {co.Lat:0.00000}, 경도 {co.Lng:0.00000}";
+                row[ColCoord] = $"있음 ({co.FetchedAt:M/d})";
+                row.Cell(ColCoord).Fore = AppStyle.OkGreenText;
+                row.Tip ??= $"홈페이지 지점 : {co.BranchName}\n{co.BranchAddress}\n위도 {co.Lat:0.00000}, 경도 {co.Lng:0.00000}";
             }
             else
             {
-                coord.Value = it.Personal ? "-" : "없음";
-                coord.Style.ForeColor = it.Personal ? AppStyle.GrayText : AppStyle.Attn;
+                row[ColCoord] = it.Personal ? "-" : "없음";
+                row.Cell(ColCoord).Fore = it.Personal ? AppStyle.GrayText : AppStyle.Attn;
             }
-            if (keep == it.Store.Id) { _grid.ClearSelection(); row.Selected = true; _grid.CurrentCell = row.Cells[ColStore]; }
+            if (keep == it.Store.Id) pick = row;
         }
-        if (keep is null) _grid.ClearSelection();
+        _grid.Bind();
+        if (pick is not null) { _grid.SelectedRow = pick; _grid.ScrollTo(pick); }
         UpdateSummary();
     }
 
@@ -415,9 +409,9 @@ public sealed class StoreAddressView : UserControl
         _summary.ForeColor = _items.Any(i => i.NeedsHand) ? AppStyle.Attn : AppStyle.TextPrimary;
     }
 
-    private void Edit(int rowIndex)
+    private void Edit(GridRow row)
     {
-        if (_busy || _grid.Rows[rowIndex].Tag is not Item it) return;
+        if (_busy || row.Tag is not Item it) return;
         using var f = new StoreAddressEditForm(it.Store, _branches, it.Candidates, it.Manual ?? it.NewAddress);
         if (f.ShowDialog(FindForm()) != DialogResult.OK) return;
         if (f.Cleared)

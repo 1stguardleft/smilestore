@@ -119,6 +119,8 @@ html,body{overflow-x:hidden}
         <div class="card-actions d-flex gap-2 align-items-center"><span class="badge" id="cBadge"></span><button class="btn btn-sm btn-outline-primary" id="prevD">‹ 앞 요일</button><button class="btn btn-sm btn-outline-primary" id="nextD">뒤 요일 ›</button></div></div>
       <div class="card-body">
         <div class="row g-3 mb-3" id="cKpi"></div>
+        <div class="alert alert-warning mb-0" id="cNone" hidden></div>
+        <div id="cBody">
         <div class="hint mb-1">노선도 : 코스 순서대로 이었어요. 회색 = 이 기간 이 요일에 배송이 없었던 매장, 점선 = 코스 밖으로 배송한 매장</div>
         <div class="route mb-3" id="route"></div>
         <div class="row g-3">
@@ -126,6 +128,7 @@ html,body{overflow-x:hidden}
           <div class="col-xl-6"><div class="d-flex align-items-center mb-1"><h4 class="mb-0">코스 경로</h4><button type="button" class="btn btn-sm btn-outline-primary ms-auto" id="suggBtn" hidden>추천 순서 겹쳐 보기</button></div><div id="cmap" class="chart" style="height:420px"></div><div class="small mt-1" id="suggText"></div><div class="hint" id="mapNote"></div></div>
         </div>
         <div class="tbl-wrap mt-3"><table class="table table-sm card-table mb-0" id="ctbl"><thead><tr><th>순서</th><th>매장</th><th>지역</th><th class="text-end">앞 매장에서</th><th class="text-end">배송한 날</th><th class="text-end">한 번 평균</th><th class="text-end">기간 합계</th><th class="text-end">반품률</th></tr></thead><tbody></tbody></table></div>
+        </div>
       </div>
     </div>
 
@@ -175,9 +178,10 @@ function load(d){
   D=d;FROM=new Date(d.from+'T00:00:00');
   WD=new Int8Array(d.days);for(let i=0;i<d.days;i++){const x=new Date(FROM);x.setDate(x.getDate()+i);WD[i]=x.getDay()}
   $('#wait').hidden=true;$('#app').hidden=false;
-  // 처음 고를 코스 : 기간 안 매출이 가장 많은 (기사, 요일)
+  // 처음 고를 코스 : 발주서 작성에 등록된 코스 중 기간 안 매출이 가장 많은 (기사, 요일), 등록된 코스가 없으면 매출이 가장 많은 곳
   const tot=new Map();for(const[s,di,k,v]of d.rows){const key=k*7+WD[di];tot.set(key,(tot.get(key)||0)+v)}
-  let bk=-1,bv=-1;for(const[k,v]of tot)if(v>bv){bv=v;bk=k}
+  const reg=new Set(d.courses.map(c=>c.d*7+c.w));
+  let bk=-1,bv=-1;for(const[k,v]of tot)if(v>bv&&(!reg.size||reg.has(k))){bv=v;bk=k}
   if(bk>=0){ST.d=Math.floor(bk/7);ST.w=bk%7}else if(d.courses.length){ST.d=d.courses[0].d;ST.w=d.courses[0].w}
   $('#foot').textContent=`자료 : ${d.source} · 판매박사 판매 전표(전표에 적힌 기사) ${d.from} ~ ${d.to} · 코스는 발주서 작성의 코스 순서 · 한 번 평균 = 배송한 날 하루 평균`;
   drawAll();Object.values(charts).forEach(c=>c.resize());
@@ -290,25 +294,40 @@ function drawCourse(){
   const k=ST.d,w=ST.w,col=dcol(k),s0=AG.s0;
   const course=D.courses.find(c=>c.d===k&&c.w===w);
   const daysK=AG.days[k*7+w];const N=daysK.size;
+  $('#cNone').hidden=!!course;$('#cBody').hidden=!course;
+  if(course)['cbar','cmap'].forEach(id=>charts[id]&&charts[id].resize());   // 숨겨진 동안 창 크기가 바뀌었을 수 있음
+  if(!course){
+    // 발주서 작성에 코스가 없으면 전표로 코스를 만들어 보여 주지 않고 '코스 미등록'만 (2026-12-16 사용자 요청)
+    mapHl=()=>{};
+    let sumK=0;const storesK=new Set();
+    for(const r of D.rows){const[s,di,kk]=r;if(di<s0||WD[di]!==w||kk!==k)continue;sumK+=val(r);if(r[3]>0)storesK.add(s)}
+    $('#cTitle').innerHTML=`<span class="swatch" style="background:${col}"></span>${esc(D.drivers[k])} · ${WDN[w]}요일`;
+    const b=$('#cBadge');b.textContent='코스 미등록';b.className='badge bg-yellow-lt';
+    const kpi=(l,v,sub)=>`<div class="col-6 col-lg"><div class="hint">${l}</div><div class="h2 mb-0 num">${v}</div><div class="kpi-mini hint">${sub}</div></div>`;
+    $('#cKpi').innerHTML=kpi(`${WDN[w]}요일 배송한 날`,`${N}일`,`최근 ${ST.wk}주 중 · 전표 기준`)+kpi('하루 평균',N?won(sumK/N):'-',ST.meas==='s'?'이 기사 전표 매출 ÷ 배송한 날':'이 기사 전표 반품 ÷ 배송한 날')+
+      kpi('배송한 매장',`${storesK.size}곳`,'이 기사 전표에 나온 매장');
+    $('#cNone').innerHTML=`<b>코스 미등록</b> : 발주서 작성에 ${esc(D.drivers[k])} 기사의 ${WDN[w]}요일 코스가 없어요. 노선도·경로·매장 표는 발주서 작성 › 코스에 등록된 코스만 보여 줘요.`;
+    return;
+  }
   // 매장마다 : 이 요일(기간 안) 배송한 날·합계·반품 (어느 기사 전표든)
   const per=new Map();const get=s=>per.get(s)||(per.set(s,{s,days:new Set(),v:0,sales:0,ret:0,byK:false}),per.get(s));
   for(const r of D.rows){const[s,di,kk]=r;if(di<s0||WD[di]!==w)continue;
-    const inCourse=course&&course.s.includes(s);if(!inCourse&&kk!==k)continue;
+    const inCourse=course.s.includes(s);if(!inCourse&&kk!==k)continue;
     const o=get(s);if(r[3]>0)o.days.add(di);o.v+=val(r);o.sales+=r[3];o.ret+=r[4];if(kk===k)o.byK=true}
-  const seq=course?course.s:[...per.values()].filter(o=>o.byK).sort((a,b)=>b.v-a.v).map(o=>o.s);
+  const seq=course.s;
   const inSet=new Set(seq);
-  const extra=course?[...per.values()].filter(o=>o.byK&&!inSet.has(o.s)&&o.days.size>0).sort((a,b)=>b.days.size-a.days.size||b.v-a.v).map(o=>o.s):[];
+  const extra=[...per.values()].filter(o=>o.byK&&!inSet.has(o.s)&&o.days.size>0).sort((a,b)=>b.days.size-a.days.size||b.v-a.v).map(o=>o.s);
   const st=s=>per.get(s)||{s,days:new Set(),v:0,sales:0,ret:0};
   const one=o=>o.days.size?o.v/o.days.size:0;
 
   $('#cTitle').innerHTML=`<span class="swatch" style="background:${col}"></span>${esc(D.drivers[k])} · ${WDN[w]}요일 코스`;
-  const b=$('#cBadge');b.textContent=course?`프로그램 코스 ${course.s.length}곳`:'프로그램에 코스 없음 · 전표로 본 매장';b.className='badge '+(course?'bg-green-lt':'bg-yellow-lt');
+  const b=$('#cBadge');b.textContent=`프로그램 코스 ${course.s.length}곳`;b.className='badge bg-green-lt';
   const delivered=seq.filter(s=>st(s).days.size>0).length;
   const sumV=seq.reduce((a,s)=>a+st(s).v,0)+extra.reduce((a,s)=>a+st(s).v,0);
   const kpi=(l,v,sub)=>`<div class="col-6 col-lg"><div class="hint">${l}</div><div class="h2 mb-0 num">${v}</div><div class="kpi-mini hint">${sub}</div></div>`;
   $('#cKpi').innerHTML=kpi(`${WDN[w]}요일 배송한 날`,`${N}일`,`최근 ${ST.wk}주 중`)+kpi('하루 평균',N?won(sumV/N):'-',ST.meas==='s'?'이 코스 매장 매출 합계 ÷ 배송한 날':'반품 합계 ÷ 배송한 날')+
-    kpi('코스 매장 중 배송한 곳',course?`${delivered} / ${seq.length}곳`:`${seq.length}곳`,course?'이 기간 이 요일에 한 번이라도':'전표로 본 매장')+
-    kpi('코스 밖 배송',`${extra.length}곳`,course?'코스에 없는데 이 기사가 이 요일에 배송':'-');
+    kpi('코스 매장 중 배송한 곳',`${delivered} / ${seq.length}곳`,'이 기간 이 요일에 한 번이라도')+
+    kpi('코스 밖 배송',`${extra.length}곳`,'코스에 없는데 이 기사가 이 요일에 배송');
 
   // 노선도
   const all=[...seq.map(s=>({s,extra:false})),...extra.map(s=>({s,extra:true}))];

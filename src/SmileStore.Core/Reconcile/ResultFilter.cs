@@ -22,7 +22,7 @@ public static class ResultFilter
     public static ReconcileSummary Summarize(IReadOnlyCollection<ReconcileRow> rows) => new()
     {
         Total = rows.Count,
-        OkCount = rows.Count(r => r.Status == ReconcileStatus.일치),
+        OkCount = rows.Count(r => r.Status.IsOk()),
         CheckCount = rows.Count(r => r.Status.NeedsCheck()),
         ZeroCount = rows.Count(r => r.Status == ReconcileStatus.확인불필요0원),
         PanSum = rows.Sum(r => r.PanAmount ?? 0m),

@@ -24,7 +24,7 @@ public sealed class MatchReconcileEngineTests
         Assert.Equal(D(12, 1), Dec.PanFrom);
         Assert.Equal(D(12, 4), Dec.PanTo);
         Assert.Equal(D(12, 1), Dec.SevFrom);
-        Assert.Equal(D(12, 7), Dec.SevTo);
+        Assert.Equal(D(12, 4), Dec.SevTo);                 // 세븐도 기준 출고일까지 (2026-12-16)
     }
 
     [Fact]
@@ -47,11 +47,11 @@ public sealed class MatchReconcileEngineTests
     }
 
     [Fact]
-    public void 정산대상일_기간_세븐은_오늘까지_그달_말일_넘지_않음()
+    public void 정산대상일_기간_세븐도_기준출고일까지()
     {
         var p = new ClosePeriod(D(12, 8), D(12, 4));       // 12/8에 12/4를 정산
         Assert.Equal((D(12, 1), D(12, 4)), (p.PanFrom, p.PanTo));
-        Assert.Equal((D(12, 1), D(12, 8)), (p.SevFrom, p.SevTo));
+        Assert.Equal((D(12, 1), D(12, 4)), (p.SevFrom, p.SevTo));   // 12/5~12/8 입고는 안 읽음
         var nov = new ClosePeriod(D(12, 8), D(11, 30));    // 12/8에 11/30을 정산
         Assert.Equal((D(11, 1), D(11, 30)), (nov.PanFrom, nov.PanTo));
         Assert.Equal((D(11, 1), D(11, 30)), (nov.SevFrom, nov.SevTo));
@@ -75,10 +75,10 @@ public sealed class MatchReconcileEngineTests
     {
         var r = Run(
             [Pan("A점 100", 30_000, D(12, 1)), Pan("A점 100", 30_000, D(12, 4))],
-            [Sev("100", 30_000, D(12, 5)), Sev("100", 30_000, D(12, 1))]);
+            [Sev("100", 30_000, D(12, 3)), Sev("100", 30_000, D(12, 1))]);
         Assert.All(r.Rows, x => Assert.Equal(ReconcileStatus.일치, x.Status));
         Assert.Contains(r.Rows, x => x.PanDate == D(12, 1) && x.SevDate == D(12, 1));
-        Assert.Contains(r.Rows, x => x.PanDate == D(12, 4) && x.SevDate == D(12, 5));
+        Assert.Contains(r.Rows, x => x.PanDate == D(12, 4) && x.SevDate == D(12, 3));
     }
 
     [Fact]
@@ -91,17 +91,15 @@ public sealed class MatchReconcileEngineTests
     }
 
     [Fact]
-    public void 한쪽에만_있으면_미존재_기준출고일_이후_입고는_참고()
+    public void 한쪽에만_있으면_미존재_기준출고일_뒤_입고는_안_봄()
     {
         var r = Run(
             [Pan("A점 100", 10_000, D(12, 2))],
             [Sev("100", 7_000, D(12, 3)), Sev("200", 5_000, D(12, 6))]);
         Assert.Contains(r.Rows, x => x.Status == ReconcileStatus.세븐에없음 && x.PanDate == D(12, 2));
         Assert.Contains(r.Rows, x => x.Status == ReconcileStatus.판매박사에없음 && x.SevDate == D(12, 3));
-        var late = r.Rows.Single(x => x.StoreCode == "200");
-        Assert.Equal(ReconcileStatus.판매박사에없음, late.Status);
-        Assert.Contains("기준 출고일 이후", late.Note);
-        Assert.Equal(3, r.Summary.CheckCount);
+        Assert.DoesNotContain(r.Rows, x => x.StoreCode == "200");   // 12/6 입고 : 기준 출고일(12/4) 뒤라 이번 정산에서 안 봄 (2026-12-16)
+        Assert.Equal(2, r.Summary.CheckCount);
     }
 
     [Fact]

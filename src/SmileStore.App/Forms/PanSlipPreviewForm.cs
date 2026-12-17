@@ -1,3 +1,4 @@
+using SmileStore.App.Controls;
 using SmileStore.Core.Course;
 
 namespace SmileStore.App.Forms;
@@ -25,9 +26,10 @@ internal sealed class PanSlipPreviewForm : Form
 {
     private readonly PanSlipPlan _plan;
     private readonly PanSlipActions _actions;
-    private readonly DataGridView _slips = NewGrid();
-    private readonly DataGridView _lines = NewGrid();
-    private readonly DataGridView _notes = NewGrid();
+    // AntdUI 표 (2026-12-17)
+    private readonly AntTable _slips = new();
+    private readonly AntTable _lines = new();
+    private readonly AntTable _notes = new();
     private bool _busy;
     private Label? _linesTitle;
     private AntdUI.Button? _insertBtn;
@@ -83,27 +85,25 @@ internal sealed class PanSlipPreviewForm : Form
         top.Controls.Add(summary);
 
         // 가운데 위 : 전표 목록 (코스 순서 = 넣는 순서)
-        Columns(_slips, ("매장", 30), ("구분", 8), ("품목", 7), ("수량", 7), ("금액", 13), ("상태", 35));
-        foreach (int c in new[] { 2, 3, 4 }) _slips.Columns[c].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
+        Columns(_slips, [2, 3, 4], ("매장", 30), ("구분", 8), ("품목", 7), ("수량", 7), ("금액", 13), ("상태", 35));
         foreach (var s in plan.Slips)
         {
-            int r = _slips.Rows.Add(s.StoreName, s.Kind.ToString(), s.Lines.Count, s.TotalQty, s.Total.ToString("N0"), s.Blocker ?? "넣을 전표");
-            var row = _slips.Rows[r];
+            var (back, fore) = s.Kind == PanSlipKind.입고 ? (AppStyle.AccentSoft, AppStyle.Accent) : (AppStyle.CheckRedBg, AppStyle.CheckRedText);
+            var row = _slips.AddRow(s.StoreName, new AntdUI.CellTag(s.Kind.ToString()) { Fore = fore, Back = back, BorderWidth = 0 },
+                                    s.Lines.Count, s.TotalQty, s.Total.ToString("N0"), s.Blocker ?? "넣을 전표");
             row.Tag = s;
-            var kind = row.Cells[1].Style;
-            (kind.BackColor, kind.ForeColor) = s.Kind == PanSlipKind.입고 ? (AppStyle.AccentSoft, AppStyle.Accent) : (AppStyle.CheckRedBg, AppStyle.CheckRedText);
-            kind.SelectionBackColor = kind.BackColor; kind.SelectionForeColor = kind.ForeColor;
-            if (s.Blocked) { row.DefaultCellStyle.ForeColor = AppStyle.Faint; row.Cells[5].Style.ForeColor = AppStyle.Attn; }
+            if (s.Blocked) { row.Fore = AppStyle.Faint; row.Cell(5).Fore = AppStyle.Attn; }
         }
-        _slips.SelectionChanged += (_, _) => ShowSlip();
+        _slips.Bind();
+        _slips.SelectIndexChanged += (_, _) => ShowSlip();
 
         // 가운데 아래 : 고른 전표의 품목 (+ 확인할 것이 있으면 오른쪽에)
-        Columns(_lines, ("상품", 46), ("수량", 14), ("단가", 18), ("금액", 22));
-        foreach (int c in new[] { 1, 2, 3 }) _lines.Columns[c].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
-        Columns(_notes, ("매장", 30), ("품목", 25), ("내용", 45));
-        foreach (var x in plan.Notes) _notes.Rows.Add(x.Store, x.Item, x.Message);
+        Columns(_lines, [1, 2, 3], ("상품", 46), ("수량", 14), ("단가", 18), ("금액", 22));
+        Columns(_notes, [], ("매장", 30), ("품목", 25), ("내용", 45));
+        foreach (var x in plan.Notes) _notes.AddRow(x.Store, x.Item, x.Message);
+        _notes.Bind();
 
-        var split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, SplitterWidth = 8 };
+        var split = new AntdUI.Splitter { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, SplitterWidth = 8 };   // AntdUI 창 나누기 (2026-12-17)
         split.Panel1.Controls.Add(_slips);
         split.Panel1.Controls.Add(Heading($"전표 {plan.Slips.Count}장 · 위에서부터 넣어요 · 줄을 고르면 아래에 품목이 보여요"));
         _slips.BringToFront();
@@ -115,7 +115,7 @@ internal sealed class PanSlipPreviewForm : Form
         if (plan.Notes.Count == 0) split.Panel2.Controls.Add(linesBox);
         else
         {
-            var side = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Vertical, SplitterWidth = 8 };
+            var side = new AntdUI.Splitter { Dock = DockStyle.Fill, Orientation = Orientation.Vertical, SplitterWidth = 8 };
             side.Panel1.Controls.Add(linesBox);
             side.Panel2.Controls.Add(_notes);
             side.Panel2.Controls.Add(Heading($"확인할 것 {plan.Notes.Count}건 (빠지는 품목 등)", AppStyle.Attn));
@@ -150,7 +150,7 @@ internal sealed class PanSlipPreviewForm : Form
         Shown += (_, _) =>
         {
             split.SplitterDistance = Math.Max(160, split.Height * 55 / 100);
-            if (_slips.Rows.Count > 0) { _slips.Rows[0].Selected = true; ShowSlip(); }
+            if (_slips.Rows.Count > 0) { _slips.SelectFirst(); ShowSlip(); }
         };
     }
 
@@ -216,38 +216,20 @@ internal sealed class PanSlipPreviewForm : Form
 
     private void ShowSlip()
     {
-        _lines.Rows.Clear();
-        if (_slips.SelectedRows.Count == 0 || _slips.SelectedRows[0].Tag is not PanPlannedSlip s) { _linesTitle!.Text = "품목"; return; }
+        _lines.ClearRows();
+        if (_slips.SelectedRow?.Tag is not PanPlannedSlip s) { _lines.Bind(); _linesTitle!.Text = "품목"; return; }
         _linesTitle!.Text = $"품목 · {s.StoreName} {s.Kind}" + (s.Blocked ? $" (넣지 않음 : {s.Blocker})" : "");
         foreach (var l in s.Lines)
-            _lines.Rows.Add(l.ProductName, l.Qty, l.Price.ToString("N0"), l.Amount.ToString("N0"));
-        int r = _lines.Rows.Add("합계", s.TotalQty, "", s.Total.ToString("N0"));
-        _lines.Rows[r].DefaultCellStyle.Font = AppStyle.Font(10f, true);
-        _lines.ClearSelection();
+            _lines.AddRow(l.ProductName, l.Qty, l.Price.ToString("N0"), l.Amount.ToString("N0"));
+        _lines.AddRow("합계", s.TotalQty, "", s.Total.ToString("N0")).Bold = true;
+        _lines.Bind();
     }
 
-    private static DataGridView NewGrid()
+    /// <summary>열을 더한다. right = 오른쪽 맞춤 열 번호, 나머지 긴 글은 줄을 바꿔 보임.</summary>
+    private static void Columns(AntTable g, int[] right, params (string Title, float Weight)[] cols)
     {
-        var g = new DataGridView();
-        AppStyle.StyleGrid(g);
-        g.Dock = DockStyle.Fill;
-        g.ReadOnly = true;
-        g.AllowUserToAddRows = false;
-        g.AllowUserToDeleteRows = false;
-        g.AllowUserToResizeRows = false;
-        g.RowHeadersVisible = false;
-        g.MultiSelect = false;
-        g.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
-        g.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
-        g.DefaultCellStyle.WrapMode = DataGridViewTriState.True;
-        g.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.AllCells;
-        return g;
-    }
-
-    private static void Columns(DataGridView g, params (string Title, float Weight)[] cols)
-    {
-        foreach (var (t, w) in cols)
-            g.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = t, FillWeight = w, SortMode = DataGridViewColumnSortMode.NotSortable });
+        for (int i = 0; i < cols.Length; i++)
+            g.AddColumn(cols[i].Title, cols[i].Weight, right.Contains(i) ? AntdUI.ColumnAlign.Right : AntdUI.ColumnAlign.Left, wrap: !right.Contains(i));
     }
 
     private static Label Heading(string text, Color? fore = null) => new()

@@ -1,3 +1,4 @@
+using SmileStore.App.Controls;
 using SmileStore.Core.Address;
 using SmileStore.Core.Course;
 using SmileStore.Core.Stats;
@@ -17,7 +18,7 @@ internal sealed class StoreAddressEditForm : Form
     private readonly AntdUI.Input _search = new() { Font = AppStyle.Font(11f), PlaceholderText = "지점 이름이나 주소로 찾기 (예 : 종각, 종로구 관철동)", Radius = 6 };
     private readonly AntdUI.Input _address = new() { Font = AppStyle.Font(12f), PlaceholderText = "넣을 주소 (예 : 서울특별시 종로구 종로 51)", Radius = 6 };
     private readonly Label _check = new() { Dock = DockStyle.Top, Height = 52, Font = AppStyle.Font(10.5f), ForeColor = AppStyle.TextSecondary };
-    private readonly DataGridView _grid = new();
+    private readonly AntTable _grid = new();   // AntdUI 표 (2026-12-17)
     private string? _pickedName;   // 고른 지점 이름 (주소를 그 뒤에 고치면 "직접 입력")
     private string? _pickedAddress;
 
@@ -69,15 +70,9 @@ internal sealed class StoreAddressEditForm : Form
         _search.TextChanged += (_, _) => FillBranches();
         searchHost.Controls.Add(_search);
 
-        AppStyle.StyleGrid(_grid);
-        _grid.ReadOnly = true;
-        _grid.AllowUserToAddRows = false;
-        _grid.AllowUserToResizeRows = false;
-        _grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
-        _grid.MultiSelect = false;
-        _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "홈페이지 지점", Width = 230 });
-        _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "주소", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill });
-        _grid.CellClick += (_, e) => { if (e.RowIndex >= 0) Pick(e.RowIndex); };
+        _grid.AddColumn("홈페이지 지점", 230);
+        _grid.AddColumn("주소", 420);
+        _grid.RowClick += (r, _) => Pick(r);
         var gridCard = AppStyle.InCard(_grid, new Padding(1, 1, 1, 8));
         gridCard.Dock = DockStyle.Fill;
 
@@ -129,18 +124,14 @@ internal sealed class StoreAddressEditForm : Form
     {
         var q = _search.Text.Trim();
         var list = q.Length == 0 ? _candidates : StoreAddressMatcher.Search(_branches, q);
-        _grid.Rows.Clear();
-        foreach (var b in list)
-        {
-            int r = _grid.Rows.Add(b.Name, b.Address);
-            _grid.Rows[r].Tag = b;
-        }
-        _grid.ClearSelection();
+        _grid.ClearRows();
+        foreach (var b in list) _grid.AddRow(b.Name, b.Address).Tag = b;
+        _grid.Bind();
     }
 
-    private void Pick(int row)
+    private void Pick(GridRow row)
     {
-        if (_grid.Rows[row].Tag is not SevenBranch b) return;
+        if (row.Tag is not SevenBranch b) return;
         _pickedName = b.Name;
         _pickedAddress = b.Address;
         _address.Text = b.Address;

@@ -11,7 +11,7 @@ namespace SmileStore.App.Forms;
 public sealed class DbPullForm : Form
 {
     private readonly AppHost _host;
-    private readonly ProgressBar _bar = new() { Dock = DockStyle.Top, Height = 10, Minimum = 0, Maximum = 100 };
+    private readonly AntdUI.Progress _bar = new() { Dock = DockStyle.Top, Height = 16, Shape = AntdUI.TShapeProgress.Round, Fill = AppStyle.Pine, Back = AppStyle.Subtle, ForeColor = AppStyle.TextSecondary };   // AntdUI 진행 막대 (2026-12-17)
     private readonly Label _status = new() { Dock = DockStyle.Top, Height = 64, Font = AppStyle.Font(10.5f), ForeColor = AppStyle.TextPrimary };
     private readonly AntdUI.Button _cancel = AppStyle.SecondaryButton("그만두기");
     private CancellationTokenSource? _cts;
@@ -111,7 +111,7 @@ public sealed class DbPullForm : Form
         _cts = new CancellationTokenSource();
         var progress = new Progress<DbPullProgress>(p =>
         {
-            _bar.Value = Math.Min(100, (int)p.Percent);
+            _bar.Value = (float)Math.Clamp(p.Percent / 100.0, 0, 1);
             _status.Text = $"메인 PC에서 판매박사 자료를 가져오는 중이에요...  {p.Percent:N0}%\n" +
                            "큰 파일이라 몇 분 걸릴 수 있어요.";
         });
@@ -127,7 +127,7 @@ public sealed class DbPullForm : Form
             }
             else
             {
-                _bar.Value = 100;
+                _bar.Value = 1f;
                 Succeeded = true;
                 RecordHistory(DbPullLogRepository.ResultSuccess,
                     result.BackupPath is { } bp ? $"기존 DB 백업: {bp}" : null);

@@ -19,7 +19,9 @@ public sealed class StoreCourseView : UserControl
     private readonly Label _sourceInfo = new() { AutoSize = true, Font = AppStyle.Font(9.5f), ForeColor = AppStyle.TextSecondary, Anchor = AnchorStyles.Right, Margin = new Padding(0, 0, 12, 0) };
     private readonly AntdUI.Button _pull = AppStyle.SecondaryButton("판매박사 자료 다시 읽기");
     private readonly Panel _body = new() { Dock = DockStyle.Fill, Margin = new Padding(0) };
-    private readonly Dictionary<string, UnderlineTab> _tabs = new();
+    // 탭 줄 : AntdUI.Segmented 밑줄 모양 (2026-12-17, 예전 UnderlineTab)
+    private readonly AntdUI.Segmented _tabs = new();
+    private static readonly string[] TabKeys = ["print", "course", "item"];
     private string _tab = "print";
 
     private CourseCatalog? _catalog;
@@ -68,16 +70,24 @@ public sealed class StoreCourseView : UserControl
 
         // 밑줄 탭 + 아래 옅은 구분선
         var tabRow = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0), Padding = new Padding(0, 0, 0, 14) };
-        var tabs = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = new Padding(0) };
-        tabs.Paint += (_, e) => { using var p = new Pen(AppStyle.CardBorder); e.Graphics.DrawLine(p, 0, tabs.Height - 1, tabs.Width, tabs.Height - 1); };
-        tabs.Resize += (_, _) => tabs.Invalidate();
-        foreach (var (key, text) in new[] { ("print", "발주서 출력"), ("course", "코스 (기사 × 요일)"), ("item", "발주서 품목") })
-        {
-            var t = new UnderlineTab(text) { Margin = new Padding(0, 0, 4, 0) };
-            t.Click += (_, _) => ShowTab(key);
-            _tabs[key] = t;
-            tabs.Controls.Add(t);
-        }
+        _tabs.Dock = DockStyle.Left;
+        _tabs.Width = 520;
+        _tabs.Font = AppStyle.Font(11.5f, true);
+        _tabs.BarPosition = AntdUI.TAlignMini.Bottom;
+        _tabs.BarSize = 3;
+        _tabs.BarColor = AppStyle.Pine;
+        _tabs.BackColor = AppStyle.PageBg;
+        _tabs.ForeColor = AppStyle.SidebarText;
+        _tabs.ForeActive = AppStyle.SidebarSelectedText;
+        _tabs.ForeHover = AppStyle.TextPrimary;
+        _tabs.Radius = 0;
+        foreach (var text in new[] { "발주서 출력", "코스 (기사 × 요일)", "발주서 품목" })
+            _tabs.Items.Add(new AntdUI.SegmentedItem { Text = text });
+        _tabs.SelectIndexChanged += (_, _) => { if (_tabs.SelectIndex is >= 0 and < 3 && TabKeys[_tabs.SelectIndex] != _tab) ShowTab(TabKeys[_tabs.SelectIndex]); };
+        var tabs = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0), BackColor = AppStyle.PageBg };
+        tabs.Controls.Add(_tabs);
+        // 탭 아래 가로줄 : AntdUI 구분선 (2026-12-17)
+        tabs.Controls.Add(new AntdUI.Divider { Dock = DockStyle.Bottom, Height = 1, ColorSplit = AppStyle.CardBorder, Thickness = 1f, BackColor = AppStyle.PageBg });
         tabRow.Controls.Add(tabs);
 
         root.Controls.Add(head, 0, 0);
@@ -90,7 +100,8 @@ public sealed class StoreCourseView : UserControl
 
     private void UpdateTabs()
     {
-        foreach (var (k, t) in _tabs) t.Selected = k == _tab;
+        int i = Array.IndexOf(TabKeys, _tab);
+        if (i >= 0 && _tabs.SelectIndex != i) _tabs.SelectIndex = i;
     }
 
     private void ShowTab(string key)

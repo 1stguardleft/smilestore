@@ -152,38 +152,21 @@ internal sealed class RunProgress : Card
     }
 }
 
-/// <summary>얇은 둥근 진행 막대(끝을 알 수 없는 작업용). 짧은 띠가 왼쪽에서 오른쪽으로 계속 흐른다.</summary>
-internal sealed class IndeterminateBar : Control
+/// <summary>
+/// 얇은 둥근 진행 막대(끝을 알 수 없는 작업용). AntdUI.Progress를 가득 채우고 빛이 흐르게(Loading) 한다
+/// (2026-12-17 사용자 요청 : 직접 그리던 막대를 AntdUI로).
+/// </summary>
+internal sealed class IndeterminateBar : AntdUI.Progress
 {
-    private readonly System.Windows.Forms.Timer _timer = new() { Interval = 30 };
-    private float _pos;
-
     public IndeterminateBar()
     {
-        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint
-            | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-        _timer.Tick += (_, _) => { _pos = (_pos + 0.012f) % 1.3f; Invalidate(); };
-        VisibleChanged += (_, _) => { if (Visible) _timer.Start(); else _timer.Stop(); };
-        Disposed += (_, _) => _timer.Dispose();
-    }
-
-    protected override void OnPaint(PaintEventArgs e)
-    {
-        var g = e.Graphics;
-        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        g.Clear(AppStyle.BackOf(Parent));
-        float h = Math.Min(6, Height), y = (Height - h) / 2;
-        using (var track = AppStyle.RoundedPath(new RectangleF(0, y, Width - 1, h), h / 2))
-        using (var b = new SolidBrush(AppStyle.Subtle))
-            g.FillPath(b, track);
-        float segW = Width * 0.3f;
-        float x = (_pos - 0.3f) * Width;
-        var seg = RectangleF.Intersect(new RectangleF(x, y, segW, h), new RectangleF(0, y, Width - 1, h));
-        if (seg.Width > 1)
-        {
-            using var path = AppStyle.RoundedPath(seg, h / 2);
-            using var b = new SolidBrush(AppStyle.Pine);
-            g.FillPath(b, path);
-        }
+        AntdKit.EnsureTheme();
+        Shape = AntdUI.TShapeProgress.Round;
+        Value = 1f;
+        Fill = AppStyle.Pine;
+        Back = AppStyle.Subtle;
+        ForeColor = Color.Transparent;   // 끝을 모르는 작업이라 퍼센트 글자는 숨김
+        Radius = 3;
+        VisibleChanged += (_, _) => Loading = Visible;
     }
 }

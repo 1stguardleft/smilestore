@@ -55,7 +55,7 @@ public sealed class SettingsView : UserControl
     private readonly Label _svSummary = new() { AutoSize = true, Font = AppStyle.Font(10f), Margin = new Padding(14, 11, 0, 0) };
 
     // '전표 넣기'가 켜져 있으면 보이는 빨간 띠 (t2)
-    private readonly Label _slipNotice = AppStyle.NoticeBand("", "danger");
+    private readonly NoticeBar _slipNotice = AppStyle.NoticeBand("", "danger");
 
     // 카드 줄 정보 : 카드 높이를 내용에 맞춰 계산하고, 접힌 줄은 숨긴다 (t4)
     private sealed class Row

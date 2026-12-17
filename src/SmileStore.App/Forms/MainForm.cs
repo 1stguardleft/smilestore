@@ -5,7 +5,7 @@ using SmileStore.Core.DailyClose;
 namespace SmileStore.App.Forms;
 
 // 판매박사 DB 가져오기는 별도 메뉴 없이 일정산 실행 때 자동으로 한다(DailyCloseView.EnsureLatestDb).
-public enum NavKey { Home, DailyClose, DailyCloseLookup, ProductBarcode, Settings, Log, StoreCourse, MonthClose, StatsDashboard, StatsStoreRank, StatsStoreFlow, StoreAddress, StatsDriverCourse }
+public enum NavKey { Home, DailyClose, DailyCloseLookup, ProductBarcode, Settings, Log, StoreCourse, MonthClose, StatsDashboard, StatsStoreRank, StatsStoreFlow, StoreAddress, StatsDriverCourse, Payroll, Expense }
 
 /// <summary>
 /// 셸 화면: 흰 사이드바(전체 메뉴) + 우측 콘텐츠 + 하단 모드 배너.
@@ -23,18 +23,39 @@ public sealed class MainForm : Form
     private const string KeySidebarCollapsed = "sidebar_collapsed";
     private const int SideWide = 240, SideNarrow = 76;
     private readonly List<Control> _wideOnly = new();
-    private readonly ToolTip _navTip = new();
+    private readonly AntTip _navTip = new() { Align = AntdUI.TAlign.Right, InitialDelay = 400 };   // AntdUI 풍선 (2026-12-17)
     private Panel _side = null!;
     private Control _brand = null!;
     private NavItem _fold = null!;
     private bool _collapsed;
+    private Action? _placeBrand;   // 로고·이름 자리 맞추기(접기·펴기)
+
+    // 묶음 접기(2026-12-17 사용자 요청) : 업무·사무·통계·관리 이름을 누르면 그 묶음 메뉴를 접고 편다.
+    // 접은 묶음 이름은 설정에 기억(쉼표로 나열). 메뉴 전체를 좁게 접었을 때는 묶음 이름이 없으므로 모든 메뉴를 보인다.
+    private const string KeyClosedGroups = "sidebar_closed_groups";
+    private sealed class NavGroup(string name, NavSection header, NavItem[] items)
+    {
+        public string Name { get; } = name;
+        public NavSection Header { get; } = header;
+        public NavItem[] Items { get; } = items;
+        public bool Open { get; set; } = true;
+    }
+    private readonly List<NavGroup> _groups = new();
+    private NavGroup _manageGroup = null!;
+    private Panel _bottom = null!;
+    private FlowLayoutPanel _list = null!;
 
     private sealed record MenuDef(NavKey Key, int Icon, string Caption);
 
-    // 하루 업무 순서 : 홈 다음 발주서 작성을 맨 위로(2026-12-16 사용자 요청), 그다음 일정산 수행, 바로 아래 일정산 조회(2026-12-06 사용자 요청)
+    // 맨 위는 홈만. 아래 "업무" 묶음은 하루 업무 순서 : 발주서 작성을 맨 위로(2026-12-16 사용자 요청), 그다음 일정산 수행, 바로 아래 일정산 조회(2026-12-06 사용자 요청)
     private static readonly MenuDef[] Primary =
     [
         new(NavKey.Home, 0xE80F, "홈"),
+    ];
+
+    // 업무 (2026-12-17 사용자 요청) : 홈 아래 매일 하는 일 4개를 묶음 이름 "업무" 아래에 둔다
+    private static readonly MenuDef[] Work =
+    [
         new(NavKey.StoreCourse, 0xE719, "발주서 작성"),        // 2차 (requirement 8장)
         new(NavKey.DailyClose, 0xE9D5, "일정산 수행"),
         new(NavKey.DailyCloseLookup, 0xE721, "일정산 조회"),   // 저장된 날짜별 결과(SQLite)를 결과 화면 모양으로 보기
@@ -48,6 +69,13 @@ public sealed class MainForm : Form
         new(NavKey.StatsStoreRank, 0xE8CB, "매장 순위"),
         new(NavKey.StatsStoreFlow, 0xE8AB, "매장 흐름"),
         new(NavKey.StatsDriverCourse, 0xE806, "기사·코스"),
+    ];
+
+    // 사무 (2026-12-17 사용자 요청) : 통계와 같은 묶음 단계, 자리는 통계 위. 급여 관리·비용 관리는 아직 준비 중 화면
+    private static readonly MenuDef[] Office =
+    [
+        new(NavKey.Payroll, 0xE8C7, "급여 관리"),
+        new(NavKey.Expense, 0xE8EF, "비용 관리"),   // 2026-12-17 사용자 요청, 준비 중 화면
     ];
 
     // 관리 : 가끔 쓰는 것. 상품 바코드(포탈 입고 넣기용, requirement 5.8) · 설정 · 문제 기록(예전 "로그")
@@ -99,7 +127,7 @@ public sealed class MainForm : Form
     {
         var side = _side = new Panel { Dock = DockStyle.Left, Width = SideWide, BackColor = AppStyle.Sidebar };
 
-        var list = new FlowLayoutPanel
+        var list = _list = new FlowLayoutPanel
         {
             Dock = DockStyle.Fill,
             FlowDirection = FlowDirection.TopDown,
@@ -109,19 +137,21 @@ public sealed class MainForm : Form
             AutoScroll = true,
         };
 
+        // 메뉴가 화면보다 길어 세로 스크롤바가 생기면 그만큼 줄 폭을 줄여 가로 스크롤바가 생기지 않게 (2026-12-17)
+        list.ClientSizeChanged += (_, _) => FitListWidth();
         foreach (var d in Primary) list.Controls.Add(MakeNav(d));
-        list.Controls.Add(SectionLabel("통계"));
-        foreach (var d in Stats) list.Controls.Add(MakeNav(d));
+        AddGroup(list, "업무", Work);
+        AddGroup(list, "사무", Office);   // 사무를 통계 위에 (2026-12-17 사용자 요청)
+        AddGroup(list, "통계", Stats);
 
         // 관리(상품 바코드·설정·문제 기록)와 메뉴 접기는 맨 아래에 붙인다
-        var bottom = new FlowLayoutPanel
+        var bottom = _bottom = new FlowLayoutPanel
         {
-            Dock = DockStyle.Bottom, Height = 30 + 12 + 44 * (Manage.Length + 1) + 8 + 12,
+            Dock = DockStyle.Bottom,
             FlowDirection = FlowDirection.TopDown, WrapContents = false,
             BackColor = AppStyle.Sidebar, Padding = new Padding(0, 0, 0, 12),
         };
-        bottom.Controls.Add(SectionLabel("관리"));
-        foreach (var d in Manage) bottom.Controls.Add(MakeNav(d));
+        _manageGroup = AddGroup(bottom, "관리", Manage);
         _fold = new NavItem { Width = SideWide - 1, Height = 44, Margin = new Padding(0, 8, 0, 0) };
         _fold.Activated += (_, _) => SetSidebarCollapsed(!_collapsed, save: true);
         bottom.Controls.Add(_fold);
@@ -132,10 +162,72 @@ public sealed class MainForm : Form
         side.Controls.Add(new Panel { Dock = DockStyle.Right, Width = 1, BackColor = AppStyle.SidebarBorder }); // 콘텐츠와 경계선
 
         bool collapsed = false;
-        try { collapsed = _host.Settings.Get(KeySidebarCollapsed) == "1"; }
+        try
+        {
+            collapsed = _host.Settings.Get(KeySidebarCollapsed) == "1";
+            var closed = (_host.Settings.Get(KeyClosedGroups) ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            foreach (var g in _groups) g.Open = !closed.Contains(g.Name);
+        }
         catch (Exception ex) { _host.Log.Warn($"메뉴 접기 설정 읽기 실패: {ex.Message}"); }
         SetSidebarCollapsed(collapsed, save: false);
         return side;
+    }
+
+    /// <summary>묶음 이름(누르면 접기·펴기) + 그 아래 메뉴들을 붙인다.</summary>
+    private NavGroup AddGroup(Control parent, string name, MenuDef[] defs)
+    {
+        var header = SectionLabel(name);
+        var items = defs.Select(MakeNav).ToArray();
+        var group = new NavGroup(name, header, items);
+        header.Click += (_, _) => SetGroupOpen(group, !group.Open, save: true);
+        _navTip.SetToolTip(header, "누르면 이 묶음을 접거나 펴요");
+        parent.Controls.Add(header);
+        foreach (var item in items) parent.Controls.Add(item);
+        _groups.Add(group);
+        return group;
+    }
+
+    private void SetGroupOpen(NavGroup group, bool open, bool save)
+    {
+        group.Open = open;
+        ApplyGroupVisibility();
+        if (!save) return;
+        _host.Log.Info($"메뉴 묶음 {(open ? "펴기" : "접기")}: {group.Name}");
+        try { _host.Settings.Set(KeyClosedGroups, string.Join(",", _groups.Where(g => !g.Open).Select(g => g.Name))); }
+        catch (Exception ex) { _host.Log.Warn($"메뉴 묶음 접기 설정 저장 실패: {ex.Message}"); }
+    }
+
+    /// <summary>위쪽 메뉴 줄 폭을 보이는 칸 폭(세로 스크롤바 뺀 폭)에 맞춘다.</summary>
+    private void FitListWidth()
+    {
+        int w = _list.ClientSize.Width;
+        if (w <= 0) return;
+        foreach (Control c in _list.Controls)
+            if (c.Width != w) c.Width = w;
+
+    }
+
+    private void ResetListScroll()
+    {
+        if (!_list.HorizontalScroll.Visible) return;
+        _list.AutoScroll = false;
+        _list.AutoScroll = true;
+        _list.PerformLayout();
+    }
+
+    /// <summary>묶음이 접혔으면 그 메뉴를 숨긴다(메뉴 전체를 좁게 접었을 때는 모두 보임). 아래 관리 칸 높이도 맞춘다.</summary>
+    private void ApplyGroupVisibility()
+    {
+        _side.SuspendLayout();
+        foreach (var g in _groups)
+        {
+            foreach (var item in g.Items) item.Visible = _collapsed || g.Open;
+            g.Header.Open = g.Open;   // 오른쪽 ⌄ / › (AntdUI 글자, 2026-12-17)
+        }
+        int manageRows = _collapsed || _manageGroup.Open ? Manage.Length : 0;
+        int headerH = _collapsed ? 0 : 28 + 6 + 2;
+        _bottom.Height = headerH + 44 * manageRows + 44 + 8 + 12;
+        _side.ResumeLayout();
     }
 
     /// <summary>메뉴를 접거나 편다. 접으면 아이콘만 남고, 이름은 마우스를 올리면 보인다.</summary>
@@ -144,20 +236,26 @@ public sealed class MainForm : Form
         _collapsed = collapsed;
         int w = collapsed ? SideNarrow : SideWide;
         _side.SuspendLayout();
-        _side.Width = w;
+        // 줄 폭을 먼저 줄이고 사이드바 폭을 바꿈(반대 순서면 넓은 줄 때문에 가로 스크롤바가 남음, 2026-12-17)
         foreach (var item in _navItems.Values.Append(_fold))
         {
             item.Width = w - 1;
             item.Compact = collapsed;
             _navTip.SetToolTip(item, collapsed ? item.Caption : null);
         }
+        foreach (Control c in _list.Controls) c.Width = w - 1;
+        _side.Width = w;
         foreach (var c in _wideOnly) c.Visible = !collapsed;
+        ApplyGroupVisibility();
+        FitListWidth();
         _fold.Glyph = Ico(collapsed ? 0xE76C : 0xE76B);
         _fold.Caption = "메뉴 접기";
         _navTip.SetToolTip(_fold, collapsed ? "메뉴 펼치기" : null);
         _fold.Invalidate();
-        _brand.Invalidate();
+        _placeBrand?.Invoke();
         _side.ResumeLayout();
+        // 접은 뒤에도 펼친 폭이 스크롤 영역에 남아 가로 스크롤바가 생기면 스크롤을 껐다 켜서 다시 잼 (2026-12-17)
+        if (IsHandleCreated) BeginInvoke(ResetListScroll); else ResetListScroll();
         if (!save) return;
         _host.Log.Info(collapsed ? "메뉴 접기" : "메뉴 펼치기");
         try { _host.Settings.Set(KeySidebarCollapsed, collapsed ? "1" : "0"); }
@@ -166,46 +264,47 @@ public sealed class MainForm : Form
 
     private Control BuildBrand()
     {
-        // 웃는 얼굴 아이콘(프로그램 아이콘과 같은 그림) + 이름(세로 가운데)
+        // 웃는 얼굴 아이콘(프로그램 아이콘과 같은 그림, AntdUI.Avatar) + 이름(AntdUI 글자). 직접 그리던 것을 AntdUI로 (2026-12-17)
         var brand = new Panel { Dock = DockStyle.Top, Height = 78, BackColor = AppStyle.Sidebar };
         Bitmap? logoImage = null;
         try { if (AppStyle.AppIcon is { } ic) using (var big = new Icon(ic, 64, 64)) logoImage = big.ToBitmap(); }
-        catch { /* 아이콘을 못 읽으면 아래에서 원만 그린다 */ }
+        catch { /* 아이콘을 못 읽으면 초록 원 */ }
         brand.Disposed += (_, _) => logoImage?.Dispose();
-        brand.Paint += (_, e) =>
+        var logo = new AntdUI.Avatar
         {
-            var g = e.Graphics;
-            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-            var logo = _collapsed ? new Rectangle((brand.Width - 1 - 38) / 2, 20, 38, 38) : new Rectangle(20, 20, 38, 38);
-            if (logoImage is not null) g.DrawImage(logoImage, logo);
-            else using (var b = new SolidBrush(AppStyle.Pine)) g.FillEllipse(b, logo);
-            if (_collapsed) return;
-            TextRenderer.DrawText(g, "스마일상회", AppStyle.Font(13.5f, true), new Rectangle(68, 0, brand.Width - 72, brand.Height),
-                AppStyle.TextPrimary, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+            Size = new Size(38, 38), Round = true, Image = logoImage, BackColor = logoImage is null ? AppStyle.Pine : AppStyle.Sidebar,
         };
+        var name = new AntdUI.Label
+        {
+            Text = "스마일상회", Font = AppStyle.Font(13.5f, true), ForeColor = AppStyle.TextPrimary, BackColor = AppStyle.Sidebar,
+            TextAlign = ContentAlignment.MiddleLeft,
+        };
+        brand.Controls.Add(logo);
+        brand.Controls.Add(name);
+        void Place()
+        {
+            logo.Location = _collapsed ? new Point((brand.Width - 1 - 38) / 2, 20) : new Point(20, 20);
+            name.Visible = !_collapsed;
+            name.SetBounds(74, 0, Math.Max(10, brand.Width - 72), brand.Height);
+        }
+        brand.Resize += (_, _) => Place();
+        _placeBrand = Place;   // 메뉴를 접고 펼 때(SetSidebarCollapsed)
+        Place();
         return brand;
     }
 
-    private Label SectionLabel(string text)
+    private NavSection SectionLabel(string text)
     {
-        var l = NewSectionLabel(text);
+        // 묶음 이름은 AntdUI 글자 + 오른쪽 ⌄/› (2026-12-17)
+        var l = new NavSection(text)
+        {
+            Width = SideWide - 1,
+            Height = 28,
+            Margin = new Padding(0, 6, 0, 2),   // 묶음이 넷이라 위 빈칸을 줄임(2026-12-17, 1080 화면에서 다 펴도 스크롤 없게)
+        };
         _wideOnly.Add(l);
         return l;
     }
-
-    private static Label NewSectionLabel(string text) => new()
-    {
-        Text = text,
-        Font = AppStyle.Font(9f, true),
-        ForeColor = AppStyle.SidebarSection,
-        AutoSize = false,
-        Width = SideWide - 1,
-        Height = 30,
-        TextAlign = ContentAlignment.BottomLeft,
-        Padding = new Padding(26, 0, 0, 4),
-        Margin = new Padding(0, 12, 0, 2),
-    };
 
     private NavItem MakeNav(MenuDef d)
     {
@@ -264,6 +363,9 @@ public sealed class MainForm : Form
 
         foreach (var (k, item) in _navItems)
             item.Selected = k == key;
+        // 접힌 묶음의 화면으로 가면(홈 달력에서 일정산 조회 등) 그 묶음을 펴서 어디인지 보이게
+        if (_navItems.TryGetValue(key, out var selected) && _groups.FirstOrDefault(g => g.Items.Contains(selected)) is { Open: false } closedGroup)
+            SetGroupOpen(closedGroup, true, save: true);
     }
 
     private UserControl CreateView(NavKey key) => key switch
@@ -277,25 +379,18 @@ public sealed class MainForm : Form
         NavKey.StoreCourse => new StoreCourseView(_host),
         NavKey.MonthClose => new MonthCloseView(_host),
         NavKey.StatsDashboard => StatsWebView.Dashboard(_host),
-            NavKey.StatsStoreRank => StatsWebView.StoreRank(_host),
-            NavKey.StatsStoreFlow => StatsWebView.StoreFlow(_host),
-            NavKey.StatsDriverCourse => StatsWebView.DriverCourse(_host),
+        NavKey.StatsStoreRank => StatsWebView.StoreRank(_host),
+        NavKey.StatsStoreFlow => StatsWebView.StoreFlow(_host),
+        NavKey.StatsDriverCourse => StatsWebView.DriverCourse(_host),
+        NavKey.Payroll => new PreparingView("급여 관리", "직원 급여를 관리하는 화면이에요"),
+        NavKey.Expense => new PreparingView("비용 관리", "가게에서 쓴 비용을 관리하는 화면이에요"),
         NavKey.StoreAddress => new StoreAddressView(_host),
         _ => throw new ArgumentOutOfRangeException(nameof(key), key, null),
     };
 
     /// <summary>메뉴 키의 한글 이름(기록·안내용).</summary>
     private static string CaptionOf(NavKey key)
-        => Primary.Concat(Stats).Concat(Manage).FirstOrDefault(d => d.Key == key)?.Caption ?? key.ToString();
-
-    /// <summary>결과 화면의 [지금 자료로 다시 맞춰 보기] : 일정산 수행 화면으로 가서 그 기준 출고일로 다시 실행한다(끝나면 결과 화면으로 돌아옴).</summary>
-    public void RerunDailyClose(DateOnly baseDate)
-    {
-        _host.Log.Info($"결과 화면에서 다시 맞춰 보기: 기준 출고일 {baseDate:yyyy-MM-dd}");
-        NavigateTo(NavKey.DailyClose);
-        if (_views.TryGetValue(NavKey.DailyClose, out var v) && v is DailyCloseView dc)
-            BeginInvoke(() => dc.RunAgain(baseDate));   // 화면이 그려진 뒤 실행
-    }
+        => Primary.Concat(Work).Concat(Office).Concat(Stats).Concat(Manage).FirstOrDefault(d => d.Key == key)?.Caption ?? key.ToString();
 
     /// <summary>일정산 실행 후 결과 화면을 셸 안에 띄운다('일정산 수행으로 돌아가기'로 준비 화면 복귀).</summary>
     public void ShowDailyCloseResult(DateOnly date, DailyCloseOutput output)

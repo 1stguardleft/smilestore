@@ -15,8 +15,8 @@ public sealed partial class LogView : UserControl
     private readonly AppHost _host;
     private readonly AntdUI.Select _dates = AntdKit.Select(170);
     private readonly Dictionary<string, AntdUI.Button> _filterButtons = new();
-    private readonly DataGridView _grid = new();
-    private readonly TextBox _detail = new();
+    private readonly AntTable _grid = new();   // AntdUI 표 (2026-12-17)
+    private readonly AntdUI.Input _detail = new();   // AntdUI 입력칸(읽기 전용, 2026-12-17)
     private readonly Label _count = new() { AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.Faint, Margin = new Padding(12, 14, 0, 0) };
     private string _filter = "problem";   // 처음엔 문제(주의·오류)만 (UI 점검 2026-12-15)
     private List<LogEntry> _entries = [];
@@ -153,26 +153,11 @@ public sealed partial class LogView : UserControl
 
     private Control BuildGrid()
     {
-        _grid.Dock = DockStyle.Fill;
-        _grid.ReadOnly = true;
-        _grid.AllowUserToAddRows = false;
-        _grid.AllowUserToDeleteRows = false;
-        _grid.AllowUserToResizeRows = false;
-        _grid.MultiSelect = false;
-        _grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
-        AppStyle.StyleGrid(_grid);
-        _grid.RowTemplate.Height = 34;
-
-        _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "시각", Width = 104, SortMode = DataGridViewColumnSortMode.NotSortable });
-        _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "종류", Width = 76, SortMode = DataGridViewColumnSortMode.NotSortable });
-        _grid.Columns.Add(new DataGridViewTextBoxColumn
-        {
-            HeaderText = "내용", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, SortMode = DataGridViewColumnSortMode.NotSortable,
-        });
-        _grid.Columns[0].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
-        _grid.Columns[1].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
-        _grid.Columns[2].HeaderCell.Style.Alignment = DataGridViewContentAlignment.MiddleLeft;
-        _grid.SelectionChanged += (_, _) => ShowDetail();
+        _grid.AddColumn("시각", 104, AntdUI.ColumnAlign.Center);
+        _grid.AddColumn("종류", 76, AntdUI.ColumnAlign.Center);
+        _grid.AddColumn("내용", 700);
+        _grid.EmptyText = "기록이 없어요";
+        _grid.SelectIndexChanged += (_, _) => ShowDetail();
         return _grid;
     }
 
@@ -181,12 +166,12 @@ public sealed partial class LogView : UserControl
         _detail.Dock = DockStyle.Fill;
         _detail.Multiline = true;
         _detail.ReadOnly = true;
-        _detail.ScrollBars = ScrollBars.Vertical;
         _detail.WordWrap = true;
         _detail.BackColor = AppStyle.CardBg;
         _detail.ForeColor = AppStyle.TextPrimary;
         _detail.Font = new Font("Consolas", 9.5f * 96f / 72f, FontStyle.Regular, GraphicsUnit.Pixel);
-        _detail.BorderStyle = BorderStyle.None;
+        _detail.BorderWidth = 0;
+        _detail.WaveSize = 0;
 
         var card = new Card { Dock = DockStyle.Fill, Margin = new Padding(0), Padding = new Padding(16, 10, 8, 10) };
         card.Controls.Add(_detail);
@@ -308,42 +293,25 @@ public sealed partial class LogView : UserControl
         int warns = _entries.Count(e => e.Level == "WARN");
         _count.Text = $"전체 {_entries.Count}건 · 오류 {errors}건 · 주의 {warns}건";
 
-        _grid.SuspendLayout();
-        _grid.Rows.Clear();
+        _grid.ClearRows();
         foreach (var e in shown)
         {
             var hasMore = e.Full.Contains('\n') ? "  (자세히 ▼)" : "";
-            int i = _grid.Rows.Add(e.Time.ToString("HH:mm:ss"), LevelText(e.Level), e.Message + hasMore);
-            var row = _grid.Rows[i];
+            var row = _grid.AddRow(e.Time.ToString("HH:mm:ss"), LevelText(e.Level), e.Message + hasMore);
             row.Tag = e;
-            if (e.Level == "ERROR")
-            {
-                row.DefaultCellStyle.BackColor = AppStyle.CheckRedBg;
-                row.DefaultCellStyle.ForeColor = AppStyle.CheckRedText;
-                row.Cells[1].Style.Font = AppStyle.Font(10f, true);
-            }
-            else if (e.Level == "WARN")
-            {
-                row.DefaultCellStyle.BackColor = WarnBg;
-                row.DefaultCellStyle.ForeColor = WarnText;
-                row.Cells[1].Style.Font = AppStyle.Font(10f, true);
-            }
+            if (e.Level == "ERROR") { row.Back = AppStyle.CheckRedBg; row.Fore = AppStyle.CheckRedText; row.Cell(1).Bold = true; }
+            else if (e.Level == "WARN") { row.Back = WarnBg; row.Fore = WarnText; row.Cell(1).Bold = true; }
         }
-        _grid.ResumeLayout();
+        _grid.Bind();
 
         // 맨 위(가장 최근) 줄을 골라 자세히 칸을 채운다
-        if (_grid.Rows.Count > 0)
-        {
-            _grid.ClearSelection();
-            _grid.Rows[0].Selected = true;
-            _grid.CurrentCell = _grid.Rows[0].Cells[0];
-        }
+        _grid.SelectFirst();
         ShowDetail();
     }
 
     private void ShowDetail()
     {
-        if (_grid.SelectedRows.Count > 0 && _grid.SelectedRows[0].Tag is LogEntry e)
+        if (_grid.SelectedRow?.Tag is LogEntry e)
             _detail.Text = e.Full; // AppendLine으로 모았으므로 이미 Windows 줄바꿈
         else
             _detail.Text = _entries.Count == 0 ? "기록이 없어요."

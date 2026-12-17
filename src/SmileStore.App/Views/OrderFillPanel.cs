@@ -265,14 +265,14 @@ internal sealed class OrderFillPanel : UserControl
         t.Controls.Add(_clear, 5, 0);
 
         var line = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0) };
-        line.Paint += (_, e) => { using var p = new Pen(AppStyle.Divider); e.Graphics.DrawLine(p, 0, 2, line.Width, 2); };
         _progress.AutoSize = false;
         _progress.Dock = DockStyle.Fill;
         _progress.AutoEllipsis = true;
-        line.Padding = new Padding(0, 4, 0, 0);
         _progress.TextAlign = ContentAlignment.MiddleRight;
         line.Controls.Add(_progress);   // Fill은 먼저 넣어야 색 설명 오른쪽 나머지를 차지함
         line.Controls.Add(legend);
+        // 위 구분선 : AntdUI 구분선 (2026-12-17)
+        line.Controls.Add(new AntdUI.Divider { Dock = DockStyle.Top, Height = 5, ColorSplit = AppStyle.Divider, Thickness = 1f, Margin = new Padding(0) });
         t.Controls.Add(line, 0, 1);
         t.SetColumnSpan(line, 6);
 
@@ -284,13 +284,11 @@ internal sealed class OrderFillPanel : UserControl
     {
         // 색 견본은 진한 테두리(2px)로 잘 보이게 (UI 점검 2026-12-15)
         var p = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 18, 0) };
-        var box = new Panel { Width = 16, Height = 16, Margin = new Padding(0, 3, 6, 0) };
-        box.Paint += (_, e) =>
+        // 색 견본 : AntdUI 네모(바탕 = 칸 색, 테두리 = 칸 테두리 색) (2026-12-17)
+        var box = new AntdUI.Panel
         {
-            using var b = new SolidBrush(fill);
-            using var pen = new Pen(edge, 2f);
-            e.Graphics.FillRectangle(b, 0, 0, 16, 16);
-            e.Graphics.DrawRectangle(pen, 1, 1, 14, 14);
+            Size = new Size(16, 16), Margin = new Padding(0, 3, 6, 0), Back = fill, BackColor = AppStyle.CardBg,
+            BorderWidth = 2f, BorderColor = edge, Radius = 2, Shadow = 0,
         };
         p.Controls.Add(box);
         p.Controls.Add(new Label { Text = text, AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0, 1, 0, 0) });
@@ -1159,27 +1157,15 @@ internal sealed class OrderFillPanel : UserControl
 
     // ---- 풍선 글 (2026-12-16 사용자 요청 : 발주서 작성에서 풍선 글이 안 없어지고 계속 남음) ----
     // 마우스가 떠나거나 누르면 바로 닫고, 그래도 5초 뒤에는 저절로 닫는다. 화면을 굴리면(휠·스크롤) 모두 닫는다.
-    private readonly ToolTip _barTip = NewTip();
+    // AntdUI 풍선 (2026-12-17) : 떠남·누름·휠에 닫히는 것은 AntTip이 함
+    private readonly AntTip _barTip = NewTip();
 
-    internal static ToolTip NewTip() => new() { AutoPopDelay = 5000, InitialDelay = 500, ReshowDelay = 200 };
+    internal static AntTip NewTip() => new() { AutoPopDelay = 5000, InitialDelay = 500 };
 
-    internal static void SetTip(ToolTip tip, Control c, string text)
-    {
-        bool first = string.IsNullOrEmpty(tip.GetToolTip(c));
-        tip.SetToolTip(c, text);
-        if (!first) return;
-        c.MouseLeave += (_, _) => tip.Hide(c);
-        c.MouseDown += (_, _) => tip.Hide(c);
-        c.MouseWheel += (_, _) => ResetTip(tip);
-    }
+    internal static void SetTip(AntTip tip, Control c, string text) => tip.SetToolTip(c, text);
 
-    /// <summary>떠 있는 풍선 글을 모두 닫는다(Active를 껐다 켜면 닫히고 다음 마우스 올림에 다시 뜸).</summary>
-    internal static void ResetTip(ToolTip tip)
-    {
-        if (!tip.Active) return;
-        tip.Active = false;
-        tip.Active = true;
-    }
+    /// <summary>떠 있는 풍선 글을 닫는다.</summary>
+    internal static void ResetTip(AntTip tip) => tip.Hide();
 
     /// <summary>
     /// 다음(step = 1)·앞(step = -1) 매장 칸으로 간다(2026-12-16 사용자 요청 : 손으로 적다가 Tab·메모 Enter로 다음 매장).
@@ -1238,10 +1224,11 @@ internal sealed class OrderFillPanel : UserControl
         private readonly IReadOnlyList<string> _items;
         private readonly EntryGrid _grid = new();
         private readonly MemoInput _memo = new() { Font = AppStyle.Font(10.5f), BackColor = AppStyle.MemoYellow, PlaceholderText = "메모", PlaceholderColor = AppStyle.Faint, Radius = 6 };
-        private readonly Label _chip = new() { AutoSize = true, Font = AppStyle.Font(9.5f, true), Padding = new Padding(5, 1, 5, 1) };
-        private readonly ToolTip _tip = NewTip();
+        // 재고 작성 배지 : AntdUI 태그 (2026-12-17)
+        private readonly Pill _chip = new() { Radius = 6, Padding = new Padding(6, 1, 6, 1) };
+        private readonly AntTip _tip = NewTip();
         /// <summary>잘못된 수량 안내 : 행 머리글을 숨겨 ErrorText가 안 보이므로 그 칸 바로 아래에 풍선으로 보여 준다(UI 점검 2026-12-15).</summary>
-        private readonly ToolTip _errTip = new() { IsBalloon = true, ToolTipIcon = ToolTipIcon.Warning, ToolTipTitle = "숫자를 확인해 주세요" };
+        private readonly AntTip _errTip = new() { Align = AntdUI.TAlign.Bottom };   // 숫자 안내 풍선 (AntdUI, 포커스는 그대로)
         private OrderEntrySheet? _entry;
 
         private readonly Label _contact = new() { Dock = DockStyle.Fill, Font = AppStyle.Font(9.5f), AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft, Margin = new Padding(0), Cursor = Cursors.Hand };
@@ -1277,12 +1264,9 @@ internal sealed class OrderFillPanel : UserControl
             bottom.Controls.Add(_chip, 1, 0);
             if (onRemove is not null)
             {
-                var remove = new LinkLabel
-                {
-                    Text = "✕ 빼기", AutoSize = true, Font = AppStyle.Font(9.5f, true), Anchor = AnchorStyles.Right, Margin = new Padding(6, 0, 0, 0),
-                    LinkColor = AppStyle.Problem, ActiveLinkColor = AppStyle.Problem, LinkBehavior = LinkBehavior.HoverUnderline,
-                };
-                remove.LinkClicked += (_, _) => onRemove();
+                var remove = AntdKit.Link("✕ 빼기", AppStyle.Problem, 9.5f, bold: true);   // AntdUI 링크 버튼 (2026-12-17)
+                remove.Anchor = AnchorStyles.Right; remove.Margin = new Padding(6, 0, 0, 0);
+                remove.Click += (_, _) => onRemove();
                 SetTip(_tip, remove, "이 날짜 발주서에서 이 매장을 빼요");
                 bottom.Controls.Add(remove, 3, 0);
             }
@@ -1292,12 +1276,9 @@ internal sealed class OrderFillPanel : UserControl
                 var move = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Anchor = AnchorStyles.Right, Margin = new Padding(4, 0, 0, 0), BackColor = fill };
                 foreach (var (text, step, hint) in new[] { ("◀", -1, "앞 순서로 옮기기"), ("▶", 1, "뒤 순서로 옮기기") })
                 {
-                    var b = new LinkLabel
-                    {
-                        Text = text, AutoSize = true, Font = AppStyle.Font(10.5f, true), Margin = new Padding(2, 0, 2, 0),
-                        LinkColor = AppStyle.Pine, ActiveLinkColor = AppStyle.Pine, LinkBehavior = LinkBehavior.NeverUnderline,
-                    };
-                    b.LinkClicked += (_, _) => onMove(step);
+                    var b = AntdKit.Link(text, AppStyle.Pine, 10.5f, bold: true);
+                    b.Margin = new Padding(2, 0, 2, 0);
+                    b.Click += (_, _) => onMove(step);
                     SetTip(_tip, b, hint);
                     move.Controls.Add(b);
                 }
@@ -1368,7 +1349,7 @@ internal sealed class OrderFillPanel : UserControl
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { HideTip(); _tip.RemoveAll(); _tip.Dispose(); _errTip.Dispose(); }
+            if (disposing) { HideTip(); _tip.Dispose(); _errTip.Dispose(); }
             base.Dispose(disposing);
         }
 
@@ -1404,8 +1385,7 @@ internal sealed class OrderFillPanel : UserControl
             bool fromPortal = done && entry.Cells.Any(kv => kv.Key.StoreId == _storeId && kv.Value.Stock is not null && kv.Value.StockAuto);
             _chip.Text = !done ? "재고 아직" : fromPortal ? "포탈 재고 ✓" : "재고 채움 ✓";
             SetTip(_tip, _chip, !done ? "이 매장 재고 칸이 아직 비어 있어요" : fromPortal ? "파트너포탈 재고를 채웠어요" : "재고를 직접 적었어요");
-            _chip.ForeColor = done ? AppStyle.OkGreenText : AppStyle.Attn;
-            _chip.BackColor = done ? Color.White : AppStyle.AttnBadgeBg;
+            _chip.Set(_chip.Text, done ? AppStyle.OkGreenText : AppStyle.Attn, done ? AppStyle.OkGreenBg : AppStyle.AttnBadgeBg);
         }
 
         public void Commit()
@@ -1424,7 +1404,7 @@ internal sealed class OrderFillPanel : UserControl
                 // 칸 바로 아래에 안내 풍선 (편집은 그대로 이어지고, 3초 뒤 사라짐)
                 var r = _grid.GetCellDisplayRectangle(e.ColumnIndex, e.RowIndex, false);
                 _errTip.Hide(_grid);   // 앞 풍선을 닫고 새로 띄워야 겹쳐 남지 않음
-                _errTip.Show("0 ~ 9999 사이 숫자만 넣을 수 있어요.\n지우려면 칸을 비우세요.", _grid, r.Left, r.Bottom, 3000);
+                _errTip.Show("⚠ 숫자를 확인해 주세요\n0 ~ 9999 사이 숫자만 넣을 수 있어요.\n지우려면 칸을 비우세요.", _grid, r, 3000);
             }
         }
 

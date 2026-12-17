@@ -17,8 +17,8 @@ public sealed class ProductBarcodeView : UserControl
     private readonly AppHost _host;
     private readonly ProductBarcodeRepository _repo;
 
-    private readonly DataGridView _grid = new();
-    private readonly DataGridView _portalGrid = new();
+    private readonly AntTable _grid = new();         // AntdUI 표 (2026-12-17)
+    private readonly AntTable _portalGrid = new();
     private readonly Label _count = new() { Dock = DockStyle.Fill, Font = AppStyle.Section(), ForeColor = AppStyle.TextPrimary, TextAlign = ContentAlignment.MiddleLeft };
     private readonly Label _dbInfo = new() { AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Anchor = AnchorStyles.Right, Margin = new Padding(8, 0, 0, 0) };
     private readonly Label _portalInfo = new() { Dock = DockStyle.Top, Height = 50, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary };
@@ -77,18 +77,12 @@ public sealed class ProductBarcodeView : UserControl
         body.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 400));
 
         // 왼쪽 : 판매박사 상품 표 (보기 전용)
-        AppStyle.StyleGrid(_grid);
-        _grid.AllowUserToAddRows = false;
-        _grid.AllowUserToDeleteRows = false;
-        _grid.AllowUserToResizeRows = false;
-        _grid.ReadOnly = true;
-        _grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
-        _grid.MultiSelect = false;
-        _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "판매박사 상품", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill, SortMode = DataGridViewColumnSortMode.NotSortable });
-        _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "최근 8주", Width = 110, SortMode = DataGridViewColumnSortMode.NotSortable, DefaultCellStyle = { Alignment = DataGridViewContentAlignment.MiddleRight } });
-        _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "세븐 바코드 (품목코드)", Width = 190, SortMode = DataGridViewColumnSortMode.NotSortable, DefaultCellStyle = { Font = AppStyle.Font(11f, true) } });
-        _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "포탈 상품", Width = 230, SortMode = DataGridViewColumnSortMode.NotSortable });
-        _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "세븐 원가", Width = 90, SortMode = DataGridViewColumnSortMode.NotSortable, DefaultCellStyle = { Alignment = DataGridViewContentAlignment.MiddleRight, Format = "N0" } });
+        _grid.AddColumn("판매박사 상품", 300);
+        _grid.AddColumn("최근 8주", 110, AntdUI.ColumnAlign.Right);
+        _grid.AddColumn("세븐 바코드 (품목코드)", 190);
+        _grid.AddColumn("포탈 상품", 230);
+        _grid.AddColumn("세븐 원가", 90, AntdUI.ColumnAlign.Right);
+        _grid.EmptyText = "상품이 없어요";
 
         var titleRow = new TableLayoutPanel { Dock = DockStyle.Top, Height = 34, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
         titleRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -126,19 +120,11 @@ public sealed class ProductBarcodeView : UserControl
         body.Controls.Add(card, 0, 0);
 
         // 오른쪽 : 받아 둔 포탈 상품 목록
-        AppStyle.StyleGrid(_portalGrid);
-        _portalGrid.AllowUserToAddRows = false;
-        _portalGrid.AllowUserToDeleteRows = false;
-        _portalGrid.AllowUserToResizeRows = false;
-        _portalGrid.ReadOnly = true;
-        _portalGrid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
-        _portalGrid.MultiSelect = false;
-        _portalGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "포탈 상품", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill });
-        _portalGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "바코드", Width = 140 });
-        _portalGrid.CellDoubleClick += (_, e) =>
-        {
-            if (e.RowIndex >= 0) Ui.RunSafe(this, _host.Log, "포탈 상품 바코드 복사", () => CopyPortalBarcode(e.RowIndex));
-        };
+        _portalGrid.AddColumn("포탈 상품", 220);
+        _portalGrid.AddColumn("바코드", 140);
+        _portalGrid.EmptyText = "받은 목록이 없어요";
+        _portalGrid.RowDoubleClick += (row, _) =>
+            Ui.RunSafe(this, _host.Log, "포탈 상품 바코드 복사", () => CopyPortalBarcode(row));
         // 제목 줄 오른쪽에 [목록 받기] (예전에는 카드 폭 가득한 버튼, 2026-12-15)
         _fetch.Height = AppStyle.BtnNormal; AppStyle.FitWidth(_fetch, 36); _fetch.Anchor = AnchorStyles.Right; _fetch.Margin = new Padding(0);
         _fetch.Click += async (_, _) => await FetchPortalAsync();
@@ -228,16 +214,17 @@ public sealed class ProductBarcodeView : UserControl
 
     private void Fill(int select)
     {
-        _grid.Rows.Clear();
+        _grid.ClearRows();
         int shown = 0;
         foreach (var p in _products)
         {
             if (!Matches(p)) continue;
             shown++;
             var name = p.InMaster ? p.Name : p.Name + " (판매박사 목록에 없음)";
-            int r = _grid.Rows.Add(name, p.RecentLines > 0 ? $"{p.RecentLines}회 판매" : "", p.Barcode ?? "", "", "");
-            PaintPortalCell(_grid.Rows[r], p.Barcode);
-            if (p.RecentLines == 0) _grid.Rows[r].Cells[ColName].Style.ForeColor = AppStyle.GrayText;
+            var r = _grid.AddRow(name, p.RecentLines > 0 ? $"{p.RecentLines}회 판매" : "", p.Barcode ?? "", "", "");
+            r.Cell(ColBarcode).Bold = true;
+            PaintPortalCell(r, p.Barcode);
+            if (p.RecentLines == 0) r.Cell(ColName).Fore = AppStyle.GrayText;
         }
         int done = _products.Count(p => p.Barcode is not null);
         bool filtered = _onlyMissing.Checked || _search.Text.Trim().Length > 0;
@@ -246,62 +233,62 @@ public sealed class ProductBarcodeView : UserControl
             : $"판매박사 상품 {_products.Count}개 · 바코드 있는 상품 {done}개" + (filtered ? $" · 찾은 상품 {shown}개" : "");
         _count.ForeColor = _notRead ? AppStyle.Attn : AppStyle.TextPrimary;
         _dbInfo.Text = _dbText;
+        _grid.Bind();
         if (_grid.Rows.Count > 0)
         {
-            int idx = Math.Clamp(select, 0, _grid.Rows.Count - 1);
-            _grid.ClearSelection();
-            _grid.Rows[idx].Selected = true;
-            _grid.CurrentCell = _grid.Rows[idx].Cells[ColName];
+            var pick = _grid.Rows[Math.Clamp(select, 0, _grid.Rows.Count - 1)];
+            _grid.SelectedRow = pick;
+            _grid.ScrollTo(pick);
         }
     }
 
     /// <summary>판매박사 바코드가 포탈 목록의 어느 상품인지 표시(13자리가 아니면 빨강, 목록을 받은 적이 없으면 안내).</summary>
-    private void PaintPortalCell(DataGridViewRow row, string? barcode)
+    private void PaintPortalCell(GridRow row, string? barcode)
     {
-        var cell = row.Cells[ColPortal];
-        row.Cells[ColCost].Value = null;
-        cell.Style.ForeColor = AppStyle.TextPrimary;
-        if (barcode is null) { cell.Value = ""; return; }
+        row[ColCost] = "";
+        row[ColPortal] = "";
+        if (barcode is null) return;
         if (!ProductBarcodeRepository.IsValid(barcode))
         {
-            cell.Value = "바코드가 13자리 숫자가 아니에요";
-            cell.Style.ForeColor = AppStyle.CheckRedText;
-            row.Cells[ColBarcode].Style.ForeColor = AppStyle.CheckRedText;
+            row[ColPortal] = "바코드가 13자리 숫자가 아니에요";
+            row.Cell(ColPortal).Fore = AppStyle.CheckRedText;
+            row.Cell(ColBarcode).Fore = AppStyle.CheckRedText;
             return;
         }
         if (_portalAt is null)
         {
-            cell.Value = "포탈 목록을 받으면 보여요";
-            cell.Style.ForeColor = AppStyle.GrayText;
+            row[ColPortal] = "포탈 목록을 받으면 보여요";
+            row.Cell(ColPortal).Fore = AppStyle.GrayText;
             return;
         }
         if (_portal.TryGetValue(barcode, out var p))
         {
-            cell.Value = p.ItemName;
-            row.Cells[ColCost].Value = p.CostPrice;
+            row[ColPortal] = p.ItemName ?? "";
+            row[ColCost] = p.CostPrice?.ToString("N0") ?? "";
         }
         else
         {
-            cell.Value = "포탈 목록에 없는 바코드";
-            cell.Style.ForeColor = AppStyle.CheckRedText;
+            row[ColPortal] = "포탈 목록에 없는 바코드";
+            row.Cell(ColPortal).Fore = AppStyle.CheckRedText;
         }
     }
 
     private void FillPortal()
     {
-        _portalGrid.Rows.Clear();
+        _portalGrid.ClearRows();
         foreach (var p in _portal.Values.OrderBy(p => p.ItemName, StringComparer.CurrentCulture))
-            _portalGrid.Rows.Add(p.ItemName ?? "", p.Barcode);
+            _portalGrid.AddRow(p.ItemName ?? "", p.Barcode);
+        _portalGrid.Bind();
         _portalInfo.Text = _portalAt is { } at
             ? $"{at:M월 d일 HH:mm}에 받음 · {_portal.Count}개\n두 번 누르면 바코드를 복사해요 (판매박사에 붙여 넣기)"
             : "아직 받지 않았어요. 위 버튼을 누르면 포탈에서\n상품 목록을 읽어 와요 (조회만, 30초쯤)";
     }
 
     /// <summary>포탈 상품의 바코드를 클립보드에 복사한다(판매박사 품목코드 칸에 붙여 넣는 용도).</summary>
-    private void CopyPortalBarcode(int portalRow)
+    private void CopyPortalBarcode(GridRow portalRow)
     {
-        var barcode = _portalGrid.Rows[portalRow].Cells[1].Value as string;
-        var portalName = _portalGrid.Rows[portalRow].Cells[0].Value as string;
+        var barcode = portalRow[1] as string;
+        var portalName = portalRow[0] as string;
         if (string.IsNullOrEmpty(barcode)) return;
         Clipboard.SetText(barcode);
         _dbInfo.Text = $"✓ {portalName} 바코드 복사함 ({barcode})";
@@ -339,7 +326,7 @@ public sealed class ProductBarcodeView : UserControl
             (_portal, _portalAt) = _repo.GetPortalItems();
             _host.Log.Info($"포탈 상품 목록 저장: {list.Items.Count}개 (바코드 빈 행 {check.NoBarcode.Count}, 같은 바코드 {check.DupBarcode.Count})");
             FillPortal();
-            Fill(_grid.CurrentRow?.Index ?? 0);
+            Fill(_grid.SelectedRow is { } sel ? _grid.Rows.ToList().IndexOf(sel) : 0);
             if (!check.BarcodeOk)
                 Ui.Warn(this, $"포탈 상품 중 바코드가 없거나 같은 바코드가 여러 개인 상품이 있어요.\n그 상품은 포탈에 입고를 넣을 수 없어요.\n\n{WarhListCheck.Report(check, list).Split('\n').Take(6).Aggregate((a, b) => a + "\n" + b)}");
         }

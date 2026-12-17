@@ -15,8 +15,9 @@ internal sealed class PanSlipHistoryForm : Form
     private readonly AppLog _log;
     private readonly DateBox _from = new(10.5f);
     private readonly DateBox _to = new(10.5f);
-    private readonly DataGridView _slips = NewGrid();
-    private readonly DataGridView _attempts = NewGrid();
+    // AntdUI 표 (2026-12-17). 긴 글(내용·넣은 곳)은 줄을 바꿔 보임
+    private readonly AntTable _slips = new();
+    private readonly AntTable _attempts = new();
     // 요약이 길면 두 줄로 (UI 점검 2026-12-15)
     private readonly Label _summary = new() { AutoSize = true, MaximumSize = new Size(640, 0), Font = AppStyle.Font(10.5f, true), ForeColor = AppStyle.TextPrimary, Margin = new Padding(16, 4, 0, 0) };
 
@@ -46,16 +47,15 @@ internal sealed class PanSlipHistoryForm : Form
         top.Controls.Add(find);
         top.Controls.Add(_summary);
 
-        Columns(_slips, ("넣은 시각", 13), ("전표 날짜", 9), ("코스", 12), ("매장", 18), ("구분", 6), ("전표 번호", 9),
+        Columns(_slips, [5, 6, 7, 8], ("넣은 시각", 13), ("전표 날짜", 9), ("코스", 12), ("매장", 18), ("구분", 6), ("전표 번호", 9),
                 ("품목 줄", 7), ("수량", 6), ("금액", 10), ("지금 상태", 16), ("넣은 곳", 20));
-        foreach (int c in new[] { 5, 6, 7, 8 }) _slips.Columns[c].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
-        Columns(_attempts, ("시각", 13), ("전표 날짜", 9), ("코스", 12), ("결과", 8), ("전표 수", 7), ("금액", 10),
+        Columns(_attempts, [4, 5], ("시각", 13), ("전표 날짜", 9), ("코스", 12), ("결과", 8), ("전표 수", 7), ("금액", 10),
                 ("넣은 전표 번호", 16), ("내용", 34), ("넣을 곳", 20));
-        foreach (int c in new[] { 4, 5 }) _attempts.Columns[c].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
 
-        var tabs = new TabControl { Dock = DockStyle.Fill, Font = AppStyle.Font(10.5f) };
-        tabs.TabPages.Add(Page("넣은 전표", _slips));
-        tabs.TabPages.Add(Page("넣기 시도 (성공·실패·취소)", _attempts));
+        // AntdUI 탭 (2026-12-17 사용자 요청)
+        var tabs = new AntdUI.Tabs { Dock = DockStyle.Fill, Font = AppStyle.Font(10.5f), BackColor = Color.White };
+        tabs.Pages.Add(Page("넣은 전표", _slips));
+        tabs.Pages.Add(Page("넣기 시도 (성공·실패·취소)", _attempts));
 
         var hint = new Label
         {
@@ -83,28 +83,30 @@ internal sealed class PanSlipHistoryForm : Form
         {
             var slips = _repo.InsertedBetween(from, to);
             var attempts = _repo.Attempts(from, to);
-            _slips.Rows.Clear();
+            _slips.ClearRows();
             foreach (var s in slips)
             {
-                int r = _slips.Rows.Add(s.At.ToString("yyyy-MM-dd HH:mm"), s.ShipDate.ToString("yyyy-MM-dd"), s.CourseName, s.StoreName, s.Kind,
+                var r = _slips.AddRow(s.At.ToString("yyyy-MM-dd HH:mm"), s.ShipDate.ToString("yyyy-MM-dd"), s.CourseName, s.StoreName, s.Kind,
                     s.SlipId, s.LineCount, s.TotalQty.ToString("N0"), s.Total.ToString("N0"),
                     s.GoneAt is { } g ? $"판매박사에서 지워짐 ({g:M/d HH:mm} 확인)" : "판매박사에 있음", s.Target);
-                _slips.Rows[r].Cells[9].Style.ForeColor = s.GoneAt is null ? AppStyle.OkGreenText : AppStyle.GrayText;
-                if (s.Kind == "반품") _slips.Rows[r].Cells[4].Style.ForeColor = AppStyle.CheckRedText;
+                r.Cell(9).Fore = s.GoneAt is null ? AppStyle.OkGreenText : AppStyle.GrayText;
+                if (s.Kind == "반품") r.Cell(4).Fore = AppStyle.CheckRedText;
             }
-            _attempts.Rows.Clear();
+            _slips.Bind();
+            _attempts.ClearRows();
             foreach (var a in attempts)
             {
-                int r = _attempts.Rows.Add(a.At.ToString("yyyy-MM-dd HH:mm:ss"), a.ShipDate.ToString("yyyy-MM-dd"), a.CourseName,
+                var r = _attempts.AddRow(a.At.ToString("yyyy-MM-dd HH:mm:ss"), a.ShipDate.ToString("yyyy-MM-dd"), a.CourseName,
                     a.Result + (a.DevMode ? " (개발)" : ""), a.SlipCount, a.Total.ToString("N0"), a.SlipIds, a.Message, a.Target);
-                _attempts.Rows[r].Cells[3].Style.ForeColor = a.Result switch
+                r.Cell(3).Fore = a.Result switch
                 {
                     PanSlipInsertRepository.Success => AppStyle.OkGreenText,
                     PanSlipInsertRepository.Cancelled => AppStyle.GrayText,
                     _ => AppStyle.CheckRedText,
                 };
-                _attempts.Rows[r].Cells[3].Style.Font = AppStyle.Font(10f, true);
+                r.Cell(3).Bold = true;
             }
+            _attempts.Bind();
             int live = slips.Count(s => s.GoneAt is null);
             _summary.Text = $"넣은 전표 {slips.Count}장 (판매박사에 있음 {live}장 · {slips.Where(s => s.GoneAt is null).Sum(s => s.Total):N0}원) · " +
                             $"시도 {attempts.Count}번 (성공 {attempts.Count(a => a.Result == PanSlipInsertRepository.Success)} · " +
@@ -119,33 +121,18 @@ internal sealed class PanSlipHistoryForm : Form
         }
     }
 
-    private static TabPage Page(string title, Control content)
+    private static AntdUI.TabPage Page(string title, Control content)
     {
-        var p = new TabPage(title) { BackColor = Color.White, Padding = new Padding(6) };
+        var p = new AntdUI.TabPage { Text = title, BackColor = Color.White, Padding = new Padding(6) };
         content.Dock = DockStyle.Fill;
         p.Controls.Add(content);
         return p;
     }
 
-    private static DataGridView NewGrid()
+    /// <summary>열을 더한다. right = 오른쪽 맞춤 열 번호. 긴 글은 잘리지 않고 줄을 바꿔 보이게 (UI 점검 2026-12-15).</summary>
+    private static void Columns(AntTable g, int[] right, params (string Title, float Weight)[] cols)
     {
-        var g = new DataGridView();
-        AppStyle.StyleGrid(g);
-        g.ReadOnly = true;
-        g.AllowUserToAddRows = false;
-        g.AllowUserToResizeRows = false;
-        g.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
-        g.MultiSelect = false;
-        g.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
-        // 긴 글(내용·넣은 곳)은 잘리지 않고 줄을 바꿔 보이게 (UI 점검 2026-12-15)
-        g.DefaultCellStyle.WrapMode = DataGridViewTriState.True;
-        g.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.AllCells;
-        return g;
-    }
-
-    private static void Columns(DataGridView g, params (string Title, float Weight)[] cols)
-    {
-        foreach (var (t, w) in cols)
-            g.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = t, FillWeight = w, SortMode = DataGridViewColumnSortMode.NotSortable });
+        for (int i = 0; i < cols.Length; i++)
+            g.AddColumn(cols[i].Title, cols[i].Weight, right.Contains(i) ? AntdUI.ColumnAlign.Right : AntdUI.ColumnAlign.Left, wrap: !right.Contains(i));
     }
 }

@@ -26,6 +26,9 @@ public sealed record PanStoreDayItems(string StoreCode, string StoreName, DateOn
     public TradeKind Kind { get; init; } = TradeKind.입고;
 }
 
+/// <summary>한 점포 × 구분 × 출고일 판매박사 전표의 거래명세서 인쇄 : 인쇄한 장수 / 전체 장수.</summary>
+public sealed record PanPrintMark(int Printed, int Total);
+
 /// <summary>포탈 상품 목록을 받을 때 쓸 세븐 점포 하나(최근 입고 전표가 있는 곳).</summary>
 public sealed record PanSampleStore(string StoreCode, string StoreName, DateOnly Date);
 
@@ -199,6 +202,47 @@ public sealed class PanmaeItemReader
             return result;
         }
     }
+
+    /// <summary>
+    /// [from, toInclusive] 세븐일레븐 판매 전표의 거래명세서 인쇄 표시(PANMAETOP.T32LOGI = "Ok")를 점포 × 구분 × 출고일로 센다
+    /// (일정산 조회 '출력' 칸, 2026-12-17 사용자 요청). 읽기만 한다.
+    /// </summary>
+    public IReadOnlyDictionary<(string Code, TradeKind Kind, DateOnly Date), PanPrintMark> ReadPrintMarks(DateOnly from, DateOnly toInclusive)
+        => Run("판매박사 거래명세서 인쇄 표시 읽기", (conn, tx) =>
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                SELECT CAST(GOGAEK_NAME AS VARCHAR(50) CHARACTER SET OCTETS),
+                       CAST(GOGUBUN     AS VARCHAR(30) CHARACTER SET OCTETS),
+                       CAST(JUNPU_GUBUN AS VARCHAR(20) CHARACTER SET OCTETS),
+                       PANMAEPAY, PANMAEDATE, CAST(T32LOGI AS VARCHAR(20) CHARACTER SET OCTETS)
+                  FROM PANMAETOP
+                 WHERE PANMAEDATE >= @from AND PANMAEDATE < @to
+                """;
+            AddRange(cmd, from, toInclusive.AddDays(1));
+            var marks = new Dictionary<(string, TradeKind, DateOnly), PanPrintMark>();
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                if (!KoreanText.Decode(r.GetValue(2)).Replace(" ", "").Contains("판매")) continue;
+                if (!ReconcileRules.IncludeVendor(KoreanText.Decode(r.GetValue(1)))) continue;
+                var pay = Dec(r, 3);
+                if (pay == 0) continue;   // 일정산과 같은 규칙 : 0보다 크면 입고, 음수면 반품
+                var (code, _) = ReconcileRules.SplitStore(KoreanText.Decode(r.GetValue(0)));
+                if (code.StartsWith("코드없음:", StringComparison.Ordinal)) continue;
+                bool printed = !r.IsDBNull(5) && KoreanText.Decode(r.GetValue(5)).Trim().Equals("Ok", StringComparison.OrdinalIgnoreCase);
+                var key = (code, pay > 0 ? TradeKind.입고 : TradeKind.반품, DateOnly.FromDateTime(r.GetDateTime(4)));
+                var cur = marks.GetValueOrDefault(key) ?? new PanPrintMark(0, 0);
+                marks[key] = new PanPrintMark(cur.Printed + (printed ? 1 : 0), cur.Total + 1);
+            }
+            _log?.Info($"판매박사 거래명세서 인쇄 표시 {from:yyyy-MM-dd} ~ {toInclusive:yyyy-MM-dd} : 점포×구분×날짜 {marks.Count}건, " +
+                       $"전표 {marks.Values.Sum(m => m.Total)}장 중 인쇄 {marks.Values.Sum(m => m.Printed)}장");
+            return (IReadOnlyDictionary<(string, TradeKind, DateOnly), PanPrintMark>)marks;
+        });
+
+    /// <summary>점포 코드를 읽기 키 모양으로(일정산 결과 행의 점포 코드 → <see cref="ReadPrintMarks"/> 키).</summary>
+    public static string CodeKey(string storeCode) => ReconcileRules.CodeKey(storeCode);
 
     private sealed record Slip(long Id, string Code, string Name, DateOnly Date, decimal Pay);
 

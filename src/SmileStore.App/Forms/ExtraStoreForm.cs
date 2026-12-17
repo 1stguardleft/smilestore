@@ -1,3 +1,4 @@
+using SmileStore.App.Controls;
 using SmileStore.Core.Course;
 
 namespace SmileStore.App.Forms;
@@ -12,8 +13,8 @@ internal sealed class ExtraStoreForm : Form
     private readonly HashSet<long> _inCourse;
     private readonly Dictionary<long, string> _otherCourses;
     private readonly AntdUI.Input _search = new() { Font = AppStyle.Font(11f), PlaceholderText = "매장 이름이나 점포코드로 찾기", Radius = 6 };
-    private readonly DataGridView _grid = new();
-    private readonly ComboBox _place = new() { DropDownStyle = ComboBoxStyle.DropDownList, Font = AppStyle.Font(11f), Width = 360, Margin = new Padding(0, 6, 0, 0) };
+    private readonly AntTable _grid = new() { MultipleRows = true };   // AntdUI 표 (2026-12-17), 여러 매장 고르기
+    private readonly AntdUI.Select _place = new() { Font = AppStyle.Font(11f), Radius = 8, Size = new Size(360, 40), ListAutoWidth = true, Margin = new Padding(0, 6, 0, 0) };   // AntdUI 고르기 칸 (2026-12-17)
     private readonly List<long?> _placeIds = [];
 
     /// <summary>고른 매장 (닫기면 빈 목록).</summary>
@@ -53,17 +54,10 @@ internal sealed class ExtraStoreForm : Form
         _search.TextChanged += (_, _) => Fill();
         searchHost.Controls.Add(_search);
 
-        AppStyle.StyleGrid(_grid);
-        _grid.Dock = DockStyle.Fill;
-        _grid.ReadOnly = true;
-        _grid.AllowUserToAddRows = false;
-        _grid.AllowUserToResizeRows = false;
-        _grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
-        _grid.MultiSelect = true;
-        _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "매장", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill });
-        _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "담당 기사", Width = 130 });
-        _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "이 날 다른 코스", Width = 200 });
-        _grid.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0) Done(); };
+        _grid.AddColumn("매장", 300);
+        _grid.AddColumn("담당 기사", 130);
+        _grid.AddColumn("이 날 다른 코스", 200);
+        _grid.RowDoubleClick += (_, _) => Done();
 
         // 넣을 자리 (2026-12-16 사용자 요청 : 긴급 매장도 순서를 바꿀 수 있게). 기본 맨 뒤
         _place.Items.Add("맨 뒤"); _placeIds.Add(null);
@@ -103,19 +97,16 @@ internal sealed class ExtraStoreForm : Form
             .Where(s => q.Length == 0 || s.FullName.Contains(q, StringComparison.OrdinalIgnoreCase)
                         || _catalog.DisplayName(s.Id).Contains(q, StringComparison.OrdinalIgnoreCase))
             .ToList();
-        _grid.Rows.Clear();
+        _grid.ClearRows();
         foreach (var s in list)
-        {
-            int r = _grid.Rows.Add(s.FullName, s.Driver.Length == 0 ? "(없음)" : s.Driver, _otherCourses.GetValueOrDefault(s.Id, ""));
-            _grid.Rows[r].Tag = s.Id;
-        }
-        _grid.ClearSelection();
+            _grid.AddRow(s.FullName, s.Driver.Length == 0 ? "(없음)" : s.Driver, _otherCourses.GetValueOrDefault(s.Id, "")).Tag = s.Id;
+        _grid.Bind();
     }
 
     private void Done()
     {
         Selected.Clear();
-        Selected.AddRange(_grid.SelectedRows.Cast<DataGridViewRow>().OrderBy(r => r.Index).Select(r => (long)r.Tag!));
+        Selected.AddRange(_grid.SelectedRows.Select(r => (long)r.Tag!));
         if (Selected.Count == 0) { Ui.Info(this, "더할 매장을 골라 주세요."); return; }
         DialogResult = DialogResult.OK;
         Close();

@@ -267,6 +267,144 @@ public sealed class CloseRepository
         row.Confirmed = confirmed;
     }
 
+    // ---- 다른 날 건과 직접 연결 (2026-12-16) ----
+
+    /// <summary>저장된 직접 연결 전부.</summary>
+    public List<ReconcileLink> GetLinks()
+    {
+        using var conn = _db.OpenConnection();
+        return GetLinks(conn);
+    }
+
+    private static List<ReconcileLink> GetLinks(SqliteConnection conn)
+    {
+        var list = new List<ReconcileLink>();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT pan_key, sev_key, kind FROM close_link ORDER BY created_at";
+        using var r = cmd.ExecuteReader();
+        while (r.Read()) list.Add(new ReconcileLink(r.GetString(0), r.GetString(1), r.GetString(2) is "서로지움" or "세븐끼리"));
+        return list;
+    }
+
+    /// <summary>
+    /// 짝 없는 판매박사 건과 세븐 건을 직접 연결한다 : 연결을 저장하고, 두 건 모두 확인 완료로 표시하고 메모를 적는다.
+    /// 두 건 중 하나라도 다른 건과 연결돼 있었으면 그 연결은 지운다. 묶인 한 건을 돌려준다.
+    /// </summary>
+    public ReconcileRow Link(DateOnly date, ReconcileRow pan, ReconcileRow sev, string memo)
+    {
+        var linked = ReconcileLinks.Combine(pan, sev);
+        using (var conn = _db.OpenConnection())
+        using (var tx = conn.BeginTransaction())
+        {
+            DeleteLinks(conn, tx, pan.PanKey!, sev.SevKey!);   // 세븐끼리 연결 자리에 있던 세븐 키도 지움
+            using (var ins = conn.CreateCommand())
+            {
+                ins.Transaction = tx;
+                ins.CommandText = "INSERT INTO close_link (pan_key, sev_key, store_code, kind, created_at) VALUES ($p, $s, $c, $k, $t)";
+                ins.Parameters.AddWithValue("$p", pan.PanKey!);
+                ins.Parameters.AddWithValue("$s", sev.SevKey!);
+                ins.Parameters.AddWithValue("$c", pan.StoreCode);
+                ins.Parameters.AddWithValue("$k", pan.Kind.ToString());
+                ins.Parameters.AddWithValue("$t", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+                ins.ExecuteNonQuery();
+            }
+            tx.Commit();
+        }
+        SetConfirmed(date, linked, true);
+        SaveMemo(date, linked, memo);
+        linked.Memo = memo;
+        linked.Confirmed = true;
+        return linked;
+    }
+
+    /// <summary>
+    /// 서로 지우기 연결 (2026-12-17) : 같은 점포의 차이가 서로 지워지는 입고 건 ↔ 반품 건. 연결을 저장하고 두 건 모두 확인 완료·메모.
+    /// 두 건 중 하나라도 다른 건과 연결돼 있었으면 그 연결은 지운다. '연결함'이 된 두 줄을 돌려준다.
+    /// </summary>
+    public (ReconcileRow A, ReconcileRow B) LinkOffset(DateOnly date, ReconcileRow a, ReconcileRow b, string memo)
+    {
+        var (la, lb) = ReconcileLinks.Offset(a, b);
+        string ka = ReconcileLinks.OffsetKey(a)!, kb = ReconcileLinks.OffsetKey(b)!;
+        using (var conn = _db.OpenConnection())
+        using (var tx = conn.BeginTransaction())
+        {
+            DeleteLinks(conn, tx, ka, kb);
+            using (var ins = conn.CreateCommand())
+            {
+                ins.Transaction = tx;
+                ins.CommandText = "INSERT INTO close_link (pan_key, sev_key, store_code, kind, created_at) VALUES ($p, $s, $c, $k, $t)";
+                ins.Parameters.AddWithValue("$p", ka);
+                ins.Parameters.AddWithValue("$s", kb);
+                ins.Parameters.AddWithValue("$c", a.StoreCode);
+                ins.Parameters.AddWithValue("$k", "서로지움");
+                ins.Parameters.AddWithValue("$t", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+                ins.ExecuteNonQuery();
+            }
+            tx.Commit();
+        }
+        foreach (var r in new[] { la, lb })
+        {
+            SetConfirmed(date, r, true);
+            SaveMemo(date, r, memo);
+            r.Memo = memo;
+        }
+        return (la, lb);
+    }
+
+    /// <summary>서로 지우기 연결을 푼다 : 연결을 지우고 두 건의 확인 완료를 푼다(메모는 남김). 되돌린 줄과 상대 건의 대표 키를 돌려준다.</summary>
+    public (ReconcileRow Row, string? PartnerKey) UnlinkOffset(DateOnly date, ReconcileRow linked)
+    {
+        var row = ReconcileLinks.RevertOffset(linked);
+        var key = ReconcileLinks.OffsetKey(row)!;
+        string? partner = null;
+        using (var conn = _db.OpenConnection())
+        {
+            using (var q = conn.CreateCommand())
+            {
+                q.CommandText = "SELECT pan_key, sev_key FROM close_link WHERE pan_key = $k OR sev_key = $k LIMIT 1";
+                q.Parameters.AddWithValue("$k", key);
+                using var r = q.ExecuteReader();
+                if (r.Read()) partner = r.GetString(0) == key ? r.GetString(1) : r.GetString(0);
+            }
+            using var tx = conn.BeginTransaction();
+            DeleteLinks(conn, tx, key, partner ?? key);
+            tx.Commit();
+        }
+        SetConfirmed(date, row, false);
+        if (partner is not null && ReconcileLinks.RowFromKey(partner) is { } other) SetConfirmed(date, other, false);
+        row.Memo = linked.Memo;
+        return (row, partner);
+    }
+
+    /// <summary>두 키 중 하나라도 들어 있는 연결을 지운다(판매박사·세븐 어느 자리든).</summary>
+    private static void DeleteLinks(SqliteConnection conn, SqliteTransaction tx, string k1, string k2)
+    {
+        using var del = conn.CreateCommand();
+        del.Transaction = tx;
+        del.CommandText = "DELETE FROM close_link WHERE pan_key IN ($a, $b) OR sev_key IN ($a, $b)";
+        del.Parameters.AddWithValue("$a", k1);
+        del.Parameters.AddWithValue("$b", k2);
+        del.ExecuteNonQuery();
+    }
+
+    /// <summary>직접 연결을 푼다 : 연결을 지우고 두 건의 확인 완료를 푼다(메모는 남김). 다시 나뉜 두 건을 돌려준다.</summary>
+    public (ReconcileRow Pan, ReconcileRow Sev) Unlink(DateOnly date, ReconcileRow linked)
+    {
+        var (pan, sev) = ReconcileLinks.Split(linked);
+        using (var conn = _db.OpenConnection())
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "DELETE FROM close_link WHERE pan_key = $p OR sev_key = $s";
+            cmd.Parameters.AddWithValue("$p", pan.PanKey!);
+            cmd.Parameters.AddWithValue("$s", sev.SevKey!);
+            cmd.ExecuteNonQuery();
+        }
+        SetConfirmed(date, pan, false);
+        SetConfirmed(date, sev, false);
+        pan.Memo = sev.Memo = linked.Memo;
+        return (pan, sev);
+    }
+
     // ---- 일정산 조회 (요구사항 5.7, 2026-12-11 : 결과 엑셀 대신 SQLite에서 읽음) ----
 
     /// <summary>날짜 하나의 저장된 결과 : 그 날짜 건, 정산에 쓴 판매박사 DB 시각, 정산한 시각.</summary>
@@ -345,7 +483,9 @@ public sealed class CloseRepository
         // 누적 방식 : 그달 가장 최근 결과를 날짜별로 나눔(GetMonthStatuses와 같은 규칙)
         var latest = runs.Where(x => x.Period is not null).OrderBy(x => x.CloseDate).ThenBy(x => x.Id).LastOrDefault();
         if (latest is null) return map;
-        var whole = new ReconcileResult { CloseDate = latest.CloseDate, Period = latest.Period, Rows = ReadRows(conn, latest.Id), Summary = new() };
+        // 직접 연결 (2026-12-16) : 정산 뒤에 연결한 건도 조회에서 한 건으로 보이게
+        var latestRows = ReconcileLinks.Apply(ReconcileLinks.Unapply(ReadRows(conn, latest.Id)), GetLinks(conn));
+        var whole = new ReconcileResult { CloseDate = latest.CloseDate, Period = latest.Period, Rows = latestRows, Summary = new() };
         foreach (var day in whole.SplitByDay())
             if (day.CloseDate >= first && day.CloseDate <= last)
                 map[day.CloseDate] = new StoredDay(day.CloseDate, day, latest.DbTime, latest.RanAt) { PanmaeEmergency = latest.Emergency };

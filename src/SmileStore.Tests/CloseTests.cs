@@ -266,7 +266,7 @@ public sealed class CloseTests : IDisposable
         {
             new("100", "A점", D(2), "입고", 1, 9000, null),
             new("200", "B점", D(2), "입고", 1, 5000, null),
-            new("500", "E점", D(4), "입고", 1, 3000, null), // 기준 출고일(12/3) 이후 입고 → 그 입고일(12/4) 건으로 셈
+            new("500", "E점", D(4), "입고", 1, 3000, null), // 기준 출고일(12/3) 뒤 입고 → 안 봄 (2026-12-16)
         };
 
         // 12/3 정산(기준 출고일 12/2) → 12/4 정산(기준 출고일 12/3)
@@ -278,7 +278,7 @@ public sealed class CloseTests : IDisposable
         Assert.Equal(2, st[D(2)].Total);
         Assert.Equal(2, st[D(3)].CheckCount);
         Assert.Equal(2, st[D(3)].Total);
-        Assert.Equal(1, st[D(4)].CheckCount);
+        Assert.False(st.ContainsKey(D(4)));
     }
 
     [Fact]
@@ -310,7 +310,7 @@ public sealed class CloseTests : IDisposable
         {
             new("100", "A점", D(2), "입고", 1, 9000, null),
             new("200", "B점", D(3), "입고", 2, 5000, D(4)),
-            new("500", "E점", D(4), "입고", 1, 3000, null), // 기준 출고일 이후 입고 → 12/4 건
+            new("500", "E점", D(4), "입고", 1, 3000, null), // 기준 출고일 뒤 입고 → 안 봄 (2026-12-16)
         };
 
         // 앞선 정산(기준 출고일 12/2) → 최근 정산(기준 출고일 12/3). 조회는 최근 결과를 날짜별로 나눈 것
@@ -341,7 +341,7 @@ public sealed class CloseTests : IDisposable
         // 기간 조회·최근 결과 날짜
         Assert.Single(repo.LoadDays(D(3), D(3)));
         Assert.Empty(repo.LoadDays(D(10), D(20)));
-        Assert.Equal(D(4), repo.LatestDay(D(31)));
+        Assert.Equal(D(3), repo.LatestDay(D(31)));   // 12/4 입고는 기준 출고일(12/3) 뒤라 안 봄 (2026-12-16)
         Assert.Equal(D(2), repo.LatestDay(D(2)));
         Assert.Null(repo.LatestDay(D(1)));
     }

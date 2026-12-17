@@ -1,3 +1,4 @@
+using SmileStore.App.Controls;
 namespace SmileStore.App.Forms;
 
 /// <summary>재고 채우기 결과 (파트너포탈 재고 → 발주서 재고 칸).</summary>
@@ -43,7 +44,8 @@ internal sealed class FillForm : Form
     private readonly Panel _body = new() { Dock = DockStyle.Fill, BackColor = Color.White };
     private readonly Label _title = new() { Dock = DockStyle.Top, Height = 44, Font = AppStyle.Font(15f, true), ForeColor = AppStyle.TextPrimary };
     private readonly Label _step = new() { Dock = DockStyle.Top, Height = 34, Font = AppStyle.Font(11.5f), ForeColor = AppStyle.TextSecondary };
-    private readonly ProgressBar _bar = new() { Dock = DockStyle.Top, Height = 14, Style = ProgressBarStyle.Marquee, MarqueeAnimationSpeed = 30 };
+    // AntdUI 진행 막대 (2026-12-17) : 처음엔 끝을 모르니 가득 채워 빛만 흐르게(글자 숨김), 전체 수를 알면 실제 비율
+    private readonly AntdUI.Progress _bar = new() { Dock = DockStyle.Top, Height = 16, Shape = AntdUI.TShapeProgress.Round, Fill = AppStyle.Pine, Back = AppStyle.Subtle, Value = 1f, Loading = true, ForeColor = Color.Transparent };
     private readonly AntdUI.Button _close = AppStyle.PineButton("닫기");
     private bool _running;
 
@@ -95,9 +97,9 @@ internal sealed class FillForm : Form
             _step.Text = s.Text;
             if (s.Total > 0)
             {
-                _bar.Style = ProgressBarStyle.Continuous;
-                _bar.Maximum = s.Total;
-                _bar.Value = Math.Clamp(s.Done, 0, s.Total);
+                _bar.Loading = false;
+                _bar.ForeColor = AppStyle.TextSecondary;
+                _bar.Value = Math.Clamp((float)s.Done / s.Total, 0f, 1f);
             }
         });
         try
@@ -186,34 +188,20 @@ internal sealed class FillForm : Form
             return;
         }
 
-        var grid = new DataGridView();
-        AppStyle.StyleGrid(grid);
-        grid.Dock = DockStyle.Fill;
-        grid.ReadOnly = true;
-        grid.AllowUserToAddRows = false;
-        grid.AllowUserToDeleteRows = false;
-        grid.AllowUserToResizeRows = false;
-        grid.RowHeadersVisible = false;
-        grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
-        grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
-        grid.DefaultCellStyle.WrapMode = DataGridViewTriState.True;
-        grid.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.AllCells;
-        (string Title, float Weight, int Min)[] cols =
-        [
-            ("구분", 13, 120), ("매장", 18, 130), ("품목", 15, 110), ("내용", 27, 180), ("할 일", 27, 180),
-        ];
-        foreach (var (title, w, min) in cols)
-            grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = title, FillWeight = w, MinimumWidth = min, SortMode = DataGridViewColumnSortMode.Automatic });
-        grid.Columns[0].DefaultCellStyle.Font = AppStyle.Font(9.5f, true);
+        // AntdUI 표 (2026-12-17) : 구분은 색 꼬리표, 긴 글은 줄을 바꿔 보임. 매장·품목·내용·할 일 제목을 누르면 정렬
+        var grid = new AntTable();
+        (string Title, float Weight)[] cols = [("구분", 13), ("매장", 18), ("품목", 15), ("내용", 27), ("할 일", 27)];
+        for (int c = 0; c < cols.Length; c++)
+        {
+            var col = grid.AddColumn(cols[c].Title, cols[c].Weight, wrap: c >= 3);
+            col.SortOrder = c > 0;
+        }
         foreach (var i in issues.OrderBy(x => x.Order).ThenBy(x => x.Store, StringComparer.CurrentCulture).ThenBy(x => x.Item, StringComparer.CurrentCulture))
         {
-            int row = grid.Rows.Add(i.Kind, i.Store, i.Item, i.Detail, i.Todo);
             var (fill, fore) = Colors(i.Tone);
-            var kind = grid.Rows[row].Cells[0].Style;
-            kind.BackColor = fill; kind.ForeColor = fore;
-            kind.SelectionBackColor = fill; kind.SelectionForeColor = fore;
+            grid.AddRow(new AntdUI.CellTag(i.Kind) { Fore = fore, Back = fill, BorderWidth = 0 }, i.Store, i.Item, i.Detail, i.Todo);
         }
-        grid.ClearSelection();
+        grid.Bind();
 
         var head = new Label
         {

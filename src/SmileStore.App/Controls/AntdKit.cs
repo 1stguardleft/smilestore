@@ -13,6 +13,9 @@ internal static class AntdKit
     {
         if (_themed) return;
         _themed = true;
+        // 글자를 ClearType으로 (2026-12-17 사용자 요청 : AntdUI로 바꾼 뒤 글자가 흐림). AntdUI 기본은 흑백 안티앨리어싱이라
+        // 일반 WinForms 글자(ClearType)보다 얇고 흐리게 보였음
+        AntdUI.Config.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
         AntdUI.Style.Set(AntdUI.Colour.Primary, AppStyle.Pine);
         AntdUI.Style.Set(AntdUI.Colour.PrimaryHover, AppStyle.PineHover);
         AntdUI.Style.Set(AntdUI.Colour.PrimaryActive, AppStyle.PineHover);
@@ -78,6 +81,26 @@ internal static class AntdKit
     {
         Text = text, AutoSize = true, Font = AppStyle.Font(size), ForeColor = AppStyle.TextSecondary,
     };
+
+    /// <summary>글자만 있는 링크 버튼. LinkLabel 대신(2026-12-17). 글자 길이에 맞춰 폭이 정해진다.</summary>
+    public static AntdUI.Button Link(string text, Color color, float size = 9.5f, bool bold = false)
+    {
+        EnsureTheme();
+        var b = new AntdUI.Button
+        {
+            Text = text, IsLink = true, Ghost = true, BorderWidth = 0, WaveSize = 0, Font = AppStyle.Font(size, bold),
+            ForeColor = color, ForeHover = color, ForeActive = color, Padding = new Padding(0), Cursor = Cursors.Hand,
+        };
+        FitLink(b);
+        return b;
+    }
+
+    /// <summary>링크 버튼 글자를 바꾼 뒤 폭을 맞춘다.</summary>
+    public static void FitLink(AntdUI.Button b)
+    {
+        var sz = TextRenderer.MeasureText(b.Text, b.Font);
+        b.Size = new Size(sz.Width + 12, sz.Height + 8);
+    }
 
     /// <summary>고르기 칸. ComboBox(DropDownList) 대신.</summary>
     public static AntdUI.Select Select(int width, float size = 10.5f) => new()

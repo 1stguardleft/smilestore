@@ -59,7 +59,7 @@ internal sealed class BusyForm : Form
 
         Controls.Add(new Label { Dock = DockStyle.Bottom, Height = 26, Font = AppStyle.Font(9.5f), ForeColor = AppStyle.Faint, Text = hint });
         Controls.Add(_slowBar);   // 나중에 넣은 것이 바깥쪽 : 안내 글 아래 맨 밑
-        Controls.Add(new ProgressBar { Dock = DockStyle.Top, Height = 14, Style = ProgressBarStyle.Marquee, MarqueeAnimationSpeed = 30 });
+        Controls.Add(new Controls.IndeterminateBar { Dock = DockStyle.Top, Height = 14 });   // AntdUI 진행 막대 (2026-12-17)
         Controls.Add(new Label { Dock = DockStyle.Top, Height = 8 });
         Controls.Add(_step);
         Controls.Add(new Label { Dock = DockStyle.Top, Height = 44, Font = AppStyle.Font(15f, true), ForeColor = AppStyle.TextPrimary, Text = title });

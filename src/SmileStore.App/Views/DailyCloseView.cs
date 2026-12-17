@@ -294,7 +294,7 @@ public sealed class DailyCloseView : UserControl
         var p = ExpectedPeriod(d);
         var today = DateOnly.FromDateTime(DateTime.Today);
         _period.Set(0, "판매박사 출고일", $"{p.PanFrom:M월 d일} ~ {p.PanTo:M월 d일}");
-        _period.Set(1, "세븐 입고일", $"{p.SevFrom:M월 d일} ~ {p.SevTo:M월 d일}");
+        _period.Set(1, "세븐 입고일", SevText(p));
         _period.Set(2, "정산일", $"{today:M월 d일} ({DowText(today)}) 오늘");
         if (!_running) _bottomHint.Text = $"기준 출고일 {d.Month}월 {d.Day}일로 정산해요. 끝나면 결과 화면이 열려요.";
     }
@@ -303,9 +303,13 @@ public sealed class DailyCloseView : UserControl
     private void ShowPeriod(ClosePeriod p)
     {
         _period.Set(0, "판매박사 출고일", $"{p.PanFrom:M월 d일} ~ {p.PanTo:M월 d일}");
-        _period.Set(1, "세븐 입고일", $"{p.SevFrom:M월 d일} ~ {p.SevTo:M월 d일}");
+        _period.Set(1, "세븐 입고일", SevText(p));
         _period.Set(2, "기준 출고일", $"{p.BaseShipDate:M월 d일} ({DowText(p.BaseShipDate)})");
     }
+
+    /// <summary>세븐 입고일 칸 : 정산 범위 + 늦은 입력 짝짓기로 더 보는 날(있을 때).</summary>
+    private static string SevText(ClosePeriod p) =>
+        $"{p.SevFrom:M월 d일} ~ {p.SevTo:M월 d일}" + (p.SevFetchTo > p.SevTo ? $" (늦은 입력은 {p.SevFetchTo:M월 d일}까지 봄)" : "");
 
     private static string DowText(DateOnly d) => d.DayOfWeek switch
     {
@@ -313,75 +317,63 @@ public sealed class DailyCloseView : UserControl
         DayOfWeek.Thursday => "목", DayOfWeek.Friday => "금", DayOfWeek.Saturday => "토", _ => "일",
     };
 
-    /// <summary>단계 번호(초록 원 안 흰 숫자).</summary>
-    private sealed class StepBadge : Control
+    /// <summary>단계 번호(초록 원 안 흰 숫자). AntdUI.Avatar (2026-12-17).</summary>
+    private sealed class StepBadge : AntdUI.Avatar
     {
-        private readonly int _n;
         public StepBadge(int n)
         {
-            _n = n;
+            AntdKit.EnsureTheme();
+            Text = n.ToString();
+            Round = true;
+            BackColor = AppStyle.Pine;
+            ForeColor = Color.White;
+            Font = AppStyle.Font(10.5f, true);
             Size = new Size(30, 30);
             Margin = new Padding(0);
-            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint
-                | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            var g = e.Graphics;
-            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            g.Clear(AppStyle.BackOf(Parent));
-            using (var b = new SolidBrush(AppStyle.Pine)) g.FillEllipse(b, 0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-            TextRenderer.DrawText(g, _n.ToString(), AppStyle.Font(10.5f, true), ClientRectangle, Color.White,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
         }
     }
 
     /// <summary>
-    /// 정산 기간 표 : 옅은 회색 바탕의 둥근 상자를 세 칸으로 나눠 항목 이름(회색)과 값(굵게)을 보여 준다.
-    /// (전에는 색 점이 붙은 칩 세 개였음 — 무채색 한 줄로 정리)
+    /// 정산 기간 표 : 옅은 회색 바탕의 둥근 상자(AntdUI.Panel)를 세 칸으로 나눠 항목 이름(회색)과 값(굵게)을 보여 준다.
+    /// (2026-12-17 : 직접 그리던 상자를 AntdUI.Panel + AntdUI.Label로)
     /// </summary>
-    private sealed class PeriodTable : Control
+    private sealed class PeriodTable : AntdUI.Panel
     {
-        private readonly (string Caption, string Value)[] _cells = [("", ""), ("", ""), ("", "")];
-        private static readonly Font CaptionFont = AppStyle.Font(10f);
-        private static readonly Font ValueFont = AppStyle.Font(12f, true);
+        private static readonly Color Fill = Color.FromArgb(0xFA, 0xFB, 0xFA);
+        private readonly (AntdUI.Label Caption, AntdUI.Label Value)[] _cells = new (AntdUI.Label, AntdUI.Label)[3];
 
         public PeriodTable()
         {
-            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint
-                | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            AntdKit.EnsureTheme();
+            Radius = 10;
+            Shadow = 0;
+            Back = Fill;
+            BackColor = Fill;
+            BorderWidth = 1;
+            BorderColor = AppStyle.Divider;
+            Padding = new Padding(1);
+            var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = new Padding(0), BackColor = Fill };
+            grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            for (int i = 0; i < 3; i++)
+            {
+                grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.33f));
+                var cap = new AntdUI.Label { Dock = DockStyle.Top, Height = 22, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, AutoEllipsis = true, BackColor = Fill };
+                var val = new AntdUI.Label { Dock = DockStyle.Top, Height = 26, Font = AppStyle.Font(12f, true), ForeColor = AppStyle.TextPrimary, AutoEllipsis = true, BackColor = Fill };
+                var cell = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0), Padding = new Padding(15, 6, 4, 0), BackColor = Fill };
+                cell.Controls.Add(val);
+                cell.Controls.Add(cap);
+                // 칸 사이 세로 구분선 : AntdUI 구분선 (2026-12-17)
+                if (i > 0) cell.Controls.Add(new AntdUI.Divider { Vertical = true, Dock = DockStyle.Left, Width = 1, ColorSplit = AppStyle.Divider, Thickness = 1f, BackColor = Fill });
+                grid.Controls.Add(cell, i, 0);
+                _cells[i] = (cap, val);
+            }
+            Controls.Add(grid);
         }
 
         public void Set(int index, string caption, string value)
         {
-            _cells[index] = (caption, value);
-            Invalidate();
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            var g = e.Graphics;
-            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            g.Clear(AppStyle.BackOf(Parent));
-            var box = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-            using (var path = AppStyle.RoundedPath(box, 10))
-            {
-                using (var b = new SolidBrush(Color.FromArgb(0xFA, 0xFB, 0xFA))) g.FillPath(b, path);
-                using (var p = new Pen(AppStyle.Divider)) g.DrawPath(p, path);
-            }
-            float cw = (Width - 1) / 3f;
-            using var line = new Pen(AppStyle.Divider);
-            for (int i = 0; i < 3; i++)
-            {
-                int x = (int)(i * cw);
-                if (i > 0) g.DrawLine(line, x, 1, x, Height - 2);
-                var (cap, val) = _cells[i];
-                TextRenderer.DrawText(g, cap, CaptionFont, new Rectangle(x + 16, 8, (int)cw - 20, 20), AppStyle.TextSecondary,
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
-                TextRenderer.DrawText(g, val, ValueFont, new Rectangle(x + 16, 28, (int)cw - 20, 24), AppStyle.TextPrimary,
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
-            }
+            _cells[index].Caption.Text = caption;
+            _cells[index].Value.Text = value;
         }
     }
 
@@ -455,7 +447,7 @@ public sealed class DailyCloseView : UserControl
         }
 
         var expected = ExpectedPeriod(DateOnly.FromDateTime(SelectedDate));
-        var (from, to) = (expected.SevFrom, expected.SevTo);
+        var (from, to) = (expected.SevFrom, expected.SevFetchTo);
         var folderDate = expected.BaseShipDate;
         var portalPath = PlaywrightSevenDownloader.PortalExcelPath(_host.DataRootDir, folderDate, from, to);
         if (!CheckFilesClosed(portalPath)) return;
@@ -519,19 +511,6 @@ public sealed class DailyCloseView : UserControl
         _host.Log.Warn($"엑셀이 열려 있어 실행하지 않음: {open}");
         Ui.Warn(this, FileGuard.OpenFileMessage(open));
         return false;
-    }
-
-    /// <summary>
-    /// 결과 화면의 [지금 자료로 다시 맞춰 보기] (2026-12-13) : 그 기준 출고일로 날짜를 맞추고 일정산을 바로 다시 실행한다.
-    /// 같은 기준 출고일 결과는 새 결과로 바뀌고 확인메모는 남는다(requirement 5.2).
-    /// </summary>
-    public void RunAgain(DateOnly baseDate)
-    {
-        if (_running) { _host.Log.Warn($"다시 맞춰 보기 안 함: 일정산이 이미 실행 중 (기준 출고일 {baseDate:yyyy-MM-dd})"); return; }
-        _date.Value = _lastDate = baseDate.ToDateTime(TimeOnly.MinValue);
-        UpdateHero();
-        RefreshState();
-        OnRun(this, EventArgs.Empty);
     }
 
     private async void OnRun(object? sender, EventArgs e)
@@ -617,7 +596,7 @@ public sealed class DailyCloseView : UserControl
                 baseDate = lastShip;
             }
             var period = new ClosePeriod(today, baseDate);
-            var pan = allPan.Where(r => period.InPan(r.Date)).ToList();
+            var pan = allPan.Where(r => period.InPanFetch(r.Date)).ToList();   // 지난달 마지막 3일은 달 바뀜 짝짓기에만 씀
             _host.Log.Info($"정산 기간: {period.Describe()} · 판매박사 전표 {pan.Count}건, 합계 {pan.Sum(r => r.Amount):N0}원");
             int panSeven = pan.Count(p => ReconcileRules.IncludeVendor(p.Vendor));
             _progress.Done(StepPan,
@@ -625,14 +604,14 @@ public sealed class DailyCloseView : UserControl
             ShowPeriod(period);
 
             // 덮어쓸 포탈 엑셀이 열려 있으면 오래 기다리기 전에 바로 안내
-            var portalPath = PlaywrightSevenDownloader.PortalExcelPath(_host.DataRootDir, period.BaseShipDate, period.SevFrom, period.SevTo);
+            var portalPath = PlaywrightSevenDownloader.PortalExcelPath(_host.DataRootDir, period.BaseShipDate, period.SevFrom, period.SevFetchTo);
             if (!_useExcel && !CheckFilesClosed([portalPath]))
             {
                 Stop("열려 있는 엑셀을 닫은 뒤 다시 실행해 주세요");
                 return;
             }
 
-            // 3) 세븐 입고·반품 : 그달 1일 ~ 오늘(그달 말일을 넘지 않음)
+            // 3) 세븐 입고·반품 : 그달 1일 ~ 기준 출고일 + 늦은 입력 3일(정산일을 넘지 않음)
             Begin(StepSev, _useExcel ? "넣는곳의 세븐일레븐 엑셀을 읽는 중..." : "파트너포탈 준비 중...");
             var portalStep = new Progress<string>(s =>
             {
@@ -641,7 +620,7 @@ public sealed class DailyCloseView : UserControl
             });
             var sev = await Task.Run(() => GatherSev(period, portalStep));
             int inCnt = sev.Count(r => r.PurchaseKind == "입고"), rtCnt = sev.Count(r => r.PurchaseKind == "반품");
-            _progress.Done(StepSev, $"입고일 {period.SevFrom:M월 d일}~{period.SevTo:M월 d일} · 입고 {inCnt}건 · 반품 {rtCnt}건");
+            _progress.Done(StepSev, $"입고일 {period.SevFrom:M월 d일}~{period.SevFetchTo:M월 d일} · 입고 {inCnt}건 · 반품 {rtCnt}건");
 
             // 4) 대사(맞춰 보기) · 결과 저장
             Begin(StepClose, "판매박사와 세븐 금액을 맞춰 보고 결과를 저장하는 중...");
@@ -738,15 +717,15 @@ public sealed class DailyCloseView : UserControl
                 Progress = progress,
                 FolderDate = period.BaseShipDate,
             };
-            return downloader.GetAsync(period.SevFrom, period.SevTo).GetAwaiter().GetResult();
+            return downloader.GetAsync(period.SevFrom, period.SevFetchTo).GetAwaiter().GetResult();
         }
 
         var scan = ScanInbox();
         _host.Log.Info($"넣는곳 세븐일레븐 엑셀 {scan.sev.Count}개: {string.Join(", ", scan.sev.Select(Path.GetFileName))}");
         if (scan.sev.Count == 0)
             throw new SevenDataException("넣는곳에 세븐일레븐 자료 엑셀이 없어요.\n파트너포탈 [직납 입고 내역 조정] › [조회] 탭에서 내려받은 엑셀을 넣어 주세요.");
-        var rows = new ManualSevenProvider(scan.sev).GetAsync(period.SevFrom, period.SevTo).GetAwaiter().GetResult();
-        _host.Log.Info($"넣는곳 세븐일레븐 엑셀 읽음: 입고일 {period.SevFrom:M/d}~{period.SevTo:M/d} {rows.Count}행");
+        var rows = new ManualSevenProvider(scan.sev).GetAsync(period.SevFrom, period.SevFetchTo).GetAwaiter().GetResult();
+        _host.Log.Info($"넣는곳 세븐일레븐 엑셀 읽음: 입고일 {period.SevFrom:M/d}~{period.SevFetchTo:M/d} {rows.Count}행");
         return rows;
     }
 

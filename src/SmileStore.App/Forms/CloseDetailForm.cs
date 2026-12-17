@@ -24,35 +24,38 @@ internal sealed class CloseDetailForm : Form
     private CloseDetailView? _view;
     private bool _showSame;
 
-    private readonly Label _when = new() { AutoSize = true, Font = AppStyle.Font(11f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 2, 0, 0) };
-    private readonly Label _banner = new() { AutoSize = true, Visible = false, Font = AppStyle.Font(11f, true), Padding = new Padding(10, 6, 10, 6), Margin = new Padding(0, 8, 0, 0) };
+    private readonly Label _when = new() { AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 2, 0, 0) };
+    private readonly Label _banner = new() { AutoSize = true, Visible = false, Font = AppStyle.Font(10f, true), Padding = new Padding(10, 6, 10, 6), Margin = new Padding(0, 8, 0, 0) };
     private readonly Label _panTitle = CardTitle("판매박사");
     private readonly Label _sevTitle = CardTitle("세븐");
     private readonly Label _diffTitle = CardTitle("차이 (세븐 − 판매박사)");
     private readonly Label _panAmt = BigNumber();
     private readonly Label _sevAmt = BigNumber();
     private readonly Label _diffAmt = BigNumber();
-    private readonly Label _verdict = new() { AutoSize = true, Font = AppStyle.Font(13f, true), Margin = new Padding(0, 6, 0, 0) };
-    private readonly LinkLabel _sameToggle = new() { AutoSize = true, Font = AppStyle.Font(10.5f), Anchor = AnchorStyles.Right, Margin = new Padding(0, 10, 0, 0) };
-    private readonly DataGridView _grid = new();
-    private readonly DataGridView _inputGrid = new() { Visible = false };
+    private readonly Label _verdict = new() { AutoSize = true, Font = AppStyle.Font(11f, true), Margin = new Padding(0, 4, 0, 0) };
+    // 링크는 AntdUI 링크 버튼 (2026-12-17)
+    private readonly AntdUI.Button _sameToggle = AntdKit.Link("", AppStyle.Pine);
+    // 표는 AntdUI 표 (2026-12-17 사용자 요청)
+    private readonly AntTable _grid = new();
+    private readonly AntTable _inputGrid = new() { Visible = false };
+    private readonly Pill _status = new() { Margin = new Padding(10, 6, 0, 0) };
     private readonly FlowLayoutPanel _notes = new()
     {
         Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false,
         BackColor = AppStyle.MemoYellow, Padding = new Padding(10, 6, 10, 6), Visible = false,
     };
     // 다른 화면과 같은 둥근 입력칸 (2026-12-15, 예전에는 각진 Windows 입력칸)
-    private readonly AntdUI.Input _memo = AntdKit.Input("확인메모 (원인/조치) — 적고 닫으면 저장돼요", 12f);
+    private readonly AntdUI.Input _memo = AntdKit.Input("확인메모 (원인/조치) — 적고 닫으면 저장돼요", 10.5f);
     private readonly Label _fetched = new() { AutoSize = true, Font = AppStyle.Font(9f), ForeColor = AppStyle.Faint, Margin = new Padding(0, 14, 0, 0) };
     // 작업 중 진행 글 : 버튼 글자에 넣으면 잘려서 버튼 옆(받은 자료 글 자리)에 따로 보여 준다 (UI 점검 2026-12-15)
-    private readonly Label _progress = new() { AutoSize = true, Visible = false, Font = AppStyle.Font(11f, true), ForeColor = AppStyle.Info, Margin = new Padding(0, 11, 0, 0) };
+    private readonly Label _progress = new() { AutoSize = true, Visible = false, Font = AppStyle.Font(10f, true), ForeColor = AppStyle.Info, Margin = new Padding(0, 11, 0, 0) };
     private readonly AntdUI.Button _refresh = AppStyle.SecondaryButton("다시 받기");
     private readonly AntdUI.Button _input = AppStyle.SecondaryButton("포탈에 입고 넣기");
     private readonly AntdUI.Button _back = AppStyle.SecondaryButton("← 돌아가기");
     // 포탈 자료를 바꾸는 유일한 버튼 : 빨강으로 [닫기]와 확실히 구분 (UI 점검 2026-12-15)
     private readonly AntdUI.Button _go = AppStyle.DangerButton("포탈에 저장하기");
     private readonly AntdUI.Button _close = AppStyle.SecondaryButton("닫기");
-    private readonly Label _devBand = AppStyle.NoticeBand("개발 모드예요. 이 PC의 판매박사 자료(예전 자료일 수 있음)로 실제 파트너포탈에 저장해요.", "danger");
+    private readonly NoticeBar _devBand = AppStyle.NoticeBand("개발 모드예요. 이 PC의 판매박사 자료(예전 자료일 수 있음)로 실제 파트너포탈에 저장해요.", "danger");
     private string? _barcodeError;   // 판매박사 품목코드(바코드)를 읽지 못했을 때 노란 칸에 보여 줄 안내
     // 바코드 = 판매박사 품목코드 (requirement 5.8). 창을 연 뒤 뒤에서 읽는다(창이 멈춰 보이지 않게, UI 점검 2026-12-15)
     private IReadOnlyDictionary<long, string> _barcodes = new Dictionary<long, string>();
@@ -67,6 +70,9 @@ internal sealed class CloseDetailForm : Form
 
     /// <summary>창을 닫을 때의 확인메모.</summary>
     public string Memo => _memo.Text.Trim();
+
+    /// <summary>창을 열자마자 [포탈에 입고 넣기] 미리 보기로 들어갈지.</summary>
+    public bool StartWithInput { get; init; }
 
     /// <summary>이 창에서 포탈에 입고를 넣었으면 그 시각(결과 화면 상태·참고 칸 표시용).</summary>
     public DateTime? PortalInputAt { get; private set; }
@@ -95,23 +101,30 @@ internal sealed class CloseDetailForm : Form
         // 다른 화면과 같이 옅은 회색 바탕 + 흰 둥근 카드 (2026-12-15)
         BackColor = AppStyle.PageBg;
         Font = AppStyle.Body();
-        ClientSize = new Size(900, 680);
+        ClientSize = new Size(880, 640);
         MinimumSize = new Size(760, 540);
-        Padding = new Padding(28, 20, 28, 14);
+        Padding = new Padding(24, 18, 24, 12);
 
         var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6 };
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));          // 점포 · 구분 · 날짜 · 결과 띠
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 106));     // 금액 3칸 (흰 카드 하나)
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 92));      // 금액 3칸 (흰 카드 하나)
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));      // 한 줄 결론 + 품목 표 / 넣을 내용 표 (흰 카드 하나)
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));          // 안내 (있을 때만)
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));      // "확인메모"
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));      // 메모 칸
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));      // "확인메모"
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));      // 메모 칸
 
-        var head = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(0, 0, 0, 12) };
-        head.Controls.Add(new Label
+        var head = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(0, 0, 0, 10) };
+        // 제목 줄 : 매장 · 구분 + 오른쪽에 이 건의 상태 꼬리표 (2026-12-17 다듬기)
+        var titleLine = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = new Padding(0) };
+        titleLine.Controls.Add(new Label
         {
-            Text = $"{row.StoreName} · {row.Kind}", AutoSize = true, Font = AppStyle.Font(18f, true), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0),
+            Text = $"{row.StoreName} · {row.Kind}", AutoSize = true, Font = AppStyle.Font(15f, true), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0),
         });
+        var (stFore, stBack) = row.Status.IsOk() ? (AppStyle.OkGreenText, AppStyle.OkGreenBg)
+            : row.Status.NeedsCheck() ? (AppStyle.CheckRedText, AppStyle.CheckRedBg) : (AppStyle.TextSecondary, AppStyle.Subtle);
+        _status.Set(row.Status.ToDisplay(), stFore, stBack);
+        titleLine.Controls.Add(_status);
+        head.Controls.Add(titleLine);
         head.Controls.Add(_when);
         head.Controls.Add(_banner);
         _devBand.Visible = false;
@@ -120,7 +133,7 @@ internal sealed class CloseDetailForm : Form
         root.Controls.Add(head, 0, 0);
 
         // 금액 3칸 : 흰 둥근 카드 하나에 세로 줄로 나눔 (일정산 결과 요약 카드와 같은 모양, 2026-12-15)
-        var amountCard = new Card { Dock = DockStyle.Fill, Padding = new Padding(1), Margin = new Padding(0, 0, 0, 12) };
+        var amountCard = new Card { Dock = DockStyle.Fill, Padding = new Padding(6), Margin = new Padding(0, 0, 0, 10) };
         var cards = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 5, RowCount = 1, Margin = new Padding(0), BackColor = AppStyle.CardBg };
         cards.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         cards.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.3f));
@@ -137,7 +150,7 @@ internal sealed class CloseDetailForm : Form
         root.Controls.Add(amountCard, 0, 1);
 
         // 한 줄 결론 + 품목 표 : 흰 둥근 카드 하나 (예전에는 바탕에 바로 놓임)
-        var itemCard = new Card { Dock = DockStyle.Fill, Padding = new Padding(16, 10, 16, 10), Margin = new Padding(0) };
+        var itemCard = new Card { Dock = DockStyle.Fill, Padding = new Padding(14, 10, 14, 12), Margin = new Padding(0) };
         var itemLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = new Padding(0), BackColor = AppStyle.CardBg };
         itemLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         itemLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -145,7 +158,8 @@ internal sealed class CloseDetailForm : Form
         vbar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         vbar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         vbar.Controls.Add(_verdict, 0, 0);
-        _sameToggle.LinkClicked += (_, _) => { _showSame = !_showSame; if (_view is not null) ShowView(_view); };
+        _sameToggle.Anchor = AnchorStyles.Right; _sameToggle.Margin = new Padding(0, 1, 0, 0);
+        _sameToggle.Click += (_, _) => { _showSame = !_showSame; if (_view is not null) ShowView(_view); };
         vbar.Controls.Add(_sameToggle, 1, 0);
         itemLayout.Controls.Add(vbar, 0, 0);
 
@@ -160,7 +174,7 @@ internal sealed class CloseDetailForm : Form
         root.Controls.Add(itemCard, 0, 2);
         _notes.Margin = new Padding(0, 10, 0, 0);
         root.Controls.Add(_notes, 0, 3);
-        root.Controls.Add(new Label { Text = "확인메모", Dock = DockStyle.Fill, Font = AppStyle.Font(11f, true), ForeColor = AppStyle.TextPrimary, TextAlign = ContentAlignment.BottomLeft, Padding = new Padding(2, 0, 0, 4) }, 0, 4);
+        root.Controls.Add(new Label { Text = "확인메모", Dock = DockStyle.Fill, Font = AppStyle.Font(10f, true), ForeColor = AppStyle.TextSecondary, TextAlign = ContentAlignment.BottomLeft, Padding = new Padding(2, 0, 0, 4) }, 0, 4);
         _memo.Text = row.Memo;
         _memo.Dock = DockStyle.Fill; _memo.Margin = new Padding(0);
         root.Controls.Add(_memo, 0, 5);
@@ -174,7 +188,7 @@ internal sealed class CloseDetailForm : Form
         _refresh.Click += async (_, _) => await RefreshAsync();
         _input.Height = AppStyle.BtnNormal; _input.Margin = new Padding(0, 0, 8, 0);
         _input.ForeColor = AppStyle.Pine;
-        _input.Font = AppStyle.Font(10.5f, true);
+        _input.Font = AppStyle.Font(10f, true);
         AppStyle.FitWidth(_input, 36);
         _input.Click += async (_, _) => await PreviewInputAsync();
         _back.Height = AppStyle.BtnNormal; _back.Margin = new Padding(0, 0, 8, 0); AppStyle.FitWidth(_back, 36);
@@ -203,7 +217,13 @@ internal sealed class CloseDetailForm : Form
         if (_row.PortalInputAt is { } done)
             ShowBanner($"{done:M/d HH:mm} 포탈에 입고를 넣은 건이에요. " + AmountCheck(_row.PortalAmount, _row.PanAmount) + " 다음 일정산에서 다시 맞춰 봐요.",
                        _row.PortalAmount is { } a0 && _row.PanAmount is { } p0 && a0 != Math.Round(p0) ? Tone.Warn : Tone.Info);
-        Shown += async (_, _) => { _grid.ClearSelection(); _memo.Focus(); await LoadBarcodesAsync(); };
+        Shown += async (_, _) =>
+        {
+            _grid.ClearSelection(); _memo.Focus();
+            await LoadBarcodesAsync();
+            // 결과 화면 상세 칸 [포탈에 입고 넣기]로 열었으면 바로 넣기 미리 보기 (2026-12-17)
+            if (StartWithInput && !IsDisposed && _input.Visible) await PreviewInputAsync();
+        };
         Resize += (_, _) => FitWrapWidth();
 
         // 포탈에 넣는 중에는 닫지 않음 (저장 결과를 확인·기록해야 함)
@@ -217,17 +237,17 @@ internal sealed class CloseDetailForm : Form
 
     private static Label BigNumber() => new()
     {
-        Dock = DockStyle.Fill, Font = AppStyle.Font(19f, true), ForeColor = AppStyle.TextPrimary, TextAlign = ContentAlignment.MiddleLeft,
+        Dock = DockStyle.Fill, Font = AppStyle.Font(16f, true), ForeColor = AppStyle.TextPrimary, TextAlign = ContentAlignment.MiddleLeft,
     };
 
     private static Label CardTitle(string text) => new()
     {
-        Text = text, Dock = DockStyle.Top, Height = 24, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary,
+        Text = text, Dock = DockStyle.Top, Height = 22, Font = AppStyle.Font(9.5f), ForeColor = AppStyle.TextSecondary,
     };
 
     private static Control AmountCell(Label title, Label number)
     {
-        var p = new Panel { Dock = DockStyle.Fill, BackColor = AppStyle.CardBg, Padding = new Padding(20, 14, 12, 10), Margin = new Padding(0) };
+        var p = new Panel { Dock = DockStyle.Fill, BackColor = AppStyle.CardBg, Padding = new Padding(16, 8, 12, 6), Margin = new Padding(0) };
         number.BackColor = p.BackColor;
         title.BackColor = p.BackColor;
         p.Controls.Add(number);
@@ -238,57 +258,33 @@ internal sealed class CloseDetailForm : Form
     /// <summary>금액 칸 사이 세로 줄(위아래 여백을 두고 옅게).</summary>
     private static Control VLine()
     {
-        var p = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0, 16, 0, 16), BackColor = AppStyle.Divider };
+        var p = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0, 12, 0, 12), BackColor = AppStyle.Divider };
         return p;
     }
 
-    private static void StyleGrid(DataGridView g)
-    {
-        AppStyle.StyleGrid(g);
-        g.Dock = DockStyle.Fill;
-        g.ReadOnly = true;
-        g.AllowUserToAddRows = false;
-        g.AllowUserToDeleteRows = false;
-        g.AllowUserToResizeRows = false;
-        g.RowHeadersVisible = false;
-        g.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
-        g.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
-        g.DefaultCellStyle.Font = AppStyle.Font(12f);
-        g.DefaultCellStyle.SelectionBackColor = Color.FromArgb(0xEE, 0xF2, 0xF6);
-        g.DefaultCellStyle.SelectionForeColor = AppStyle.TextPrimary;
-        g.RowTemplate.Height = 40;
-        g.ColumnHeadersHeight = 36;
-    }
-
+    /// <summary>품목 표 : 품목 · 판매박사 · 세븐 · 차이 · 참고 (참고는 적을 게 있을 때만 보임).</summary>
     private void BuildGrid()
     {
-        StyleGrid(_grid);
-        string[] heads = ["품목", "판매박사", "세븐", "차이", "참고"];
-        float[] w = [170, 80, 80, 150, 200];
-        for (int i = 0; i < heads.Length; i++)
-        {
-            var c = new DataGridViewTextBoxColumn { HeaderText = heads[i], FillWeight = w[i], SortMode = DataGridViewColumnSortMode.NotSortable };
-            if (i is 1 or 2 or 3) { c.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight; c.HeaderCell.Style.Alignment = DataGridViewContentAlignment.MiddleRight; }
-            if (i == 4) c.DefaultCellStyle = new DataGridViewCellStyle { Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, WrapMode = DataGridViewTriState.True };
-            _grid.Columns.Add(c);
-        }
+        var R = AntdUI.ColumnAlign.Right;
+        _grid.AddColumn("품목", 170);
+        _grid.AddColumn("판매박사", 80, R);
+        _grid.AddColumn("세븐", 80, R);
+        _grid.AddColumn("차이", 150, R);
+        _grid.AddColumn("참고", 200, wrap: true);
+        _grid.EmptyText = "품목이 없어요";
     }
 
     /// <summary>넣을 내용 표 : 판매박사 상품 · 포탈 상품 · 지금 → 넣을 수량 · 세븐 금액 · 판매박사 금액 · 문제.</summary>
     private void BuildInputGrid()
     {
-        StyleGrid(_inputGrid);
-        _inputGrid.DefaultCellStyle.Font = AppStyle.Font(11.5f);
-        _inputGrid.RowTemplate.Height = 38;
-        string[] heads = ["판매박사 상품", "포탈 상품", "지금 → 넣을 수량", "세븐 금액", "판매박사 금액", "문제"];
-        float[] w = [170, 150, 120, 95, 95, 190];
-        for (int i = 0; i < heads.Length; i++)
-        {
-            var c = new DataGridViewTextBoxColumn { HeaderText = heads[i], FillWeight = w[i], SortMode = DataGridViewColumnSortMode.NotSortable };
-            if (i is 2 or 3 or 4) { c.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight; c.HeaderCell.Style.Alignment = DataGridViewContentAlignment.MiddleRight; }
-            if (i == 5) c.DefaultCellStyle = new DataGridViewCellStyle { Font = AppStyle.Font(10f), ForeColor = AppStyle.CheckRedText, WrapMode = DataGridViewTriState.True };
-            _inputGrid.Columns.Add(c);
-        }
+        var R = AntdUI.ColumnAlign.Right;
+        _inputGrid.AddColumn("판매박사 상품", 170);
+        _inputGrid.AddColumn("포탈 상품", 150);
+        _inputGrid.AddColumn("지금 → 넣을 수량", 120, R);
+        _inputGrid.AddColumn("세븐 금액", 95, R);
+        _inputGrid.AddColumn("판매박사 금액", 95, R);
+        _inputGrid.AddColumn("문제", 190, wrap: true);
+        _inputGrid.EmptyText = "품목이 없어요";
     }
 
     private CloseDetailView LoadDetail()
@@ -408,9 +404,9 @@ internal sealed class CloseDetailForm : Form
         _notes.SuspendLayout();
         _notes.Controls.Clear();
         foreach (var (t, c) in lines.Take(max))
-            _notes.Controls.Add(new Label { Text = t, AutoSize = true, Font = AppStyle.Font(10.5f), ForeColor = c, Margin = new Padding(0, 1, 0, 1) });
+            _notes.Controls.Add(new Label { Text = t, AutoSize = true, Font = AppStyle.Font(10f), ForeColor = c, Margin = new Padding(0, 1, 0, 1) });
         if (lines.Count > max)
-            _notes.Controls.Add(new Label { Text = $"… 그 밖에 {lines.Count - max}개 (자세한 내용은 [문제 기록] 화면)", AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary });
+            _notes.Controls.Add(new Label { Text = $"… 그 밖에 {lines.Count - max}개 (자세한 내용은 [문제 기록] 화면)", AutoSize = true, Font = AppStyle.Font(9.5f), ForeColor = AppStyle.TextSecondary });
         _notes.Visible = lines.Count > 0;
         _notes.ResumeLayout();
         FitWrapWidth();
@@ -459,7 +455,7 @@ internal sealed class CloseDetailForm : Form
             _verdict.Text = "품목을 맞춰 보는 중이에요…";
             _verdict.ForeColor = AppStyle.TextSecondary;
             _sameToggle.Visible = false;
-            _grid.Rows.Clear();
+            _grid.ClearRows(); _grid.Bind();
             SetNotes([], 2);
             return;
         }
@@ -479,35 +475,34 @@ internal sealed class CloseDetailForm : Form
         }
         else
         {
-            _verdict.Text = $"● 다른 품목 {differ.Count}개 : " + string.Join(", ", differ.Take(3).Select(l => ShortName(l.Name))) + (differ.Count > 3 ? " …" : "");
+            _verdict.Text = $"다른 품목 {differ.Count}개 : " + string.Join(", ", differ.Take(3).Select(l => ShortName(l.Name))) + (differ.Count > 3 ? " …" : "");
             _verdict.ForeColor = AppStyle.CheckRedText;
         }
         _sameToggle.Visible = same.Count > 0;
         _sameToggle.Text = _showSame ? "같은 품목 숨기기" : $"같은 품목 {same.Count}개도 보기";
+        AntdKit.FitLink(_sameToggle);
 
-        _grid.Rows.Clear();
+        _grid.ClearRows();
         foreach (var l in _showSame ? differ.Concat(same) : differ)
         {
             string diffText = !sevOk ? "" : l.QtyDiff == 0 && l.AmountDiff == 0 ? "같음"
                 : $"{(l.QtyDiff > 0 ? "+" : "")}{l.QtyDiff:#,0.##}개  ({SignedWon(l.AmountDiff)})";
-            int i = _grid.Rows.Add(ShortName(l.Name), Qty(l.PanQty), sevOk ? Qty(l.SevQty) : "-", diffText, NoteOf(l));
-            var row = _grid.Rows[i];
+            var row = _grid.AddRow(ShortName(l.Name), Qty(l.PanQty), sevOk ? Qty(l.SevQty) : "-", diffText, NoteOf(l));
+            row.Cell(4).Fore = AppStyle.TextSecondary;
             if (sevOk && l.Differs)
             {
-                row.Cells[3].Style.ForeColor = AppStyle.CheckRedText;
-                row.Cells[3].Style.SelectionForeColor = AppStyle.CheckRedText;
-                row.Cells[3].Style.Font = AppStyle.Font(12f, true);
-                row.Cells[0].Style.Font = AppStyle.Font(12f, true);
+                row.Cell(3).Fore = AppStyle.CheckRedText;
+                row.Cell(3).Bold = true;
+                row.Cell(0).Bold = true;
             }
             else if (sevOk)
             {
-                row.DefaultCellStyle.ForeColor = AppStyle.TextSecondary;
-                row.Cells[3].Style.ForeColor = AppStyle.OkGreenText;
-                row.Cells[3].Style.SelectionForeColor = AppStyle.OkGreenText;
+                row.Fore = AppStyle.TextSecondary;
+                row.Cell(3).Fore = AppStyle.OkGreenText;
             }
         }
-        if (_grid.Rows.Count == 0) _grid.Rows.Add("(품목 없음)", "", "", "", "");
-        _grid.ClearSelection();   // 처음부터 한 줄이 골라져 있으면 색이 가려 보임
+        _grid.SetColumnVisible(4, _grid.Rows.Any(r => r.Text(4).Length > 0));   // 참고가 모두 비면 칸을 숨김
+        _grid.Bind();
 
         // 안내는 있을 때만 노란 칸으로 (최대 2줄)
         var notes = (_barcodeError is null ? [] : new[] { _barcodeError })
@@ -709,27 +704,24 @@ internal sealed class CloseDetailForm : Form
         }
         _verdict.MaximumSize = new Size(Math.Max(300, ClientSize.Width - Padding.Horizontal - 30), 0);
 
-        _inputGrid.Rows.Clear();
+        _inputGrid.ClearRows();
         foreach (var l in plan.Lines.OrderBy(l => l.Problem is null))   // 문제 있는 줄을 위로
         {
             var qty = l.Portal is null ? $"{l.PanQty:#,0.##}개" : $"{l.OldQty} → {l.NewQty}개";
-            int i = _inputGrid.Rows.Add(string.Join(" + ", l.PanNames), l.Portal?.ItemName is { } pn ? ShortName(pn) : "", qty,
+            // 포탈 상품 칸에 바코드를 작게 같이 (예전엔 마우스를 올리면 보이는 풍선 글)
+            var portalName = l.Portal?.ItemName is { } pn ? ShortName(pn) + (l.Barcode is null ? "" : $"  ({l.Barcode})") : "";
+            var row = _inputGrid.AddRow(string.Join(" + ", l.PanNames), portalName, qty,
                                         l.PortalAmount is { } a ? $"{a:N0}" : "", $"{l.PanAmount:N0}", l.Problem ?? "");
-            var row = _inputGrid.Rows[i];
-            row.Cells[1].ToolTipText = l.Barcode is null ? "" : $"바코드 {l.Barcode}";
+            row.Cell(5).Fore = AppStyle.CheckRedText;
             if (l.Problem is not null)
-            {
-                row.DefaultCellStyle.BackColor = AppStyle.CheckRedBg;
-                row.DefaultCellStyle.SelectionBackColor = AppStyle.CheckRedBg;
-            }
+                row.Back = AppStyle.CheckRedBg;
             else if (l.PortalAmount is { } pa && pa != (long)Math.Round(l.PanAmount))
             {
-                row.Cells[3].Style.ForeColor = AppStyle.Attn;
-                row.Cells[3].Style.Font = AppStyle.Font(11.5f, true);
+                row.Cell(3).Fore = AppStyle.Attn;
+                row.Cell(3).Bold = true;
             }
         }
-        if (_inputGrid.Rows.Count == 0) _inputGrid.Rows.Add("(품목 없음)", "", "", "", "", "");
-        _inputGrid.ClearSelection();
+        _inputGrid.Bind();
 
         // 안내 : 못 넣는 이유 → 주의 (개발 모드 경고는 위 빨간 띠 _devBand, SetMode에서)
         var notes = new List<(string, Color)>();

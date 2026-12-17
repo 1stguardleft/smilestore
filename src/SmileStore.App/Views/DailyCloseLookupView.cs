@@ -8,33 +8,24 @@ using RowCategory = SmileStore.App.Views.ResultsView.RowCategory;
 namespace SmileStore.App.Views;
 
 /// <summary>
-/// 일정산 조회 : 기간(시작 ~ 끝 날짜)과 상태를 고르면 그 기간의 날짜별 결과를 프로그램 DB(SQLite)에서 읽어
+/// 일정산 조회 : 날짜 띠에서 날짜(또는 이달 전체)를 고르면 그 기간의 날짜별 결과를 프로그램 DB(SQLite)에서 읽어
 /// 일정산 결과 화면과 똑같이 보여 준다. 여러 날짜면 합쳐서 한 표로 보여 준다(2026-12-11 : 결과 엑셀 대신 DB).
-/// 확인메모 입력·삭제, 확인 완료 체크, 엑셀로 저장도 결과 화면과 같다(메모·확인 완료는 각 행의 원래 날짜로 저장).
-/// UI 점검 2026-12-15 : 상태 고르기(체크 8개 드롭다운)를 없애고 결과 화면의 탭(확인 필요/처리함/일치/0원/전체) 하나로 거른다.
-/// 고른 탭은 기간을 바꿔도 그대로 이어진다. 31일 제한으로 다른 쪽 날짜를 바꾸면 막대 끝에 짧게 알려 준다.
-/// 2026-12-15 : 다른 화면과 같은 머리(제목 "일정산 조회")를 맨 위에, 조회 조건(기간·점포)은 그 아래 카드로.
-/// 점포 칸에 점포명이나 코드를 적으면 그 점포 줄만 보이고 요약 카드 숫자도 그 점포로 다시 센다.
+/// 2026-12-16 사용자 요청(아티팩트 개선안) : 기간 고르기 막대 대신 그달 날짜 띠(날마다 확인 필요 건수·정산 완료 표시),
+/// 점포 찾기는 머리 오른쪽. 고른 탭(확인 필요/처리함/…)은 날짜를 바꿔도 그대로 이어진다.
 /// </summary>
 public sealed class DailyCloseLookupView : UserControl
 {
-    /// <summary>한 번에 볼 수 있는 최대 날짜 수(표가 너무 길어지지 않게).</summary>
-    private const int MaxDays = 31;
-
     private readonly AppHost _host;
     private readonly MainForm _shell;
     private readonly Panel _body = new() { Dock = DockStyle.Fill, BackColor = AppStyle.PageBg };
-    private readonly FlowLayoutPanel _bar;
-    private readonly DateBox _from = NewPicker();
-    private readonly DateBox _to = NewPicker();
-    // 31일 제한으로 날짜를 바꿨을 때 알려 주는 짧은 글(막대 끝)
-    private readonly Label _rangeNote = new() { AutoSize = true, Font = AppStyle.Font(10f, true), ForeColor = AppStyle.Attn, Margin = new Padding(14, 11, 0, 0) };
-    private bool _syncing;                 // 날짜를 코드로 맞추는 중이면 다시 조회하지 않음
+    private readonly DayStrip _strip = new() { Margin = new Padding(0) };
+    private DateOnly _fromD, _toD;
+    private DateOnly? _stripWeek;          // ‹ ›로 옮긴 주(그 주에 결과가 없을 때만, null = 보고 있는 날의 주)
     private int _query;                    // 마지막 조회 번호(늦게 끝난 이전 조회 결과는 버림)
     private HashSet<RowCategory>? _cats;   // 결과 화면에서 고른 탭(null = 처음 열 때 기본 : 확인 필요, 없으면 전체)
 
     // 점포 거르기 : 적으면 잠깐(0.4초) 기다렸다가 다시 보여 준다(글자마다 화면을 다시 만들지 않게)
-    private readonly AntdUI.Input _store = AntdKit.Input("점포명이나 코드");
+    private readonly AntdUI.Input _store = AntdKit.Input("점포 이름이나 코드");
     private readonly System.Windows.Forms.Timer _storeTimer = new() { Interval = 400 };
 
     // 마지막으로 읽은 기간의 결과(점포만 바꿀 때는 DB를 다시 읽지 않음)
@@ -46,13 +37,59 @@ public sealed class DailyCloseLookupView : UserControl
         _host = host;
         _shell = shell;
         BackColor = AppStyle.PageBg;
-        _bar = BuildBar();
         Controls.Add(_body);
+        _store.Height = 44;
 
-        var start = (LatestResultDay() ?? DateOnly.FromDateTime(DateTime.Today)).ToDateTime(TimeOnly.MinValue);
-        SetRange(start, start);
-        _from.ValueChanged += (_, _) => OnDateChanged(fromChanged: true);
-        _to.ValueChanged += (_, _) => OnDateChanged(fromChanged: false);
+        var start = LatestResultDay() ?? DateOnly.FromDateTime(DateTime.Today);
+        _fromD = _toD = start;
+        _strip.DayPicked += d =>
+        {
+            _stripWeek = null;
+            _host.Log.Info($"일정산 조회: 날짜 띠에서 {d:yyyy-MM-dd}");
+            SetRange(d, d);
+            ShowRange();
+        };
+        _strip.MonthPicked += first =>
+        {
+            var last = first.AddMonths(1).AddDays(-1);
+            var today = DateOnly.FromDateTime(DateTime.Today);
+            var latest = LatestResultDay(last);
+            var to = latest is { } l && l >= first ? l : (today < last ? today : last);
+            if (to < first) to = first;
+            _host.Log.Info($"일정산 조회: 이달 전체 {first:yyyy-MM-dd} ~ {to:yyyy-MM-dd}");
+            _stripWeek = null;
+            SetRange(first, to);
+            ShowRange();
+        };
+        _strip.WeekPicked += week =>
+        {
+            // 그 주 전체(일 ~ 토, 오늘 뒤는 빼고) : 기사별 보고서를 한 주씩 뽑을 수 있게 (2026-12-17 사용자 결정)
+            var today = DateOnly.FromDateTime(DateTime.Today);
+            var to = week.AddDays(6) < today ? week.AddDays(6) : today;
+            if (to < week) to = week;
+            _host.Log.Info($"일정산 조회: 이 주 전체 {week:yyyy-MM-dd} ~ {to:yyyy-MM-dd}");
+            _stripWeek = null;
+            SetRange(week, to);
+            ShowRange();
+        };
+        _strip.WeekChanged += week =>
+        {
+            // 그 주에 정산 결과가 있는 마지막 날을 보여 줌. 없으면 띠만 그 주로 옮김(보던 결과는 그대로)
+            var map = WeekStatuses(week);
+            var ran = Enumerable.Range(0, 7).Select(i => week.AddDays(i)).Where(d => map.TryGetValue(d, out var st) && st.Ran).ToList();
+            _host.Log.Info($"일정산 조회: {week:yyyy-MM-dd} 주로 옮김 (결과 있는 날 {ran.Count}일)");
+            if (ran.Count > 0)
+            {
+                _stripWeek = null;
+                SetRange(ran[^1], ran[^1]);
+                ShowRange();
+            }
+            else
+            {
+                _stripWeek = week;
+                _strip.SetData(week, map, _fromD, _toD);
+            }
+        };
         _store.TextChanged += (_, _) => { _storeTimer.Stop(); _storeTimer.Start(); };
         _storeTimer.Tick += (_, _) =>
         {
@@ -66,8 +103,6 @@ public sealed class DailyCloseLookupView : UserControl
 
     private string StoreQuery => _store.Text.Trim();
 
-    private static DateBox NewPicker() => new() { Margin = new Padding(0) };
-
     /// <summary>다른 화면에서 들어올 때 고른 기간을 다시 읽는다(그사이 일정산을 했을 수 있음).</summary>
     public void Reload()
     {
@@ -78,128 +113,40 @@ public sealed class DailyCloseLookupView : UserControl
     /// <summary>그 날짜 하루로 바로 보여 준다(홈 달력에서 들어올 때). 같은 날짜여도 다시 읽는다.</summary>
     public void Open(DateOnly date)
     {
-        var v = date.ToDateTime(TimeOnly.MinValue);
-        SetRange(v, v);
+        _stripWeek = null;
+        SetRange(date, date);
+        _loadedRange = null;
         if (IsHandleCreated) ShowRange();
     }
 
-    private DateOnly From => DateOnly.FromDateTime(_from.Value);
-    private DateOnly To => DateOnly.FromDateTime(_to.Value);
+    private DateOnly From => _fromD;
+    private DateOnly To => _toD;
 
-    private void SetRange(DateTime from, DateTime to)
+    private void SetRange(DateOnly from, DateOnly to)
     {
-        _syncing = true;
-        try { _from.Value = from.Date; _to.Value = to.Date; }
-        finally { _syncing = false; }
-        _rangeNote.Text = "";   // 31일 제한 안내는 그때 한 번만
+        _fromD = from; _toD = to < from ? from : to;
     }
 
-    /// <summary>시작·끝 날짜 하나를 바꾸면 순서와 최대 기간을 맞춘 뒤 다시 조회한다.</summary>
-    private void OnDateChanged(bool fromChanged)
+    /// <summary>날짜 띠를 그 주 상태(확인 필요 건수·정산 여부)로 다시 그린다. 보통은 보고 있는 날(끝 날)이 든 주.</summary>
+    private void RefreshStrip()
     {
-        if (_syncing) return;
-        DateTime f = _from.Value.Date, t = _to.Value.Date;
-        string note = "";
-        if (fromChanged)
+        var week = _stripWeek ?? DayStrip.WeekOf(_toD);
+        _strip.SetData(week, WeekStatuses(week), _fromD, _toD);
+    }
+
+    /// <summary>그 주(일~토)의 날짜별 상태. 주가 두 달에 걸치면 두 달을 읽는다.</summary>
+    private Dictionary<DateOnly, (bool Ran, int Check)> WeekStatuses(DateOnly week)
+    {
+        var map = new Dictionary<DateOnly, (bool Ran, int Check)>();
+        try
         {
-            if (t < f) t = f;
-            if ((t - f).TotalDays >= MaxDays)
-            {
-                t = f.AddDays(MaxDays - 1);
-                note = $"한 번에 {MaxDays}일까지 볼 수 있어 끝 날짜를 {t:M월 d일}로 맞췄어요";
-            }
+            var repo = new CloseRepository(_host.Db);
+            foreach (var m in new[] { week, week.AddDays(6) }.Select(d => (d.Year, d.Month)).Distinct())
+                foreach (var (d, st) in repo.GetMonthStatuses(m.Year, m.Month))
+                    map[d] = (st.Ran, st.CheckCount);
         }
-        else
-        {
-            if (f > t) f = t;
-            if ((t - f).TotalDays >= MaxDays)
-            {
-                f = t.AddDays(-(MaxDays - 1));
-                note = $"한 번에 {MaxDays}일까지 볼 수 있어 시작 날짜를 {f:M월 d일}로 맞췄어요";
-            }
-        }
-        SetRange(f, t);
-        _rangeNote.Text = note;   // SetRange가 지운 뒤에 넣음
-        if (note.Length > 0) _host.Log.Info($"일정산 조회: {note}");
-        if (IsHandleCreated) ShowRange();
-    }
-
-    private FlowLayoutPanel BuildBar()
-    {
-        var bar = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = new Padding(0) };
-        bar.Controls.Add(BarLabel("기간", new Padding(0, 11, 10, 0)));
-
-        // ‹ › : 지금 기간 길이만큼 앞뒤로 옮김(하루면 하루씩)
-        var prev = AppStyle.SecondaryButton(((char)0xE76B).ToString()); prev.Width = 40; prev.Height = AppStyle.BtnNormal; prev.Font = AppStyle.IconFont(10f); prev.Margin = new Padding(0, 0, 8, 0);
-        var next = AppStyle.SecondaryButton(((char)0xE76C).ToString()); next.Width = 40; next.Height = AppStyle.BtnNormal; next.Font = AppStyle.IconFont(10f); next.Margin = new Padding(8, 0, 0, 0);
-        prev.Click += (_, _) => Shift(-1);
-        next.Click += (_, _) => Shift(1);
-        bar.Controls.Add(prev);
-        bar.Controls.Add(_from);
-        bar.Controls.Add(BarLabel("~", new Padding(6, 11, 6, 0)));
-        bar.Controls.Add(_to);
-        bar.Controls.Add(next);
-
-        var month = SmallButton("이번 달");
-        month.Margin = new Padding(14, 0, 0, 0);
-        month.Click += (_, _) =>
-        {
-            // 끝 날짜가 있는 달의 1일 ~ 그달 결과가 있는 마지막 날(없으면 오늘·말일 중 빠른 날)
-            var end = To;
-            var first = new DateOnly(end.Year, end.Month, 1);
-            var last = first.AddMonths(1).AddDays(-1);
-            var today = DateOnly.FromDateTime(DateTime.Today);
-            var latest = LatestResultDay(last);
-            var to = latest is { } l && l >= first ? l : (today < last ? today : last);
-            if (to < first) to = first;
-            _host.Log.Info($"일정산 조회: 이번 달 {first:yyyy-MM-dd} ~ {to:yyyy-MM-dd}");
-            SetRange(first.ToDateTime(TimeOnly.MinValue), to.ToDateTime(TimeOnly.MinValue));
-            ShowRange();
-        };
-        bar.Controls.Add(month);
-
-        var latestBtn = SmallButton("최근 결과");
-        latestBtn.Margin = new Padding(8, 0, 0, 0);
-        latestBtn.Click += (_, _) =>
-        {
-            if (LatestResultDay() is { } d)
-            {
-                var v = d.ToDateTime(TimeOnly.MinValue);
-                SetRange(v, v);
-                ShowRange();
-            }
-            else Ui.Info(this, "아직 일정산 결과가 없어요.");
-        };
-        bar.Controls.Add(latestBtn);
-
-        // 점포 거르기 (2026-12-15 사용자 요청)
-        bar.Controls.Add(BarLabel("점포", new Padding(28, 11, 10, 0)));
-        _store.Width = 220; _store.Margin = new Padding(0);
-        bar.Controls.Add(_store);
-
-        // 상태 고르기는 없앰 : 결과 화면 표 위 탭(확인 필요/처리함/일치/0원/전체) 하나로 거른다 (UI 점검 2026-12-15)
-        bar.Controls.Add(_rangeNote);
-        return bar;
-    }
-
-    private static Label BarLabel(string text, Padding margin) => new()
-    {
-        Text = text, AutoSize = true, Font = AppStyle.Font(10.5f, true), ForeColor = AppStyle.TextSecondary, Margin = margin,
-    };
-
-    private static AntdUI.Button SmallButton(string text)
-    {
-        var b = AppStyle.SecondaryButton(text);
-        b.AutoSize = false; b.Height = AppStyle.BtnNormal; AppStyle.FitWidth(b, 32);
-        return b;
-    }
-
-    /// <summary>기간을 지금 길이만큼 앞(-1)·뒤(+1)로 옮긴다.</summary>
-    private void Shift(int dir)
-    {
-        int span = To.DayNumber - From.DayNumber + 1;
-        SetRange(_from.Value.AddDays(dir * span), _to.Value.AddDays(dir * span));
-        ShowRange();
+        catch (Exception ex) { _host.Log.Warn($"일정산 조회: 날짜 띠 상태 읽기 실패 {ex.Message}"); }
+        return map;
     }
 
     private ResultsView? CurrentResults => _body.Controls.OfType<ResultsView>().FirstOrDefault();
@@ -249,6 +196,7 @@ public sealed class DailyCloseLookupView : UserControl
         }
         // 점포 칸에 적던 중이면 화면을 바꾼 뒤에도 이어서 적을 수 있게
         bool typing = _store.ContainsFocus;
+        RefreshStrip();
 
         Control view;
         try
@@ -258,9 +206,9 @@ public sealed class DailyCloseLookupView : UserControl
             else if (days.Count == 0)
                 view = from == to
                     ? Message(from, to, $"{from.Month}월 {from.Day}일 일정산 결과가 없어요.",
-                        "그날 건이 없었거나 아직 일정산을 하지 않은 날이에요. 다른 날짜를 고르거나 ‘최근 결과’를 눌러 보세요.")
+                        "그날 건이 없었거나 아직 일정산을 하지 않은 날이에요. 위 날짜 칸에서 '확인 필요'나 '✓ 정산 완료'가 있는 날을 눌러 보세요. ‹ ›로 앞뒤 주를 볼 수 있어요.")
                     : Message(from, to, $"{from:M월 d일} ~ {to:M월 d일} 사이에 일정산 결과가 없어요.",
-                        "아직 일정산을 하지 않은 기간이에요. 다른 기간을 고르거나 ‘최근 결과’를 눌러 보세요.");
+                        "아직 일정산을 하지 않은 기간이에요. 날짜 띠에서 다른 날을 눌러 보세요.");
             else view = from == to ? SingleDay(days[0]) : Range(from, to, days);
         }
         catch (Exception ex)
@@ -317,9 +265,10 @@ public sealed class DailyCloseLookupView : UserControl
     private ResultsView NewResults(DateOnly from, DateOnly? to, DailyCloseOutput output)
     {
         DetachBar();
-        var rv = new ResultsView(_host, _shell, from, output, _bar, to, _cats, StoreQuery) { Dock = DockStyle.Fill };
+        var rv = new ResultsView(_host, _shell, from, output, _strip, to, _cats, StoreQuery, _store) { Dock = DockStyle.Fill };
         SyncStatus(rv.Filter);
         rv.FilterChanged += SyncStatus;
+        rv.CountsChanged += () => { if (!rv.IsDisposed && IsHandleCreated) BeginInvoke(RefreshStrip); };
         return rv;
     }
 
@@ -333,10 +282,14 @@ public sealed class DailyCloseLookupView : UserControl
         foreach (var c in old) c.Dispose();
     }
 
-    /// <summary>조회 조건 막대는 계속 다시 쓰므로, 이전 화면을 버리기 전에 떼어 낸다.</summary>
-    private void DetachBar() => _bar.Parent?.Controls.Remove(_bar);
+    /// <summary>날짜 띠·점포 칸은 계속 다시 쓰므로, 이전 화면을 버리기 전에 떼어 낸다.</summary>
+    private void DetachBar()
+    {
+        _strip.Parent?.Controls.Remove(_strip);
+        _store.Parent?.Controls.Remove(_store);
+    }
 
-    /// <summary>결과가 없을 때 : 결과 화면과 같은 머리(제목 + 조회 조건 카드) 아래에 안내 카드.</summary>
+    /// <summary>결과가 없을 때 : 결과 화면과 같은 머리(제목 + 점포 칸) · 날짜 띠 아래에 안내 카드.</summary>
     private Control Message(DateOnly from, DateOnly to, string title, string hint)
     {
         DetachBar();
@@ -345,16 +298,21 @@ public sealed class DailyCloseLookupView : UserControl
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        var head = AppStyle.PageHead("일정산 조회", "기간과 점포를 고르면 저장해 둔 일정산 결과를 보여 줘요");
-        head.Anchor = AnchorStyles.Left | AnchorStyles.Top;
-        root.Controls.Add(head, 0, 0);
+        var top = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 1, Margin = new Padding(0), Padding = new Padding(0, 4, 0, 14) };
+        top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var left = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(0) };
+        left.Controls.Add(new Label { Text = "일정산  ›  조회", AutoSize = true, Font = AppStyle.Font(10f, true), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 0, 0, 2) });
+        left.Controls.Add(new Label { Text = from == to ? $"{from.Month}월 {from.Day}일 정산 결과" : $"{from:M월 d일} ~ {to:M월 d일} 결과", AutoSize = true, Font = AppStyle.Font(20f, true), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0) });
+        top.Controls.Add(left, 0, 0);
+        _store.Width = 250; _store.Margin = new Padding(16, 0, 0, 0); _store.Anchor = AnchorStyles.Right | AnchorStyles.Bottom;
+        top.Controls.Add(_store, 1, 0);
+        root.Controls.Add(top, 0, 0);
 
-        var pad = new Padding(20, 12, 20, 12);
-        var barCard = new Card { Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = pad, Margin = new Padding(0, 0, 0, 10) };
-        _bar.Margin = new Padding(0);
-        _bar.Location = new Point(pad.Left, pad.Top);
-        barCard.Controls.Add(_bar);
-        root.Controls.Add(barCard, 0, 1);
+        var stripHolder = new Panel { Dock = DockStyle.Top, Height = _strip.Height + 14, Margin = new Padding(0), BackColor = AppStyle.PageBg };
+        _strip.Dock = DockStyle.Top;
+        stripHolder.Controls.Add(_strip);
+        root.Controls.Add(stripHolder, 0, 1);
 
         var card = new Card { Dock = DockStyle.Top, Height = 120, Padding = new Padding(24, 20, 24, 20), Margin = new Padding(0) };
         var text = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(0) };

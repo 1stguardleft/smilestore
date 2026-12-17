@@ -1,13 +1,14 @@
-using System.Drawing.Drawing2D;
 using SmileStore.Core.Storage;
 
 namespace SmileStore.App.Controls;
 
-/// <summary>달력의 하루 칸. 날짜·정산 현황(배지)·일정(점+글자)을 직접 그린다(자식 컨트롤 없이 페인트).</summary>
-internal sealed class DayCell : Control
+/// <summary>
+/// 달력의 하루 칸. 날짜·정산 현황(배지)·일정(점+글자).
+/// 2026-12-17 사용자 요청 : 직접 그리던 칸을 AntdUI 부품으로(둥근 바탕 AntdUI.Panel, 오늘 원 AntdUI.Tag, 정산 배지 AntdUI.Tag, 일정 AntdUI.Badge).
+/// 칸 구분선(오른쪽·아래)만 바깥 틀이 그린다. 값을 바꾼 뒤 <see cref="Apply"/>를 부른다.
+/// </summary>
+internal sealed class DayCell : Panel
 {
-    private bool _hover;
-
     public DateOnly Date { get; set; }
     public bool InMonth { get; set; } = true;
     public bool IsToday { get; set; }
@@ -21,141 +22,177 @@ internal sealed class DayCell : Control
     /// <summary>"확인 필요 N" 배지를 눌렀을 때(날짜 선택 뒤에 발생).</summary>
     public event EventHandler? CheckClicked;
 
-    private Rectangle _checkBadge = Rectangle.Empty; // 마지막으로 그린 확인 필요 배지 영역
-
-    private static readonly Color Saturday = AppStyle.Info;
-    private static readonly Color TaxBlue = AppStyle.Info;
     private static readonly Color LineColor = AppStyle.Divider;
     private static readonly Color EmptyFill = Color.FromArgb(0xFA, 0xFB, 0xFA);
+    private const int LineH = 21, BadgeH = 22;
+
+    private readonly AntdUI.Panel _inner = new() { Radius = 8, Shadow = 0, BorderWidth = 0, Back = Color.White, BackColor = Color.White };
+    private readonly PassTag _num = new() { Radius = 13, BorderWidth = 0, AutoSize = false, Size = new Size(26, 26), Padding = new Padding(0) };
+    private readonly AntdUI.Tag _status = new() { BorderWidth = 0, Radius = 6, Font = AppStyle.Font(10f, true), AutoSize = false, Height = BadgeH };
+    private readonly List<PassBadge> _events = [];
+    private readonly PassLabel _more = new() { Font = AppStyle.Font(10f, true), ForeColor = AppStyle.Info, BackColor = Color.Transparent };
+    private bool _hover, _check;
+    private int _statusW;   // 배지 원래 폭(칸이 좁을 때만 줄임)
 
     public DayCell()
     {
+        AntdKit.EnsureTheme();
         DoubleBuffered = true;
         Cursor = Cursors.Hand;
-        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint
-            | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        BackColor = Color.White;
+        Padding = new Padding(3, 3, 4, 4);
+        _inner.Dock = DockStyle.Fill;
+        _inner.Controls.Add(_num);
+        _inner.Controls.Add(_status);
+        _inner.Controls.Add(_more);
+        Controls.Add(_inner);
+        _inner.Resize += (_, _) => LayoutItems();
+        _inner.MouseEnter += (_, _) => { _hover = true; PaintBack(); };
+        _inner.MouseLeave += (_, _) => { if (!_inner.ClientRectangle.Contains(_inner.PointToClient(Cursor.Position))) { _hover = false; PaintBack(); } };
+        _inner.Click += (_, _) => Pick();
+        _status.Click += (_, _) => { Pick(); if (InMonth && _check) CheckClicked?.Invoke(this, EventArgs.Empty); };
     }
 
-    protected override void OnMouseClick(MouseEventArgs e)
+    private void Pick()
     {
-        if (!InMonth) { base.OnMouseClick(e); return; }   // 다른 달 칸은 빈 칸(누를 수 없음)
-        Picked?.Invoke(this, EventArgs.Empty);
-        if (!_checkBadge.IsEmpty && _checkBadge.Contains(e.Location)) CheckClicked?.Invoke(this, EventArgs.Empty);
-        base.OnMouseClick(e);
+        if (InMonth) Picked?.Invoke(this, EventArgs.Empty);   // 다른 달 칸은 빈 칸(누를 수 없음)
     }
-    protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
-    protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
 
+    /// <summary>바꾼 값(날짜·정산 현황·일정)으로 칸을 다시 꾸민다.</summary>
+    public void Apply()
+    {
+        Cursor = InMonth ? Cursors.Hand : Cursors.Default;
+        _num.Visible = InMonth;
+        _status.Visible = false;
+        _check = false;
+        if (InMonth)
+        {
+            var dow = Date.DayOfWeek;
+            _num.Text = Date.Day.ToString();
+            _num.Font = AppStyle.Font(10.5f, IsToday);
+            _num.BackColor = IsToday ? AppStyle.Pine : Color.Transparent;
+            _num.ForeColor = IsToday ? Color.White
+                : dow == DayOfWeek.Sunday ? AppStyle.Problem
+                : dow == DayOfWeek.Saturday ? AppStyle.Info
+                : AppStyle.TextPrimary;
+            // 정산 현황 : 작은 둥근 배지 (글씨 10pt 굵게, UI 점검 2026-12-15)
+            if (Close is { } st)
+            {
+                _check = st.CheckCount > 0;
+                SetStatus(_check ? $"확인 필요 {st.CheckCount}" : "정산 완료",
+                    _check ? AppStyle.CheckRedText : AppStyle.OkGreenText, _check ? AppStyle.CheckRedBg : AppStyle.OkGreenBg);
+            }
+            else if (Settleable) SetStatus("정산 안 함", AppStyle.Attn, AppStyle.AttnBadgeBg);
+            _status.Cursor = _check ? Cursors.Hand : Cursors.Default;
+        }
+        // 일정 : 점 + 글자 (세무 파랑, 나머지 회색)
+        while (_events.Count < DayEvents.Count)
+        {
+            var b = new PassBadge { Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, BackColor = Color.Transparent, AutoSize = false, Height = LineH };
+            _events.Add(b);
+            _inner.Controls.Add(b);
+        }
+        for (int i = 0; i < _events.Count; i++)
+        {
+            if (i >= DayEvents.Count || !InMonth) { _events[i].Visible = false; continue; }
+            var ev = DayEvents[i];
+            _events[i].Text = ev.Content;
+            _events[i].Fill = ev.Kind == "세무" ? AppStyle.Info : AppStyle.Faint;
+        }
+        PaintBack();
+        LayoutItems();
+    }
+
+    private void SetStatus(string text, Color fore, Color fill)
+    {
+        _status.Text = text;
+        _status.ForeColor = fore;
+        _status.BackColor = fill;
+        _status.Width = _statusW = TextRenderer.MeasureText(text, _status.Font).Width + 14;
+        _status.Visible = true;
+    }
+
+    private void PaintBack()
+    {
+        var bg = !InMonth ? EmptyFill : IsSelected ? AppStyle.PineSoft : _hover ? Color.FromArgb(0xF7, 0xF8, 0xFA) : Color.White;
+        BackColor = InMonth ? Color.White : EmptyFill;
+        _inner.Back = bg;
+        _inner.BackColor = BackColor;
+        _inner.BorderWidth = IsSelected && InMonth ? 1.5f : 0;
+        _inner.BorderColor = AppStyle.Pine;
+        _inner.Invalidate(true);
+    }
+
+    /// <summary>날짜 → 배지 → 일정 순서로 놓는다. 칸에 들어가는 만큼만 보이고, 못 보인 개수는 "+N".</summary>
+    private void LayoutItems()
+    {
+        int w = _inner.ClientSize.Width, h = _inner.ClientSize.Height;
+        _num.Location = new Point(7, 6);
+        int y = 37;
+        if (_status.Visible)
+        {
+            _status.Location = new Point(7, y);
+            _status.Width = Math.Min(_statusW, Math.Max(20, w - 14));
+            y += BadgeH + 4;
+        }
+        int count = InMonth ? DayEvents.Count : 0;
+        int fit = Math.Max(0, (h - 3 - y) / LineH);                 // 이 칸에 들어가는 줄 수
+        int shownMax = count <= fit ? count : Math.Max(0, fit - 1); // 다 못 보이면 한 줄은 "+N" 자리
+        for (int i = 0; i < _events.Count; i++)
+        {
+            bool show = i < shownMax;
+            _events[i].Visible = show;
+            if (show) _events[i].SetBounds(7, y + i * LineH, Math.Max(10, w - 12), LineH - 1);
+        }
+        int shown = Math.Min(shownMax, count);
+        _more.Visible = count > shown;
+        if (_more.Visible)
+        {
+            _more.Text = $"+{count - shown}";
+            // 줄이 하나도 안 남으면 날짜 숫자 오른쪽에 "+N"
+            if (fit > 0) { _more.TextAlign = ContentAlignment.MiddleLeft; _more.SetBounds(19, y + shown * LineH, Math.Max(10, w - 26), LineH - 1); }
+            else { _more.TextAlign = ContentAlignment.MiddleRight; _more.SetBounds(37, 6, Math.Max(10, w - 45), 26); }
+        }
+    }
+
+    // 칸 구분선(오른쪽·아래만 그려 선이 두 겹이 되지 않게)
     protected override void OnPaint(PaintEventArgs e)
     {
-        var g = e.Graphics;
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        // 다른 달 날짜는 숫자 없이 옅은 빈 칸으로 둔다(이번 달만 보이게)
-        g.Clear(InMonth ? Color.White : EmptyFill);
-        Cursor = InMonth ? Cursors.Hand : Cursors.Default;
+        base.OnPaint(e);
+        using var line = new Pen(LineColor);
+        e.Graphics.DrawLine(line, Width - 1, 0, Width - 1, Height - 1);
+        e.Graphics.DrawLine(line, 0, Height - 1, Width - 1, Height - 1);
+    }
 
-        // 칸 구분선(오른쪽·아래만 그려 선이 두 겹이 되지 않게)
-        using (var line = new Pen(LineColor))
-        {
-            g.SmoothingMode = SmoothingMode.None;
-            g.DrawLine(line, Width - 1, 0, Width - 1, Height - 1);
-            g.DrawLine(line, 0, Height - 1, Width - 1, Height - 1);
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-        }
+    protected override void OnResize(EventArgs eventargs) { base.OnResize(eventargs); Invalidate(); }
 
-        if (!InMonth) { _checkBadge = Rectangle.Empty; return; }
+    private const int WM_NCHITTEST = 0x84, HTTRANSPARENT = -1;
 
-        // 선택·마우스 올림: 안쪽에 둥근 배경
-        var inner = new RectangleF(3.5f, 3.5f, Width - 8, Height - 8);
-        if (IsSelected || _hover)
+    /// <summary>마우스를 통과시키는 부품(아래 둥근 바탕이 누름·마우스 올림을 받음).</summary>
+    private sealed class PassTag : AntdUI.Tag
+    {
+        protected override void WndProc(ref Message m)
         {
-            using var path = AppStyle.RoundedPath(inner, 8);
-            using (var b = new SolidBrush(IsSelected ? AppStyle.PineSoft : Color.FromArgb(0xF7, 0xF8, 0xFA))) g.FillPath(b, path);
-            if (IsSelected) using (var p = new Pen(AppStyle.Pine, 1.5f)) g.DrawPath(p, path);
-        }
-
-        // 날짜 숫자(오늘은 초록 원)
-        var dow = Date.DayOfWeek;
-        var numColor = !InMonth ? Color.FromArgb(0xB8, 0xBE, 0xC8)
-            : dow == DayOfWeek.Sunday ? AppStyle.Problem
-            : dow == DayOfWeek.Saturday ? Saturday
-            : AppStyle.TextPrimary;
-        var numFont = AppStyle.Font(10.5f, IsToday);
-        var numText = Date.Day.ToString();
-        var numRect = new Rectangle(10, 9, 26, 26);
-        if (IsToday)
-        {
-            using var circle = new SolidBrush(AppStyle.Pine);
-            g.FillEllipse(circle, numRect);
-            TextRenderer.DrawText(g, numText, numFont, numRect, Color.White,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-        }
-        else
-        {
-            TextRenderer.DrawText(g, numText, numFont, numRect, numColor,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-        }
-
-        if (!InMonth) return;
-
-        int y = 40;
-        int w = Width - 22;
-        // 정산 현황: 작은 둥근 배지 (글씨 10pt 굵게, UI 점검 2026-12-15)
-        _checkBadge = Rectangle.Empty;
-        if (Close is { } st)
-        {
-            bool check = st.CheckCount > 0;
-            var r = Badge(g, check ? $"확인 필요 {st.CheckCount}" : "정산 완료",
-                check ? AppStyle.CheckRedText : AppStyle.OkGreenText,
-                check ? AppStyle.CheckRedBg : AppStyle.OkGreenBg, 10, y, w);
-            if (check) _checkBadge = Rectangle.Inflate(r, 2, 2);
-            y += BadgeH + 4;
-        }
-        else if (Settleable)
-        {
-            Badge(g, "정산 안 함", AppStyle.Attn, AppStyle.AttnBadgeBg, 10, y, w);
-            y += BadgeH + 4;
-        }
-
-        // 일정: 점 + 글자(10pt). 칸에 들어가는 만큼만 보이고, 못 보인 개수는 "+N"으로
-        var ef = AppStyle.Font(10f);
-        const int lineH = 21;
-        int fit = Math.Max(0, (Height - 6 - y) / lineH);           // 이 칸에 들어가는 줄 수
-        int count = DayEvents.Count;
-        int shownMax = count <= fit ? count : Math.Max(0, fit - 1); // 다 못 보이면 한 줄은 "+N" 자리
-        int shown = 0;
-        foreach (var ev in DayEvents)
-        {
-            if (shown >= shownMax) break;
-            var col = ev.Kind == "세무" ? TaxBlue : AppStyle.Faint;
-            using (var b = new SolidBrush(col)) g.FillEllipse(b, 12, y + 7, 6, 6);
-            TextRenderer.DrawText(g, ev.Content, ef, new Rectangle(22, y, Width - 30, lineH - 1), AppStyle.TextSecondary,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
-            y += lineH; shown++;
-        }
-        if (count > shown)
-        {
-            // 줄이 하나도 안 남으면 날짜 숫자 오른쪽에 "+N"
-            var more = $"+{count - shown}";
-            var rect = fit > 0 ? new Rectangle(22, y, Width - 30, lineH - 1) : new Rectangle(40, 9, Width - 50, 26);
-            TextRenderer.DrawText(g, more, AppStyle.Font(10f, true), rect, AppStyle.Info,
-                (fit > 0 ? TextFormatFlags.Left : TextFormatFlags.Right) | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+            if (m.Msg == WM_NCHITTEST) { m.Result = HTTRANSPARENT; return; }
+            base.WndProc(ref m);
         }
     }
 
-    private const int BadgeH = 22;
-
-    private static Rectangle Badge(Graphics g, string text, Color fore, Color fill, int x, int y, int maxWidth)
+    private sealed class PassBadge : AntdUI.Badge
     {
-        var f = AppStyle.Font(10f, true);
-        var size = TextRenderer.MeasureText(g, text, f);
-        int bw = Math.Min(maxWidth, size.Width + 12), bh = BadgeH;
-        var r = new Rectangle(x, y, bw, bh);
-        using (var path = AppStyle.RoundedPath(r, 6))
-        using (var b = new SolidBrush(fill))
-            g.FillPath(b, path);
-        TextRenderer.DrawText(g, text, f, r, fore,
-            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
-        return r;
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == WM_NCHITTEST) { m.Result = HTTRANSPARENT; return; }
+            base.WndProc(ref m);
+        }
+    }
+
+    private sealed class PassLabel : AntdUI.Label
+    {
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == WM_NCHITTEST) { m.Result = HTTRANSPARENT; return; }
+            base.WndProc(ref m);
+        }
     }
 }

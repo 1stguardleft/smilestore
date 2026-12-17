@@ -1,3 +1,4 @@
+using SmileStore.App.Controls;
 using SmileStore.Core.Course;
 
 namespace SmileStore.App.Forms;
@@ -5,7 +6,7 @@ namespace SmileStore.App.Forms;
 /// <summary>코스를 고쳐야 할 매장 목록 (변경 알림 자세히 보기). 고른 매장의 코스로 갈 수 있다.</summary>
 internal sealed class CourseNoticeForm : Form
 {
-    private readonly DataGridView _grid = new();
+    private readonly AntTable _grid = new();   // AntdUI 표 (2026-12-17)
     private readonly IReadOnlyList<CourseNotice> _notices;
 
     /// <summary>[이 매장 코스로 가기]로 고른 알림 (닫기면 null).</summary>
@@ -30,26 +31,21 @@ internal sealed class CourseNoticeForm : Form
             Dock = DockStyle.Top, Height = 52, ForeColor = AppStyle.TextSecondary,
         };
 
-        AppStyle.StyleGrid(_grid);
-        _grid.Dock = DockStyle.Fill;
-        _grid.ReadOnly = true;
-        _grid.AllowUserToAddRows = false;
-        _grid.AllowUserToResizeRows = false;
-        _grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
-        _grid.MultiSelect = false;
-        _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "확인할 점", Width = 290 });
-        _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "매장", Width = 260 });
-        _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "내용", AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill });
-        _grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "들어간 코스", Width = 160 });
+        _grid.AddColumn("확인할 점", 290);
+        _grid.AddColumn("매장", 260);
+        _grid.AddColumn("내용", 320, wrap: true);
+        _grid.AddColumn("들어간 코스", 160);
+        int no = 0;
         foreach (var n in notices)
-            _grid.Rows.Add(CourseChecker.KindText(n.Kind), n.StoreName, n.Detail,
-                string.Join(", ", n.Courses.Select(c => DayText.CourseName(c.Driver, c.Day))));
-        _grid.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0) Go(e.RowIndex); };
+            _grid.AddRow(CourseChecker.KindText(n.Kind), n.StoreName, n.Detail,
+                string.Join(", ", n.Courses.Select(c => DayText.CourseName(c.Driver, c.Day)))).Tag = no++;
+        _grid.Bind();
+        _grid.RowDoubleClick += (r, _) => Go((int)r.Tag!);
 
         var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 52, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(0, 8, 0, 0) };
         var close = AppStyle.SecondaryButton("닫기"); close.Width = 100; close.Height = 40; close.DialogResult = DialogResult.Cancel;
         var go = AppStyle.PineButton("이 매장 코스로 가기"); go.Height = 40; AppStyle.FitWidth(go, 40);
-        go.Click += (_, _) => { if (_grid.CurrentRow is { } r) Go(r.Index); };
+        go.Click += (_, _) => { if (_grid.SelectedRow is { } r) Go((int)r.Tag!); };
         bar.Controls.Add(close);
         bar.Controls.Add(go);
         CancelButton = close;

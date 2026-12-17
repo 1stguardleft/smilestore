@@ -8,6 +8,8 @@ public enum ReconcileStatus
     금액다름 = 1,
     세븐에없음 = 2,
     판매박사에없음 = 3,
+    /// <summary>사람이 다른 날 건과 직접 연결해 확인 완료로 닫은 건 (2026-12-16 사용자 요청).</summary>
+    연결함 = 7,
     확인불필요0원 = 8,
     일치 = 9,
 }
@@ -20,12 +22,16 @@ public static class ReconcileStatusText
         ReconcileStatus.세븐에없음 => "세븐 입고 이력 미존재",
         ReconcileStatus.판매박사에없음 => "판매박사 판매 전표 미존재",
         ReconcileStatus.확인불필요0원 => "확인 불필요(0원)",
+        ReconcileStatus.연결함 => "직접 연결(확인 완료)",
         ReconcileStatus.일치 => "일치",
         _ => s.ToString(),
     };
 
     /// <summary>확인 필요(빨간색 강조) 여부. rank 3 이하.</summary>
     public static bool NeedsCheck(this ReconcileStatus s) => (int)s <= 3;
+
+    /// <summary>맞은 건 : 일치 또는 사람이 직접 연결한 건.</summary>
+    public static bool IsOk(this ReconcileStatus s) => s is ReconcileStatus.일치 or ReconcileStatus.연결함;
 }
 
 /// <summary>
@@ -146,7 +152,7 @@ public sealed record ReconcileResult
                     Summary = new ReconcileSummary
                     {
                         Total = rows.Count,
-                        OkCount = rows.Count(r => r.Status == ReconcileStatus.일치),
+                        OkCount = rows.Count(r => r.Status.IsOk()),
                         CheckCount = rows.Count(r => r.Status.NeedsCheck()),
                         ZeroCount = rows.Count(r => r.Status == ReconcileStatus.확인불필요0원),
                         PanSum = rows.Sum(r => r.PanAmount ?? 0m),

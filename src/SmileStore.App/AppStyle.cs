@@ -121,21 +121,21 @@ internal static class AppStyle
     /// <summary>주요 실행 버튼(딥 파인 그린).</summary>
     public static AntdUI.Button PineButton(string text)
     {
-        Controls.AntdKit.EnsureTheme();
+        SmileStore.App.Controls.AntdKit.EnsureTheme();
         return new() { Text = text, Type = AntdUI.TTypeMini.Primary, Font = Font(11.5f, true), Height = BtnBig, Radius = 10, WaveSize = 0 };
     }
 
     /// <summary>지우기처럼 되돌리기 어려운 일 버튼(빨간 바탕 + 흰 글씨).</summary>
     public static AntdUI.Button DangerButton(string text)
     {
-        Controls.AntdKit.EnsureTheme();
+        SmileStore.App.Controls.AntdKit.EnsureTheme();
         return new() { Text = text, Type = AntdUI.TTypeMini.Error, Font = Font(10.5f, true), Height = BtnNormal, Radius = 8, WaveSize = 0, ForeColor = Color.White };
     }
 
     /// <summary>흰 바탕 + 옅은 테두리 버튼.</summary>
     public static AntdUI.Button SecondaryButton(string text)
     {
-        Controls.AntdKit.EnsureTheme();
+        SmileStore.App.Controls.AntdKit.EnsureTheme();
         return new() { Text = text, Font = Font(10.5f), Height = BtnNormal, Radius = 8, WaveSize = 0, BorderWidth = 1, ForeColor = TextPrimary };
     }
 
@@ -209,22 +209,21 @@ internal static class AppStyle
 
     /// <summary>
     /// 눈에 띄는 색 띠(경고·비상·주의 안내). 글이 길면 줄을 바꾼다(MaximumSize 폭은 부모 크기에 맞춰 화면에서 정함).
-    /// kind : "warn"(노랑) / "danger"(빨강) / "ok"(초록) / "info"(파랑 계열 옅은 바탕)
+    /// kind : "warn"(노랑) / "danger"(빨강) / "ok"(초록) / "info"(파랑 계열 옅은 바탕).
+    /// 2026-12-17 : AntdUI 안내 띠(<see cref="NoticeBar"/>)로.
     /// </summary>
-    public static Label NoticeBand(string text, string kind = "warn")
+    public static NoticeBar NoticeBand(string text, string kind = "warn")
     {
-        var (fore, back) = kind switch
+        var (fore, type) = kind switch
         {
-            "danger" => (CheckRedText, CheckRedBg),
-            "ok" => (OkGreenText, OkGreenBg),
-            "info" => (Info, AccentSoft),
-            _ => (Attn, AttnBadgeBg),
+            "danger" => (CheckRedText, AntdUI.TType.Error),
+            "ok" => (OkGreenText, AntdUI.TType.Success),
+            "info" => (Info, AntdUI.TType.Info),
+            _ => (Attn, AntdUI.TType.Warn),
         };
-        return new Label
-        {
-            Text = text, AutoSize = true, Font = Font(11f, true), ForeColor = fore, BackColor = back,
-            Padding = new Padding(14, 9, 14, 9), Margin = new Padding(0, 0, 0, 10), MaximumSize = new Size(1100, 0),
-        };
+        var bar = new NoticeBar { Icon = type, TextColor = fore, Font = Font(11f, true), Margin = new Padding(0, 0, 0, 10), MaximumSize = new Size(1100, 0) };
+        bar.Text = text;
+        return bar;
     }
 
     /// <summary>표 공통 모양: 밝은 머리글, 넉넉한 줄 높이, 옅은 가로선.</summary>
@@ -265,44 +264,38 @@ internal static class AppStyle
     }
 }
 
-/// <summary>흰 바탕에 옅은 테두리와 둥근 모서리를 가진 카드 패널.</summary>
-internal class Card : Panel
+/// <summary>
+/// 흰 바탕에 옅은 테두리와 둥근 모서리를 가진 카드 패널. AntdUI.Panel로 그린다(2026-12-17 사용자 요청 : 모든 요소를 AntdUI로).
+/// </summary>
+internal class Card : AntdUI.Panel
 {
-    public int Radius { get; set; } = 12;
-
     private Color _fill = AppStyle.CardBg;
 
     /// <summary>카드 채움색(기본 흰색). 바꾸면 자식 컨트롤 바탕도 같이 바뀐다.</summary>
     public Color FillColor
     {
         get => _fill;
-        set { _fill = value; BackColor = value; Invalidate(); }
+        set { _fill = value; Back = value; BackColor = value; Invalidate(true); }
     }
 
     /// <summary>테두리색(기본 연회색).</summary>
-    public Color EdgeColor { get; set; } = AppStyle.CardBorder;
+    public Color EdgeColor
+    {
+        get => BorderColor ?? AppStyle.CardBorder;
+        set { BorderColor = value; Invalidate(); }
+    }
 
     public Card()
     {
-        // 자식 컨트롤(라벨 등)이 카드 색을 상속하도록 같은 색으로 둔다.
-        // 모서리 바깥(둥근 부분)은 OnPaint에서 부모(페이지) 색으로 지운다.
-        BackColor = AppStyle.CardBg;
+        SmileStore.App.Controls.AntdKit.EnsureTheme();
+        Radius = 12;
+        Shadow = 0;
+        BorderWidth = 1;
+        BorderColor = AppStyle.CardBorder;
+        Back = _fill;
+        // 자식 컨트롤(라벨 등)이 카드 색을 상속하도록 같은 색으로 둔다
+        BackColor = _fill;
         Padding = new Padding(20);
-        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
-            | ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
-    }
-
-    protected override void OnPaint(PaintEventArgs e)
-    {
-        var g = e.Graphics;
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.Clear(AppStyle.BackOf(Parent));
-        var rect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-        using var path = AppStyle.RoundedPath(rect, Radius);
-        using var fill = new SolidBrush(FillColor);
-        using var pen = new Pen(EdgeColor);
-        g.FillPath(fill, path);
-        g.DrawPath(pen, path);
     }
 }
 
@@ -323,5 +316,87 @@ internal sealed class Pill : AntdUI.Tag
         Text = text; ForeColor = fore; BackColor = fill;
         Invalidate();
     }
+}
+
+/// <summary>
+/// AntdUI 안내 띠(AntdUI.Alert) + 줄 바꿈. AntdUI.Alert는 긴 글을 "…"로 자르므로 폭에 맞춰 줄을 나눠 넣고 높이를 맞춘다.
+/// AutoSize이면 글 길이만큼(최대 MaximumSize 폭) 넓어진다(예전 색 띠 Label과 같게). 글은 <see cref="Text"/>로 바꾼다.
+/// </summary>
+internal sealed class NoticeBar : AntdUI.Alert
+{
+    private string _raw = "";
+    private Size _pref = new(100, 42);
+    private bool _busy;
+
+    public NoticeBar()
+    {
+        SmileStore.App.Controls.AntdKit.EnsureTheme();
+        AutoSize = true;
+        Radius = 8;
+        BorderWidth = 1;
+    }
+
+    /// <summary>띠 글(줄 바꿈은 저절로, \n은 그대로 줄 바꿈).</summary>
+    public new string Text
+    {
+        get => _raw;
+        set { _raw = value ?? ""; Rewrap(); }
+    }
+
+    public override Size MaximumSize
+    {
+        get => base.MaximumSize;
+        set { base.MaximumSize = value; Rewrap(); }
+    }
+
+    protected override void OnFontChanged(EventArgs e) { base.OnFontChanged(e); Rewrap(); }
+
+    protected override void OnSizeChanged(EventArgs e)
+    {
+        base.OnSizeChanged(e);
+        if (!AutoSize) Rewrap();
+    }
+
+    public override Size GetPreferredSize(Size proposedSize) => _pref;
+
+    // 아이콘·여백 : 글 시작은 왼쪽에서 글자 높이의 약 2.5배, 오른쪽 여백 16
+    private int TextLeft => (int)(Font.Height * 2.5f);
+    private const int RightPad = 18;
+
+    private void Rewrap()
+    {
+        if (_busy) return;
+        _busy = true;
+        try
+        {
+            int box = AutoSize ? (MaximumSize.Width > 0 ? MaximumSize.Width : 1100) : Width;
+            int avail = Math.Max(60, box - TextLeft - RightPad);
+            var lines = new List<string>();
+            int widest = 0;
+            foreach (var para in _raw.Replace("\r", "").Split('\n'))
+            {
+                var cur = "";
+                foreach (var word in para.Split(' '))
+                {
+                    var next = cur.Length == 0 ? word : cur + " " + word;
+                    if (cur.Length > 0 && Measure(next) > avail) { lines.Add(cur); widest = Math.Max(widest, Measure(cur)); cur = word; }
+                    else cur = next;
+                }
+                lines.Add(cur);
+                widest = Math.Max(widest, Measure(cur));
+            }
+            base.Text = string.Join("\n", lines);
+            int h = lines.Count * Font.Height + 22;
+            int w = AutoSize ? Math.Min(box, widest + TextLeft + RightPad) : Width;
+            _pref = new Size(w, h);
+            if (AutoSize) Size = _pref;
+            else if (Height != h) Height = h;
+            Invalidate();
+        }
+        finally { _busy = false; }
+    }
+
+    // AntdUI는 GDI+로 그려 TextRenderer보다 조금 넓으므로 6% 여유
+    private int Measure(string s) => (int)(TextRenderer.MeasureText(s, Font, Size.Empty, TextFormatFlags.NoPadding).Width * 1.06f);
 }
 

@@ -1,3 +1,4 @@
+using SmileStore.App.Controls;
 using System.Globalization;
 using SmileStore.App.Forms;
 using SmileStore.Core.Portal;
@@ -261,26 +262,16 @@ public sealed class MonthCloseView : UserControl
             return Fit(card, flow);
         }
 
-        var grid = new DataGridView { Width = width - 48, Margin = new Padding(0) };
-        AppStyle.StyleGrid(grid);
-        grid.ReadOnly = true;
-        grid.AllowUserToAddRows = false;
-        grid.AllowUserToResizeRows = false;
-        grid.RowHeadersVisible = false;
-        grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
-        void Col(string h, int w, bool money = false) => grid.Columns.Add(new DataGridViewTextBoxColumn
-        {
-            HeaderText = h, Width = w, SortMode = DataGridViewColumnSortMode.NotSortable,
-            AutoSizeMode = w == 0 ? DataGridViewAutoSizeColumnMode.Fill : DataGridViewAutoSizeColumnMode.None,
-            DefaultCellStyle = money ? new DataGridViewCellStyle { Alignment = DataGridViewContentAlignment.MiddleRight, Format = "#,0" } : new DataGridViewCellStyle(),
-        });
-        Col("점포", 0); Col("계약번호", 120); Col("계약타입", 110); Col("외상매입금", 130, true); Col("부가세", 110, true); Col("합계금액", 140, true);
+        // AntdUI 표 (2026-12-17). 높이는 줄 수에 맞춤(카드가 스크롤)
+        var grid = new AntTable { Dock = DockStyle.None, Width = width - 48, Margin = new Padding(0) };
+        var R = AntdUI.ColumnAlign.Right;
+        grid.AddColumn("점포", 260); grid.AddColumn("계약번호", 120); grid.AddColumn("계약타입", 110);
+        grid.AddColumn("외상매입금", 130, R); grid.AddColumn("부가세", 110, R); grid.AddColumn("합계금액", 140, R);
         foreach (var r in list.Rows)
-            grid.Rows.Add($"{r.StoreName} {(r.StoreCode is null ? "" : $"({r.StoreCode})")}".Trim(), r.ContractNo ?? "", r.ContractType ?? "", r.BuyAmt, r.VatAmt, r.SumAmt);
-        grid.Rows.Add("합계", "", "", list.Rows.Sum(r => r.BuyAmt), list.Rows.Sum(r => r.VatAmt), list.Rows.Sum(r => r.SumAmt));
-        grid.Rows[^1].DefaultCellStyle.Font = AppStyle.Font(10.5f, true);
-        grid.Height = grid.ColumnHeadersHeight + grid.Rows.Cast<DataGridViewRow>().Sum(r => r.Height) + 4;
-        grid.ClearSelection();
+            grid.AddRow($"{r.StoreName} {(r.StoreCode is null ? "" : $"({r.StoreCode})")}".Trim(), r.ContractNo ?? "", r.ContractType ?? "", $"{r.BuyAmt:#,0}", $"{r.VatAmt:#,0}", $"{r.SumAmt:#,0}");
+        grid.AddRow("합계", "", "", $"{list.Rows.Sum(r => r.BuyAmt):#,0}", $"{list.Rows.Sum(r => r.VatAmt):#,0}", $"{list.Rows.Sum(r => r.SumAmt):#,0}").Bold = true;
+        grid.Bind();
+        grid.Height = (int)((grid.Rows.Count + 1) * 34 * AntdUI.Config.Dpi) + 6;
         flow.Controls.Add(grid);
         return Fit(card, flow);
     }

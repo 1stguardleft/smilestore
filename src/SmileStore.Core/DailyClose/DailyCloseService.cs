@@ -66,9 +66,9 @@ public sealed class DailyCloseService
         var date = period.BaseShipDate;
         _log?.Info($"일정산 시작 ({period.Describe()}) 판매박사 {panRows.Count}행 / 세븐 {sevRows.Count}행");
 
-        var result = _engine.Run(panRows, sevRows, period);
-
         var repo = new CloseRepository(_db);
+        var result = _engine.Run(panRows, sevRows, period, repo.GetLinks());   // 직접 연결한 건은 다시 묶음
+
         repo.ApplyMemos(date, result.Rows);     // 기존 확인메모 유지
         var runId = repo.SaveResult(result, panmaeDbTime, panmaeEmergency);
 

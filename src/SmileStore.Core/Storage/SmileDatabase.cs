@@ -246,6 +246,17 @@ public sealed class SmileDatabase
             updated_at TEXT NOT NULL
         );
 
+        -- 다른 날 건과 직접 연결 (2026-12-16) : 짝 없는 판매박사 건(pan_key)과 세븐 건(sev_key)을 사람이 묶은 것.
+        -- 정산·조회 때 두 건이 모두 짝 없이 남아 있으면 "직접 연결(확인 완료)" 한 건으로 보여 준다
+        CREATE TABLE IF NOT EXISTS close_link (
+            pan_key    TEXT NOT NULL,
+            sev_key    TEXT NOT NULL,
+            store_code TEXT NOT NULL,
+            kind       TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (pan_key, sev_key)
+        );
+
         CREATE TABLE IF NOT EXISTS home_event (
             id             INTEGER PRIMARY KEY AUTOINCREMENT,
             event_date     TEXT NOT NULL,     -- 기준 날짜 yyyy-MM-dd

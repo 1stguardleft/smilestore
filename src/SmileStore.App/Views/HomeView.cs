@@ -86,7 +86,9 @@ public sealed class HomeView : UserControl
     }
 
     // 오른쪽 위 판매박사 연결 상태 (설정만 보고, 접속은 해 보지 않음)
-    private readonly Label _dbStatus = new() { AutoSize = true, Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0), Padding = new Padding(26, 8, 14, 8) };
+    // 판매박사 연결 알약 : 둥근 AntdUI.Panel + 상태 점 AntdUI.Badge (2026-12-17)
+    private readonly AntdUI.Panel _dbPill = new() { Radius = 18, Shadow = 0, BorderWidth = 1, BorderColor = AppStyle.CardBorder, Back = AppStyle.CardBg, BackColor = AppStyle.PageBg, Margin = new Padding(0), Padding = new Padding(12, 0, 12, 0), Height = 36 };
+    private readonly AntdUI.Badge _dbStatus = new() { Font = AppStyle.Font(10f), ForeColor = AppStyle.TextSecondary, BackColor = AppStyle.CardBg, AutoSize = false, Dock = DockStyle.Fill };
     private Color _dbDot = AppStyle.OkGreenText;   // 점 색 : 초록 = 준비됨 / 노랑 = 설정 필요 / 회색 = 개발 모드
 
     private TableLayoutPanel? _root;
@@ -105,26 +107,9 @@ public sealed class HomeView : UserControl
         bar.Controls.Add(titleBox, 0, 0);
         height = Math.Max(72, titleBox.PreferredSize.Height + titleBox.Margin.Vertical);
 
-        // 둥근 흰 알약 + 상태 점 (직접 그림)
-        _dbStatus.Anchor = AnchorStyles.Right;
-        _dbStatus.Paint += (_, e) =>
-        {
-            var g = e.Graphics;
-            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            using (var b = new SolidBrush(_dbDot)) g.FillEllipse(b, 12, _dbStatus.Height / 2 - 4, 8, 8);
-            using var path = AppStyle.RoundedPath(new RectangleF(0.5f, 0.5f, _dbStatus.Width - 1.5f, _dbStatus.Height - 1.5f), (_dbStatus.Height - 1) / 2f);
-            // 둥근 모서리 바깥은 페이지 바탕색으로 지운다(글자는 안쪽에만 있음)
-            using (var outside = new Region(_dbStatus.ClientRectangle))
-            using (var page = new SolidBrush(AppStyle.PageBg))
-            {
-                outside.Exclude(path);
-                g.FillRegion(page, outside);
-            }
-            using var pen = new Pen(AppStyle.CardBorder);
-            g.DrawPath(pen, path);
-        };
-        _dbStatus.BackColor = AppStyle.CardBg;
-        bar.Controls.Add(_dbStatus, 1, 0);
+        _dbPill.Anchor = AnchorStyles.Right;
+        _dbPill.Controls.Add(_dbStatus);
+        bar.Controls.Add(_dbPill, 1, 0);
         return bar;
     }
 
@@ -333,6 +318,8 @@ public sealed class HomeView : UserControl
             _dbDot = Color.FromArgb(0xD4, 0xA0, 0x17);
             _dbStatus.Text = "판매박사 연결 : 확인하지 못했어요";
         }
+        _dbStatus.Fill = _dbDot;
+        _dbPill.Width = TextRenderer.MeasureText(_dbStatus.Text, _dbStatus.Font).Width + 24 + 26;
         _dbStatus.Invalidate();
     }
 
@@ -400,19 +387,16 @@ public sealed class HomeView : UserControl
     private static Control BuildLegend()
     {
         var flow = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Anchor = AnchorStyles.Right, Margin = new Padding(0) };
-        // 작은 색 네모(일정은 동그라미) + 글자
+        // 색 점 + 글자 (round는 예전 모양 구분, 지금은 모두 점)
         void Item(string text, Color color, bool round = false)
         {
-            var l = new Label { Text = text, AutoSize = true, Font = AppStyle.Font(9.5f), ForeColor = AppStyle.SidebarText, Margin = new Padding(14, 8, 0, 0), Padding = new Padding(16, 0, 0, 0) };
-            l.Paint += (_, e) =>
+            // AntdUI 점 배지 (2026-12-17)
+            var f = AppStyle.Font(9.5f);
+            flow.Controls.Add(new AntdUI.Badge
             {
-                e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                using var b = new SolidBrush(color);
-                var r = new RectangleF(1, l.Height / 2f - 5, 10, 10);
-                if (round) e.Graphics.FillEllipse(b, r);
-                else using (var p = AppStyle.RoundedPath(r, 3)) e.Graphics.FillPath(b, p);
-            };
-            flow.Controls.Add(l);
+                Text = text, Fill = color, Font = f, ForeColor = AppStyle.SidebarText, BackColor = AppStyle.CardBg, AutoSize = false,
+                Size = new Size(TextRenderer.MeasureText(text, f).Width + 26, 30), Margin = new Padding(12, 2, 0, 0),
+            });
         }
         Item("정산 완료", AppStyle.OkGreenText);
         Item("확인 필요", AppStyle.Problem);
@@ -544,7 +528,7 @@ public sealed class HomeView : UserControl
             cell.Close = closes.TryGetValue(date, out var st) ? st : null;
             cell.Settleable = cell.InMonth && cell.Close is null && ShowsNotSettled(date, today);
             cell.DayEvents = events.TryGetValue(date, out var list) ? list : [];
-            cell.Invalidate();
+            cell.Apply();
         }
         UpdateKindTabs();
     }

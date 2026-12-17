@@ -11,11 +11,14 @@ namespace SmileStore.App.Forms;
 /// 발주서 인쇄 창 (2026-12-14 : 일반 윈도우 프로그램의 인쇄 화면처럼).
 /// 왼쪽 = 프린터 · 매수 · 인쇄할 쪽 · 여백(기본 하나) · Windows 인쇄 창 · [인쇄] [취소], 오른쪽 = 미리 보기(쪽 넘기기 · 확대).
 /// 고른 프린터는 인쇄할 때 기억해 다음에도 먼저 고른다.
+/// 기사별 보고서(2026-12-17)도 같은 창을 쓴다 : kind = "기사별 보고서", 왼쪽에 기사 고르기(extra)를 넣고 고르면 SetPages로 쪽 수를 바꾼다.
 /// </summary>
 internal sealed class OrderPrintForm : Form
 {
     private readonly PrintDocument _doc;
-    private readonly int _pageCount;
+    private int _pageCount;
+    private readonly string _kind;
+    private readonly Label _desc = new() { AutoSize = true, MaximumSize = new Size(300, 0), Font = AppStyle.Body(), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 0, 0, 22) };
     private readonly SettingsRepository _settings;
     private readonly AppLog _log;
     private readonly List<string> _printers;
@@ -24,11 +27,12 @@ internal sealed class OrderPrintForm : Form
 
     private readonly AntdUI.Select _printer = ListOnly(AntdKit.Select(292, 10.5f));
     private readonly Label _printerNote = new() { AutoSize = true, MaximumSize = new Size(300, 0), Font = AppStyle.Small(), ForeColor = AppStyle.Faint, Margin = new Padding(0, 4, 0, 0) };
-    private readonly NumericUpDown _copies = new() { Minimum = 1, Maximum = 99, Value = 1, Width = 90, Font = AppStyle.Font(12f), TextAlign = HorizontalAlignment.Center };
-    private readonly RadioButton _allPages = new() { AutoSize = true, Checked = true, Font = AppStyle.Body() };
-    private readonly RadioButton _somePages = new() { Text = "쪽 지정 :", AutoSize = true, Font = AppStyle.Body() };
-    private readonly NumericUpDown _from = new() { Minimum = 1, Width = 64, Font = AppStyle.Body(), TextAlign = HorizontalAlignment.Center };
-    private readonly NumericUpDown _to = new() { Minimum = 1, Width = 64, Font = AppStyle.Body(), TextAlign = HorizontalAlignment.Center };
+    // 매수·쪽 칸·라디오는 AntdUI (2026-12-17 사용자 요청)
+    private readonly AntdUI.InputNumber _copies = new() { Minimum = 1, Maximum = 99, Value = 1, Size = new Size(110, 42), Font = AppStyle.Font(12f), Radius = 8, WaveSize = 0, TextAlign = HorizontalAlignment.Center };
+    private readonly AntdUI.Radio _allPages = new() { AutoSize = true, Checked = true, Font = AppStyle.Body() };
+    private readonly AntdUI.Radio _somePages = new() { Text = "쪽 지정 :", AutoSize = true, Font = AppStyle.Body() };
+    private readonly AntdUI.InputNumber _from = new() { Minimum = 1, Size = new Size(84, 38), Font = AppStyle.Body(), Radius = 8, WaveSize = 0, TextAlign = HorizontalAlignment.Center };
+    private readonly AntdUI.InputNumber _to = new() { Minimum = 1, Size = new Size(84, 38), Font = AppStyle.Body(), Radius = 8, WaveSize = 0, TextAlign = HorizontalAlignment.Center };
 
     // 여백 (2026-12-15 사용자 결정) : '기본 (발주서 양식)' 하나만 있는 고르기 칸. 문서 여백은 늘 발주서 양식(OrderSheetPrinter)
     private readonly AntdUI.Select _marginPick = ListOnly(AntdKit.Select(292, 10.5f));
@@ -42,15 +46,17 @@ internal sealed class OrderPrintForm : Form
     private readonly AntdUI.Button _next = AppStyle.SecondaryButton("다음 쪽 ›");
     private readonly AntdUI.Button _zoom = AppStyle.SecondaryButton("크게 보기");
 
-    public OrderPrintForm(PrintDocument doc, int pageCount, int courseCount, SettingsRepository settings, AppLog log)
+    public OrderPrintForm(PrintDocument doc, int pageCount, int courseCount, SettingsRepository settings, AppLog log,
+                          string kind = "발주서", string? description = null, Control? extra = null)
     {
+        _kind = kind;
         _doc = doc;
         _pageCount = Math.Max(1, pageCount);
         _settings = settings;
         _log = log;
         _printers = PrinterSettings.InstalledPrinters.Cast<string>().ToList();
 
-        Text = Ui.Title + " - 발주서 인쇄";
+        Text = Ui.Title + $" - {kind} 인쇄";
         if (AppStyle.AppIcon is { } icon) Icon = icon;
         StartPosition = FormStartPosition.CenterParent;
         WindowState = FormWindowState.Maximized;
@@ -61,7 +67,7 @@ internal sealed class OrderPrintForm : Form
 
         Controls.Add(BuildPreviewArea());
         Controls.Add(new Panel { Dock = DockStyle.Left, Width = 1, BackColor = AppStyle.CardBorder });
-        Controls.Add(BuildSettingsPanel(courseCount));
+        Controls.Add(BuildSettingsPanel(description ?? $"발주서 {_pageCount}쪽 (코스 {courseCount}개) · A4 세로", extra));
 
         // 프린터 목록 : 지금 문서의 프린터(지난번에 고른 것 또는 Windows 기본 프린터)를 먼저 고름
         _defaultName = new PrinterSettings().PrinterName;
@@ -78,19 +84,30 @@ internal sealed class OrderPrintForm : Form
         KeyDown += OnKey;
     }
 
+    /// <summary>인쇄할 쪽 수가 바뀌었을 때(기사별 보고서에서 기사를 고르면) 쪽 칸·미리 보기를 다시 맞춘다.</summary>
+    public void SetPages(int pageCount, string description)
+    {
+        _pageCount = Math.Max(1, pageCount);
+        _desc.Text = description;
+        _allPages.Text = $"모든 쪽 (1 ~ {_pageCount}쪽)";
+        _from.Maximum = _pageCount; _to.Maximum = _pageCount;
+        _from.Value = 1; _to.Value = _pageCount;
+        _allPages.Checked = true;
+        _preview.InvalidatePreview();
+        GoPage(0);
+    }
+
     // ---- 왼쪽 : 인쇄 설정 ----
 
-    private Control BuildSettingsPanel(int courseCount)
+    private Control BuildSettingsPanel(string description, Control? extra)
     {
-        var panel = new Panel { Dock = DockStyle.Left, Width = 360, BackColor = Color.White, Padding = new Padding(28, 24, 28, 20) };
+        var panel = new Panel { Dock = DockStyle.Left, Width = extra is null ? 360 : 416, BackColor = Color.White, Padding = new Padding(28, 24, 28, 20) };
 
         var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true };
         flow.Controls.Add(new Label { Text = "인쇄", AutoSize = true, Font = AppStyle.PageTitle(), ForeColor = AppStyle.TextPrimary, Margin = new Padding(0, 0, 0, 4) });
-        flow.Controls.Add(new Label
-        {
-            Text = $"발주서 {_pageCount}쪽 (코스 {courseCount}개) · A4 세로",
-            AutoSize = true, Font = AppStyle.Body(), ForeColor = AppStyle.TextSecondary, Margin = new Padding(0, 0, 0, 22),
-        });
+        _desc.Text = description;
+        flow.Controls.Add(_desc);
+        if (extra is not null) flow.Controls.Add(extra);
 
         // 프린터
         flow.Controls.Add(Caption("프린터"));
@@ -101,7 +118,7 @@ internal sealed class OrderPrintForm : Form
         flow.Controls.Add(Caption("매수", 22));
         var copiesRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
         copiesRow.Controls.Add(_copies);
-        copiesRow.Controls.Add(new Label { Text = "부", AutoSize = true, Font = AppStyle.Body(), Margin = new Padding(6, 8, 0, 0) });
+        copiesRow.Controls.Add(new Label { Text = "부", AutoSize = true, Font = AppStyle.Body(), Margin = new Padding(6, 11, 0, 0) });
         flow.Controls.Add(copiesRow);
 
         // 인쇄할 쪽
@@ -112,12 +129,12 @@ internal sealed class OrderPrintForm : Form
         _from.Maximum = _pageCount; _to.Maximum = _pageCount; _to.Value = _pageCount;
         _from.Enabled = _to.Enabled = false;
         var someRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
-        _somePages.Margin = new Padding(0, 4, 4, 0);
+        _somePages.Margin = new Padding(0, 6, 4, 0);
         someRow.Controls.Add(_somePages);
         someRow.Controls.Add(_from);
-        someRow.Controls.Add(new Label { Text = "~", AutoSize = true, Margin = new Padding(4, 6, 4, 0) });
+        someRow.Controls.Add(new Label { Text = "~", AutoSize = true, Margin = new Padding(4, 9, 4, 0) });
         someRow.Controls.Add(_to);
-        someRow.Controls.Add(new Label { Text = "쪽", AutoSize = true, Margin = new Padding(4, 6, 0, 0) });
+        someRow.Controls.Add(new Label { Text = "쪽", AutoSize = true, Margin = new Padding(4, 9, 0, 0) });
         flow.Controls.Add(someRow);
         // 두 단추가 다른 칸에 있어 저절로 하나만 골라지지 않으므로 직접 맞춤
         _somePages.CheckedChanged += (_, _) =>
@@ -129,7 +146,7 @@ internal sealed class OrderPrintForm : Form
 
         // 여백 : 기본 (발주서 양식) 하나만
         flow.Controls.Add(Caption("여백", 22));
-        _marginPick.Items.Add("기본 (발주서 양식)");
+        _marginPick.Items.Add(_kind == "발주서" ? "기본 (발주서 양식)" : "기본");
         _marginPick.SelectedIndex = 0;
         flow.Controls.Add(_marginPick);
 
@@ -244,7 +261,7 @@ internal sealed class OrderPrintForm : Form
         OrderSheetPrinter.UseA4(_doc);
         ShowPrinterNote();
         _preview.InvalidatePreview();
-        _log.Info($"발주서 인쇄 창 : 프린터 바꿈 → {_printers[i]}");
+        _log.Info($"{_kind} 인쇄 창 : 프린터 바꿈 → {_printers[i]}");
     }
 
     private void ShowPrinterNote()
@@ -285,12 +302,12 @@ internal sealed class OrderPrintForm : Form
         using var dlg = new PrintDialog { Document = _doc, UseEXDialog = true, AllowSomePages = true, AllowSelection = false, AllowCurrentPage = false };
         if (dlg.ShowDialog(this) != DialogResult.OK)
         {
-            _log.Info("발주서 인쇄 : Windows 인쇄 창에서 취소");
+            _log.Info($"{_kind} 인쇄 : Windows 인쇄 창에서 취소");
             SyncFromSettings();
             ps.PrintRange = PrintRange.AllPages;
             return;
         }
-        _doc.DefaultPageSettings.Landscape = false; // 발주서는 A4 세로 양식
+        _doc.DefaultPageSettings.Landscape = false; // 발주서·기사별 보고서는 A4 세로 양식
         SyncFromSettings();
         bool some = ps.PrintRange == PrintRange.SomePages;
         PrintNow(ps.Copies, some, some ? Math.Clamp(ps.FromPage, 1, _pageCount) : 1, some ? Math.Clamp(ps.ToPage, 1, _pageCount) : _pageCount);
@@ -329,8 +346,8 @@ internal sealed class OrderPrintForm : Form
         ps.Collate = true;
 
         try { _settings.Set(SettingsRepository.KeyOrderPrinter, ps.PrinterName); }
-        catch (Exception ex) { _log.Error("발주서 인쇄 프린터 기억", ex); }
-        _log.Info($"발주서 인쇄 : {ps.PrinterName} {copies}부, {from}~{to}쪽");
+        catch (Exception ex) { _log.Error($"{_kind} 인쇄 프린터 기억", ex); }
+        _log.Info($"{_kind} 인쇄 : {ps.PrinterName} {copies}부, {from}~{to}쪽");
         try
         {
             Cursor = Cursors.WaitCursor;
@@ -338,7 +355,7 @@ internal sealed class OrderPrintForm : Form
         }
         catch (Exception ex)
         {
-            _log.Error("발주서 인쇄", ex);
+            _log.Error($"{_kind} 인쇄", ex);
             Ui.Warn(this, $"인쇄하지 못했어요.\n프린터({ps.PrinterName})가 켜져 있고 연결됐는지 확인해 주세요.");
             return;
         }

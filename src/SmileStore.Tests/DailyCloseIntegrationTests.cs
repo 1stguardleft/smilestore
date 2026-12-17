@@ -90,11 +90,11 @@ public sealed class DailyCloseIntegrationTests : IDisposable
         {
             new("100", "A점", D(1), "입고", 1, 10000, null),
             new("200", "B점", D(3), "입고", 1, 5000, null),   // 12/2 출고 → 12/3 입고 : 12/2 건
-            new("400", "D점", D(5), "입고", 1, 3000, null),   // 기준 출고일 이후 입고 : 12/5 건
+            new("400", "D점", D(5), "입고", 1, 3000, null),   // 기준 출고일 뒤 입고 : 이번 정산에서 안 봄 (2026-12-16)
         };
 
         var output = new DailyCloseService(_db).Run(period, pan, sev, null);
-        Assert.Equal([D(1), D(2), D(4), D(5)], output.Days.Select(x => x.Date).ToArray());
+        Assert.Equal([D(1), D(2), D(4)], output.Days.Select(x => x.Date).ToArray());
         Assert.All(output.Days, x => Assert.Equal(1, x.Result.Summary.Total));
 
         // 조회 화면처럼 DB에서 그 날짜 결과를 읽고 메모를 붙여 엑셀로 저장
