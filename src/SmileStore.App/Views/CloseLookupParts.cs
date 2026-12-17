@@ -319,6 +319,9 @@ internal sealed class CloseSidePanel : Card
     private readonly AntdUI.Button _items = AppStyle.SecondaryButton("자세히 보기 (창)");
     private readonly AntdUI.Button _input = AppStyle.SecondaryButton("포탈에 입고 넣기");
     public event Action<ReconcileRow>? InputClicked;
+    // 내 확인건 (2026-12-17 사용자 요청) : 기사가 아니라 내가 확인할 건. 기사별 보고서에서 따로 묶음
+    private readonly AntdUI.Checkbox _mine = AntdKit.Check("내 확인건", 10f);
+    public event Action<ReconcileRow, bool>? MineChanged;
     private readonly System.Windows.Forms.Timer _memoTimer = new() { Interval = 800 };
     private ReconcileRow? _row;
     private bool _loading;
@@ -384,13 +387,18 @@ internal sealed class CloseSidePanel : Card
         Add(_itemGrid, SizeType.Absolute, ItemsMin);
         _itemsRow = _body.RowStyles.Count - 1;
         // 확인메모 머리 : 왼쪽 제목, 오른쪽 저장 상태(줄을 따로 쓰지 않아 메모 칸이 넓어짐)
-        var memoHead = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Top, ColumnCount = 2, RowCount = 1, Margin = new Padding(0, 0, 0, 6), BackColor = AppStyle.CardBg };
+        // 확인메모 머리 오른쪽 끝 : [내 확인건] 체크 (2026-12-17)
+        var memoHead = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Top, ColumnCount = 3, RowCount = 1, Margin = new Padding(0, 0, 0, 6), BackColor = AppStyle.CardBg };
         memoHead.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         memoHead.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        var mh = Head("확인메모 (원인 / 조치)"); mh.Margin = new Padding(0);
+        memoHead.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var mh = Head("확인메모 (원인 / 조치)"); mh.Margin = new Padding(0); mh.Anchor = AnchorStyles.Left;
         _memoState.Margin = new Padding(8, 0, 0, 0); _memoState.MinimumSize = Size.Empty; _memoState.Anchor = AnchorStyles.Right;
+        _mine.Margin = new Padding(10, 0, 0, 0); _mine.Anchor = AnchorStyles.Right;
+        _mine.ForeColor = AppStyle.TextPrimary;
         memoHead.Controls.Add(mh, 0, 0);
         memoHead.Controls.Add(_memoState, 1, 0);
+        memoHead.Controls.Add(_mine, 2, 0);
         Add(memoHead);
         Add(_memo, SizeType.Absolute, MemoH);
         _memoRow = _body.RowStyles.Count - 1;
@@ -411,6 +419,11 @@ internal sealed class CloseSidePanel : Card
             if (_loading) return;
             _memoState.Text = "적는 중…";
             _memoTimer.Stop(); _memoTimer.Start();
+        };
+        _mine.CheckedChanged += (_, _) =>
+        {
+            if (_loading || _row is not { } r || r.Mine == _mine.Checked) return;
+            MineChanged?.Invoke(r, _mine.Checked);
         };
         _memoTimer.Tick += (_, _) => FlushMemo();
         _memo.Leave += (_, _) => FlushMemo();
@@ -557,6 +570,9 @@ internal sealed class CloseSidePanel : Card
             _memo.Text = row.Memo;
             _memoState.Text = "";
             _process.Visible = canProcess;
+            // 내 확인건 : 처리함으로 표시할 수 있는 건(확인 필요)만
+            _mine.Visible = canProcess;
+            _mine.Checked = row.Mine;
             // 세븐 입고 이력 없음 + 입고 : 위 줄을 [처리함으로 표시] | [포탈에 입고 넣기] 반반으로
             _input.Visible = canInput;
             _actions.SetColumnSpan(_process, canInput ? 1 : 2);

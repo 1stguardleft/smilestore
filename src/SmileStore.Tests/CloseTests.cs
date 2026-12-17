@@ -165,6 +165,32 @@ public sealed class CloseTests : IDisposable
     }
 
     [Fact]
+    public void 내_확인건은_다음정산에도_이어지고_확인필요_건수와_관계없다()
+    {
+        var repo = new CloseRepository(_db);
+        var engine = new MatchReconcileEngine();
+        var pan = new[] { new PanRow("A 100", 10000, new DateOnly(2026, 12, 2), "세븐일레븐") };
+        var sev = new[] { new SevRow("100", "A점", new DateOnly(2026, 12, 2), "입고", 1, 9000, null) };
+        var result = engine.Run(pan, sev, new ClosePeriod(new DateOnly(2026, 12, 3), new DateOnly(2026, 12, 2)));
+        repo.SaveResult(result, null);
+        repo.SetMine(result.CloseDate, result.Rows.Single(), true);
+        repo.SaveMemo(result.CloseDate, result.Rows.Single(), "내가 전화함");
+        Assert.Equal(1, repo.GetMonthStatuses(2026, 12)[new DateOnly(2026, 12, 2)].CheckCount);
+
+        var next = engine.Run(pan, sev, new ClosePeriod(new DateOnly(2026, 12, 4), new DateOnly(2026, 12, 3)));
+        repo.SaveResult(next, null);
+        repo.ApplyMemos(next.CloseDate, next.Rows);
+        Assert.True(next.Rows.Single().Mine);
+        Assert.False(next.Rows.Single().Confirmed);
+        Assert.Equal("내가 전화함", next.Rows.Single().Memo);
+
+        repo.SetMine(next.CloseDate, next.Rows.Single(), false);
+        var again = engine.Run(pan, sev, new ClosePeriod(new DateOnly(2026, 12, 4), new DateOnly(2026, 12, 3)));
+        repo.ApplyMemos(again.CloseDate, again.Rows);
+        Assert.False(again.Rows.Single().Mine);
+    }
+
+    [Fact]
     public void 짝이_바뀌어도_메모는_이어지고_상태는_대사결과대로()
     {
         var repo = new CloseRepository(_db);

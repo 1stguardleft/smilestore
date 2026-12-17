@@ -75,6 +75,9 @@ public sealed record ReconcileRow
     /// <summary>확인 완료 체크(사용자 입력, 확인 필요 건에만 의미). 같은 건이면 다음 정산에도 이어짐.</summary>
     public bool Confirmed { get; set; }
 
+    /// <summary>내 확인건(2026-12-17) : 기사가 아니라 사무원이 직접 확인할 건. 기사별 보고서에서 "내 확인건" 쪽으로 따로 묶음.</summary>
+    public bool Mine { get; set; }
+
     /// <summary>
     /// 이 결과를 정산한 뒤에 포탈에 입고를 넣은 시각(requirement 5.8, 2026-12-13). 화면 표시용(DB 결과에는 저장 안 함).
     /// 있으면 "포탈에 입고 넣음 (다음 정산 때 확인)"으로 보이고 확인 필요 건수에서 빠진다. 다음 정산 결과에는 붙지 않는다.

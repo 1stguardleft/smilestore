@@ -64,6 +64,9 @@ public sealed record DriverReportData(DateOnly From, DateOnly To, DateTime Print
 public static class DriverReport
 {
     public const string UnknownDriver = "기사 모름";
+
+    /// <summary>"내 확인건"(2026-12-17 사용자 요청) : 사무원이 직접 확인할 건을 모은 쪽. 기사 쪽들 뒤(기사 모름 뒤)에 따로.</summary>
+    public const string MyDriver = "내 확인건";
     public const int RecentDays = 2;
 
     /// <summary>앞뒤 날짜 표 : 그 건 날짜 앞뒤 며칠 (2026-12-17 사용자 결정, 예 : 12/3 건 → 12/1 ~ 12/5).</summary>
@@ -175,19 +178,23 @@ public static class DriverReport
             int age = Math.Max(0, today.DayNumber - day.DayNumber);
             stores.TryGetValue(ReconcileRules.CodeKey(r.StoreCode), out var info);
             var driver = DriverOf(r, day, info);
-            if (!groups.TryGetValue(driver, out var g)) g = ([], 0);
-            if (r.Status == ReconcileStatus.세븐에없음 && age < recentDays)
+            // 내 확인건은 기사 쪽이 아니라 "내 확인건" 쪽으로. 직접 고른 건이라 최근 세븐 입고 없음이어도 넣음
+            var page = r.Mine ? MyDriver : driver;
+            if (!groups.TryGetValue(page, out var g)) g = ([], 0);
+            if (!r.Mine && r.Status == ReconcileStatus.세븐에없음 && age < recentDays)
             {
-                groups[driver] = (g.Cases, g.Recent + 1);
+                groups[page] = (g.Cases, g.Recent + 1);
                 continue;
             }
             var (lines, same, cap, pan, sev) = Items(r, detail(r));
-            var c = new DriverCase(r, age, CourseText(day, driver, info), info?.Contact ?? "", lines, same, cap, sev, pan);
+            var course = CourseText(day, driver, info);
+            if (r.Mine) course = $"{driver} · {course}";   // 내 확인건 쪽에서도 담당 기사가 보이게
+            var c = new DriverCase(r, age, course, info?.Contact ?? "", lines, same, cap, sev, pan);
             g.Cases.Add((c, CourseKey(day, driver, info), day));
-            groups[driver] = g;
+            groups[page] = g;
         }
         var pages = groups
-            .OrderBy(g => g.Key == UnknownDriver ? 1 : 0).ThenBy(g => g.Key, StringComparer.CurrentCulture)
+            .OrderBy(g => g.Key == MyDriver ? 2 : g.Key == UnknownDriver ? 1 : 0).ThenBy(g => g.Key, StringComparer.CurrentCulture)
             .Select(g => new DriverPage(g.Key,
                 g.Value.Cases.OrderBy(x => x.Key).ThenBy(x => x.Day).ThenBy(x => x.Case.Row.StoreName, StringComparer.CurrentCulture)
                              .ThenBy(x => x.Case.Row.Kind).Select(x => x.Case).ToList(),

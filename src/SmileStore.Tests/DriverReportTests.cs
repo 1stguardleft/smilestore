@@ -140,4 +140,24 @@ public sealed class DriverReportTests
         Assert.Empty(l3);
         Assert.Equal("품목 자료가 없어요", c3);
     }
+
+    [Fact]
+    public void 내_확인건은_기사_쪽이_아니라_따로_묶고_최근이어도_넣음()
+    {
+        var mine = Row(ReconcileStatus.금액다름, "51207", "가람점", D9, D9, 100, 90);
+        mine.Mine = true;
+        var mineRecent = Row(ReconcileStatus.세븐에없음, "50932", "솔내점", D16, null, 3000, null);   // 1일째지만 직접 고른 건
+        mineRecent.Mine = true;
+        var mineDone = Row(ReconcileStatus.금액다름, "53118", "푸른숲점", D9, D9, 100, 80);
+        mineDone.Mine = true; mineDone.Confirmed = true;                                          // 처리함은 빠짐
+        var rows = new[] { mine, mineRecent, mineDone, Row(ReconcileStatus.세븐에없음, "51207", "가람점", D3, null, 500, null) };
+        var data = DriverReport.Build(rows, new DateOnly(2026, 12, 1), D16, Now, null, Map(), _ => null);
+        Assert.Equal(["기사가", DriverReport.MyDriver], data.Pages.Select(p => p.Driver).ToArray());
+        var my = data.Pages[1];
+        Assert.Equal(2, my.Cases.Count);
+        Assert.Equal(0, my.Recent);
+        Assert.StartsWith("기사가 · ", my.Cases.Single(c => c.Row.StoreCode == "51207").CourseText);
+        Assert.StartsWith("기사나 · ", my.Cases.Single(c => c.Row.StoreCode == "50932").CourseText);
+        Assert.Single(data.Pages[0].Cases);
+    }
 }

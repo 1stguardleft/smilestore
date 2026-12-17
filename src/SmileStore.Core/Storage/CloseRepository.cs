@@ -217,23 +217,25 @@ public sealed class CloseRepository
                 // 확인 완료 : 이 행의 모든 키가 확인 완료일 때만. 짝이 바뀌어 새로 들어온 쪽은 아직 확인 안 한 것이므로
                 // 상태(금액 불일치 등)가 다시 확인 필요로 보인다(상태는 메모와 관계없이 대사 결과 그대로).
                 row.Confirmed = keys.All(k => items.TryGetValue(k, out var m) && m.Confirmed);
+                // 내 확인건 : 어느 한쪽 키라도 표시돼 있으면 (짝이 바뀌어도 이어짐)
+                row.Mine = keys.Any(k => items.TryGetValue(k, out var m) && m.Mine);
             }
             else if (legacy.TryGetValue(MemoKey(row.StoreCode, row.Kind.ToString()), out var m))
                 row.Memo = m;
         }
     }
 
-    private Dictionary<string, (string Memo, bool Confirmed)> GetItemMemos(IEnumerable<string> keys)
+    private Dictionary<string, (string Memo, bool Confirmed, bool Mine)> GetItemMemos(IEnumerable<string> keys)
     {
         var want = keys.ToHashSet();
-        var map = new Dictionary<string, (string, bool)>();
+        var map = new Dictionary<string, (string, bool, bool)>();
         if (want.Count == 0) return map;
         using var conn = _db.OpenConnection();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT memo_key, COALESCE(memo, ''), confirmed FROM close_item_memo WHERE COALESCE(memo, '') <> '' OR confirmed <> 0";
+        cmd.CommandText = "SELECT memo_key, COALESCE(memo, ''), confirmed, mine FROM close_item_memo WHERE COALESCE(memo, '') <> '' OR confirmed <> 0 OR mine <> 0";
         using var r = cmd.ExecuteReader();
         while (r.Read())
-            if (want.Contains(r.GetString(0))) map[r.GetString(0)] = (r.GetString(1), r.GetInt64(2) != 0);
+            if (want.Contains(r.GetString(0))) map[r.GetString(0)] = (r.GetString(1), r.GetInt64(2) != 0, r.GetInt64(3) != 0);
         return map;
     }
 
@@ -265,6 +267,36 @@ public sealed class CloseRepository
         }
         tx.Commit();
         row.Confirmed = confirmed;
+    }
+
+    /// <summary>
+    /// "내 확인건" 표시를 저장한다(2026-12-17 사용자 요청, 같은 건 키, 판매박사 쪽·세븐 쪽 모두). 기사별 보고서에서 따로 묶는다.
+    /// </summary>
+    public void SetMine(DateOnly date, ReconcileRow row, bool mine)
+    {
+        if (row.PanDate is null && row.SevDate is null)
+            throw new InvalidOperationException("예전 방식 결과에는 내 확인건을 표시할 수 없습니다.");
+        using var conn = _db.OpenConnection();
+        using var tx = conn.BeginTransaction();
+        foreach (var key in row.MemoKeys)
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                INSERT INTO close_item_memo (memo_key, store_code, kind, memo, close_date, updated_at, mine)
+                VALUES ($k, $c, $kind, '', $d, $u, $f)
+                ON CONFLICT(memo_key) DO UPDATE SET mine = $f, updated_at = $u;
+                """;
+            cmd.Parameters.AddWithValue("$k", key);
+            cmd.Parameters.AddWithValue("$c", row.StoreCode);
+            cmd.Parameters.AddWithValue("$kind", row.Kind.ToString());
+            cmd.Parameters.AddWithValue("$d", date.ToString("yyyy-MM-dd"));
+            cmd.Parameters.AddWithValue("$u", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+            cmd.Parameters.AddWithValue("$f", mine ? 1 : 0);
+            cmd.ExecuteNonQuery();
+        }
+        tx.Commit();
+        row.Mine = mine;
     }
 
     // ---- 다른 날 건과 직접 연결 (2026-12-16) ----

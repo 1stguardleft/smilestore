@@ -582,6 +582,7 @@ public sealed class ResultsView : UserControl
         _side.Radius = 14;
         _side.ProcessClicked += ToggleProcess;
         _side.LinkClicked += _ => LinkSelected();
+        _side.MineChanged += SetMine;
         _side.ItemsClicked += r => OpenDetail(r);
         _side.InputClicked += r => OpenDetail(r, input: true);
         _side.MemoChanged += (r, memo) =>
@@ -718,6 +719,7 @@ public sealed class ResultsView : UserControl
         {
             top = string.IsNullOrEmpty(d.StoreName) ? d.StoreCode : d.StoreName;
             bottom = string.IsNullOrEmpty(d.StoreName) ? "" : d.StoreCode;
+            if (d.Mine && CanConfirm(d)) bottom = bottom.Length > 0 ? bottom + " · 내 확인건" : "내 확인건";   // 2026-12-17
         }
         else
         {
@@ -914,6 +916,28 @@ public sealed class ResultsView : UserControl
             if (ReferenceEquals(_side.Row, d)) RefreshSide();
             if (!saved) return;
             ShowTableHint(on ? $"{who} 줄을 '처리함'으로 바꿨어요 (한 번 더 누르면 풀려요)" : $"{who} 줄의 '처리함'을 풀었어요");
+        });
+    }
+
+    /// <summary>
+    /// 내 확인건 체크·해제(2026-12-17 사용자 요청) : 기사가 아니라 내가 확인할 건. 바로 저장하고, 기사별 보고서에서
+    /// 기사 쪽이 아니라 "내 확인건" 쪽에 따로 나온다.
+    /// </summary>
+    private void SetMine(ReconcileRow d, bool on)
+    {
+        if (!CanConfirm(d)) return;
+        bool saved = Ui.RunSafe(this, _host.Log, "내 확인건 저장", () =>
+        {
+            _repo.SetMine(RowDay(d), d, on);
+            _host.Log.Info($"내 확인건 {(on ? "체크" : "해제")}: {d.StoreName}({d.StoreCode}) {d.Kind} " +
+                           $"출고 {d.PanDate?.ToString("M/d") ?? "-"} 입고 {d.SevDate?.ToString("M/d") ?? "-"}");
+        });
+        BeginInvoke(() =>
+        {
+            if (!saved) { if (ReferenceEquals(_side.Row, d)) RefreshSide(); return; }
+            _grid.Invalidate();   // 점포 칸 아래 줄(내 확인건)
+            var who = string.IsNullOrEmpty(d.StoreName) ? d.StoreCode : d.StoreName;
+            ShowTableHint(on ? $"{who} 줄을 '내 확인건'으로 표시했어요 (기사별 보고서에서 따로 나와요)" : $"{who} 줄의 '내 확인건'을 풀었어요");
         });
     }
 

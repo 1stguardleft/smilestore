@@ -58,6 +58,8 @@ public sealed class SmileDatabase
         AddColumnIfMissing(conn, "close_result", "memo_key", "TEXT");
         // 확인 완료 체크(2026-12-06) : 확인 필요 건을 사무원이 확인했다고 표시. 같은 건 키로 이어짐
         AddColumnIfMissing(conn, "close_item_memo", "confirmed", "INTEGER NOT NULL DEFAULT 0");
+        // 내 확인건(2026-12-17 사용자 요청) : 기사가 아니라 사무원이 직접 확인할 건. 기사별 보고서에서 따로 묶음
+        AddColumnIfMissing(conn, "close_item_memo", "mine", "INTEGER NOT NULL DEFAULT 0");
         // 발주서 연락처 (2026-12-16 사용자 요청) : 비어 있으면 판매박사 휴대폰, 적으면 이 값
         AddColumnIfMissing(conn, "store_extra", "contact", "TEXT");
         // 발주서 재고 채우기(2026-12-11) : 1이면 파트너포탈 재고 현황으로 자동 채운 재고(사람이 안 고침)

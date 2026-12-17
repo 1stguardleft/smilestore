@@ -24,3 +24,6 @@ data/
 # 개발 PC 빌드 우회 래퍼(소스로 재생성 가능). 이 PC에서 빌드하려면 CscHost.cs를 Framework csc로 컴파일.
 build/cschost/cschost.exe
 build/.dist-stage/
+
+# 루트에 둔 프로그램 DB 복사본 (2026-12-17 사용자가 지움)
+/smilestore.db
